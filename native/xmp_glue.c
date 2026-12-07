@@ -111,8 +111,60 @@ EXPORT(dj_type) const char *dj_type(Deck *d) { struct xmp_module_info mi; xmp_ge
 EXPORT(dj_num_ins) int dj_num_ins(Deck *d) { struct xmp_module_info mi; xmp_get_module_info(d->ctx, &mi); return mi.mod->ins; }
 EXPORT(dj_ins_name) const char *dj_ins_name(Deck *d, int i) { struct xmp_module_info mi; xmp_get_module_info(d->ctx, &mi); return mi.mod->xxi[i].name; }
 /* Order list entry -> pattern index */
-EXPORT(dj_order) int dj_order(Deck *d, int i) { struct xmp_module_info mi; xmp_get_module_info(d->ctx, &mi); return mi.mod->xxo[i]; }
-EXPORT(dj_pattern_rows) int dj_pattern_rows(Deck *d, int pat) { struct xmp_module_info mi; xmp_get_module_info(d->ctx, &mi); return mi.mod->xxp[pat]->rows; }
+/* Pattern at order position i (S3M/IT marker values 254 "skip" and 255 "end" are returned as they are); -1 when out of range. */
+EXPORT(dj_order) int dj_order(Deck *d, int i) {
+  struct xmp_module_info mi; xmp_get_module_info(d->ctx, &mi);
+  if (i < 0 || i >= mi.mod->len) return -1;
+  return mi.mod->xxo[i];
+}
+/* Rows of a pattern; 0 for marker values or anything out of range (an S3M order list holds 254/255 markers). */
+EXPORT(dj_pattern_rows) int dj_pattern_rows(Deck *d, int pat) {
+  struct xmp_module_info mi; xmp_get_module_info(d->ctx, &mi);
+  if (pat < 0 || pat >= mi.mod->pat || !mi.mod->xxp[pat]) return 0;
+  return mi.mod->xxp[pat]->rows;
+}
+
+/* ---- Pattern data for the Auto DJ analysis (read once per load, see src/dj/analysis.ts) ---- */
+
+/* Event at (pattern, row, channel) packed as note | ins << 8 | fxt << 16 | fxp << 24; 0 when out of range. */
+EXPORT(dj_event) int dj_event(Deck *d, int pat, int row, int ch) {
+  struct xmp_module_info mi; xmp_get_module_info(d->ctx, &mi);
+  struct xmp_module *m = mi.mod;
+  if (pat < 0 || pat >= m->pat || ch < 0 || ch >= m->chn) return 0;
+  struct xmp_pattern *p = m->xxp[pat];
+  if (row < 0 || row >= p->rows) return 0;
+  struct xmp_track *t = m->xxt[p->index[ch]];
+  if (!t || row >= t->rows) return 0;
+  struct xmp_event *e = &t->event[row];
+  return e->note | (e->ins << 8) | (e->fxt << 16) | ((unsigned)e->fxp << 24);
+}
+
+/* Second effect and volume column: f2t | f2p << 8 | vol << 16. */
+EXPORT(dj_event2) int dj_event2(Deck *d, int pat, int row, int ch) {
+  struct xmp_module_info mi; xmp_get_module_info(d->ctx, &mi);
+  struct xmp_module *m = mi.mod;
+  if (pat < 0 || pat >= m->pat || ch < 0 || ch >= m->chn) return 0;
+  struct xmp_pattern *p = m->xxp[pat];
+  if (row < 0 || row >= p->rows) return 0;
+  struct xmp_track *t = m->xxt[p->index[ch]];
+  if (!t || row >= t->rows) return 0;
+  struct xmp_event *e = &t->event[row];
+  return e->f2t | (e->f2p << 8) | (e->vol << 16);
+}
+
+/* Initial speed | initial bpm << 16, and the entry point of the first sequence. */
+EXPORT(dj_initial_tempo) int dj_initial_tempo(Deck *d) {
+  struct xmp_module_info mi; xmp_get_module_info(d->ctx, &mi);
+  return mi.mod->spd | (mi.mod->bpm << 16);
+}
+EXPORT(dj_entry_point) int dj_entry_point(Deck *d) {
+  struct xmp_module_info mi; xmp_get_module_info(d->ctx, &mi);
+  return mi.num_sequences > 0 ? mi.seq_data[0].entry_point : 0;
+}
+EXPORT(dj_num_patterns) int dj_num_patterns(Deck *d) {
+  struct xmp_module_info mi; xmp_get_module_info(d->ctx, &mi);
+  return mi.mod->pat;
+}
 
 /* No filesystem in the AudioWorklet: ProWizard conversions that need a temp file simply fail. */
 #include <stdio.h>
