@@ -20,7 +20,9 @@ AudioWorklet and the service worker need a secure context: `localhost` works; fr
 
 ## Cloudflare deployment
 
-Cloudflare Workers serves the PWA and the Online library API on the same origin. GitHub Actions only runs tests and checks the build. Deploy from a local checkout with Node.js 24:
+Cloudflare Workers serves the PWA and the Online library API on the same origin. GitHub Actions only runs tests and checks the build. [Production app](https://chiptune-dj.risingpixel.workers.dev/)
+
+Deploy from a local checkout with Node.js 24:
 
 ```sh
 npm ci
