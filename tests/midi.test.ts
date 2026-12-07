@@ -37,6 +37,19 @@ describe('MidiEngine (spessasynth_core + GXSCC)', () => {
     expect(meta.orderRows.every((r) => r === 16)).toBe(true);
   });
 
+  it('analyses bars for the Auto DJ: one step per bar, intro and outro inside the song', () => {
+    const e = new MidiEngine(() => bank);
+    const meta = e.load(midi, RATE);
+    const a = e.analyze();
+    expect(a.steps.length).toBe(meta.length);
+    expect(a.steps.some((s) => s.notes > 0)).toBe(true);
+    expect(a.intro.start.ms).toBeGreaterThanOrEqual(0);
+    expect(a.intro.endMs).toBeGreaterThan(a.intro.start.ms);
+    expect(a.outro.start.ms).toBeGreaterThanOrEqual(a.intro.start.ms);
+    expect(a.outro.endMs).toBeLessThanOrEqual(a.durationMs + 1);
+    expect(a.durationMs).toBeCloseTo(meta.durationMs, -2);
+  });
+
   it('renders sound with the SoundFont and reports tempo and position', () => {
     const e = new MidiEngine(() => bank);
     e.load(midi, RATE);

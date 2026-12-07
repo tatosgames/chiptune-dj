@@ -25,8 +25,9 @@ The primary user is Luca, a chiptune musician with a collection of his own and o
 | Stage | Scope |
 | --- | --- |
 | First spike, implemented | MOD, XM, S3M and IT playback through libxmp, plus other formats the bundled build can decode. Multi-file import, persistent IndexedDB library with removal, ordered playback, transport controls, basic metadata, channel strips, mute and solo, quantized pattern jumps and loops, a master oscilloscope, Auto DJ, Media Session integration, and a PWA build on GitHub Pages. |
-| Remaining MVP | MIDI playback with a small SoundFont, NSF/SPC/VGM/GBS playback, shuffle and explicit track repeat, seek and volume controls, fuller metadata and subsong handling where supported, and device validation. A preloaded set can ship once the tracks are cleared for redistribution. |
-| Phase 2 | Manual deck controls and crossfader, per-deck effects, per-channel scopes, tracker pattern view, cue points, WAV export, SoundFont selection, SID support, and a broader console catalogue such as NSFE, VGZ, AY, HES, KSS, SAP and GYM. |
+| Added after the spike | MIDI with a SoundFont; NSF, NSFE, SPC, GBS, VGM/VGZ, AY, HES, KSS, SAP, GYM, USF/MiniUSF, GSF/MiniGSF and ROM-independent PSID. The Library and both decks share the console decoders. |
+| Remaining MVP | Shuffle and explicit track repeat, volume controls, fuller metadata and subsong selection where supported, and validation on physical devices. |
+| Phase 2 | Manual deck controls and crossfader, per-deck effects, per-channel scopes, tracker pattern view, cue points, WAV export, SoundFont selection, and full C64 ROM emulation for RSID. |
 | Out of scope | General-purpose audio files such as MP3 or WAV as playback inputs, backend services, login, catalogue streaming, analytics, device sync, and editing tracker modules. WAV export remains a separate Phase 2 feature. |
 
 The initial draft listed console playback in Phase 2 and placed some manual DJ functions in the MVP. The 7 December decisions brought NSF, SPC, VGM and GBS into the MVP and deferred manual mixing, effects and individual oscilloscopes. Built-in tracker samples remain part of module playback.
@@ -44,16 +45,17 @@ The player exposes one active track while two internal decks make automated mixi
 | Tempo and pitch | Tracker tempo matching uses libxmp’s relative tempo factor. Independent pitch control and performance effects remain proposals. |
 | Jumps and loops | The interface exposes previous/next order jumps and current-pattern looping. The worklet can quantize commands to a row, beat or pattern. Cue points remain planned. |
 | Transitions | Auto DJ applies equal-power fades. Manual cuts, echo-out and filter fades remain future controls. |
-| BPM and sync | Tracker BPM is derived from the module’s tempo and speed using four rows per beat. MIDI tempo events and manual tap tempo for console formats are proposed inputs for future engines. |
+| BPM and sync | Tracker BPM is derived from the module’s tempo and speed using four rows per beat. MIDI uses tempo events. Console playback shows elapsed time and uses crossfades without beat matching. Manual tap tempo remains a proposal. |
 
 The following capabilities for future engines were identified in the draft and need validation against the chosen integrations.
 
 | Engine | Mute | Tempo | Seek or musical position | BPM input |
 | --- | --- | --- | --- | --- |
 | libxmp, in use | Tracker channels | Relative tick factor | Order and row available through the binding | Tracker tempo and speed |
-| SpessaSynth, candidate | MIDI channels | Playback speed | Time or bar handling to evaluate | MIDI tempo events |
-| Game Music Emu, candidate | Chip voices | Playback tempo | Time-based | Manual tempo or fade-only transition |
-| libsidplayfp, candidate | SID voices | Limited | Time-based in the proposed adapter | Manual tempo or fade-only transition |
+| SpessaSynth | MIDI channels | Playback speed | Bar and row | MIDI tempo events |
+| Game Music Emu | Chip voices | Playback tempo | Time-based | Fade-only transition |
+| Arcade VGM adapter, LazyUSF2 and ViOGSF | Depends on decoder | Native rate | Time-based | Fade-only transition |
+| libsidplayfp / SIDLite | — | Native rate | Restart | Fade-only transition |
 
 ### Auto DJ
 
@@ -69,7 +71,7 @@ The four defaults live in [`src/dj/player.ts`](../src/dj/player.ts), under `DEFA
 
 | ID | Requirement | Priority and status |
 | --- | --- | --- |
-| F1 | Import one or more device files and identify the format. | MVP. Implemented for trackers. The extension is displayed as a tag, and libxmp identifies or rejects the file contents when loaded. Format routing across engines is planned. |
+| F1 | Import one or more device files and identify the format. | Implemented. The loader identifies MIDI and supported console formats by their signatures, using extensions for ambiguous compressed or headerless files. libxmp validates tracker data. |
 | F2 | Play MOD, XM, S3M and IT. | MVP. Implemented with libxmp. |
 | F3 | Play MIDI through a SoundFont synthesizer. | MVP. Planned. |
 | F4 | Persist the library in IndexedDB and allow removal. | MVP. Implemented. |
@@ -78,7 +80,7 @@ The four defaults live in [`src/dj/player.ts`](../src/dj/player.ts), under `DEFA
 | F7 | Display metadata and support subsongs. | MVP. Title, format, channel count, tempo and position are shown. Sample/instrument browsing and subsong selection remain open. |
 | F8 | Expose Media Session metadata and play, pause, next and previous actions. | MVP. Browser integration implemented. Lock-screen behaviour requires device testing. |
 | F9 | Provide a lightweight visualizer. | MVP. Master oscilloscope implemented. |
-| F10 | Play console formats and SID. | NSF/SPC/VGM/GBS moved into the MVP. Additional formats and SID remain Phase 2. Planned. |
+| F10 | Play console formats and SID. | Implemented for the formats in the stage table. PSID support is limited to tunes that run without C64 ROMs. VGM support depends on the chips in the file. |
 | F11 | Let users switch or supply a SoundFont. | Phase 2. Planned. |
 | F12 | Show a tracker-style pattern view and export WAV. | Phase 2. Planned. |
 | F13 | Use two decks with equal-power mixing. | MVP. Internal decks and Auto DJ implemented. Manual deck controls remain Phase 2. |
@@ -92,7 +94,7 @@ The four defaults live in [`src/dj/player.ts`](../src/dj/player.ts), under `DEFA
 
 - **Mobile first** — target a one-handed portrait layout, 48 px touch targets, and safe-area insets. The stylesheet defines the base touch size and applies safe-area padding. Validate the full layout on a phone.
 - **Fast audio startup** — aim for first sound within about one second after the user taps an existing library item with the engine already loaded. Timing on a real phone remains open.
-- **On-demand engines** — load future engines only when their formats are needed. The current build fetches and compiles its single tracker WASM at startup.
+- **On-demand engines** — the tracker WASM initializes at startup. Console modules compile on first use and are reused by the decks and preview.
 - **Audio outside the main thread** — the AudioWorklet renders audio while the main thread handles UI, playback decisions and gain automation.
 - **Offline** — the service worker precaches the app and bundled tracker WASM. Imported files are stored in IndexedDB. Verify installation and offline relaunch on the target device.
 - **Battery** — the master scope stops drawing while the page is hidden. Measure actual playback power use on the device.
@@ -142,7 +144,7 @@ The original review observed older ScriptProcessor-based audio paths in these re
 | Tests | Vitest for tempo math, playback orchestration using a fake mixer, and the actual WASM using a generated MOD fixture. |
 | Hosting | Cloudflare Workers over HTTPS for the PWA, bundled songs and same-origin Online library API. GitHub Actions runs build checks. [Cloudflare deployment](../README.md#cloudflare-deployment) |
 
-The draft proposed libopenmpt with Emscripten. During the spike, Emscripten could not be downloaded in the build environment, and the prebuilt `chiptune3` WASM lacked the interactive exports the prototype needed. libxmp already exposed the required controls. MIDI and console engines remain proposed. [Spike notes](../NOTES.md) · [Build and controls](../README.md)
+The draft proposed libopenmpt with Emscripten. During the spike, the prebuilt `chiptune3` WASM lacked the interactive exports the prototype needed. libxmp already exposed the required controls. The app now uses SpessaSynth for MIDI and separate WASM decoders for console formats. [Spike notes](../NOTES.md) · [Build and controls](../README.md)
 
 ## 8. Architecture
 
@@ -181,7 +183,7 @@ The spike notes record a previous headless Chrome run in mobile emulation and de
 
 1. **Validate the tracker spike on Android Chrome.** Import authorized test modules, measure the first audio startup, test background and screen lock, confirm Media Session actions, return after an interruption, and check installed/offline launch and battery use. Compare a pre-render fallback if the device results justify it.
 2. **Integrate MIDI.** Evaluate SpessaSynth’s mute, speed and rendering APIs, define the needed adapter contract and verify a redistributable default SoundFont.
-3. **Integrate core console playback.** Build and test a Game Music Emu adapter for NSF, SPC, VGM and GBS. Define fallbacks when musical timing is unavailable.
+3. **Core console playback.** Implemented for the formats in the stage table. Validate seek latency and audio performance on physical devices.
 4. **Complete the listening controls.** Add seek and volume controls, explicit track repeat, shuffle, and further metadata and subsong support where available. Expose relevant Auto DJ settings.
 5. **Validate release readiness.** Record the real-device test matrix, known playback and storage limits, and authorized bundled music.
 6. **Phase 2.** Explore manual DJ deck controls, effects, per-channel scopes, tracker pattern view, WAV export, SoundFont selection, SID, and additional formats.
@@ -191,7 +193,7 @@ The spike notes record a previous headless Chrome run in mobile emulation and de
 | Area | Decision |
 | --- | --- |
 | Target | Android Chrome first. Start with real-time Web Audio. Test lock-screen behaviour without blocking the current tracker spike on it. |
-| Formats | Trackers ship in the first spike. MIDI and NSF/SPC/VGM/GBS remain MVP targets. SID stays in Phase 2. |
+| Formats | Trackers, MIDI and the console formats in the stage table are implemented. Full C64 ROM support stays in Phase 2. |
 | DJ controls | Channel mute and solo, quantized pattern jumps/loops and Auto DJ are the first DJ features. Manual performance controls, effects and individual scopes come later. |
 | Interface | Keep the prototype minimal and functional. The initial focus is a working mobile player. |
 | Sources | Include phone imports and an optional authorized preloaded set. The draft considered manually collecting files from online archives or using a local tool to prepare a filtered catalogue. The app has no archive integration. |

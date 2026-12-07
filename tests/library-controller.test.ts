@@ -41,7 +41,7 @@ function setup() {
     playlist, track: playlist[0], mix: null as { seek: boolean } | null, index: 0,
   };
   const mixer = { state: [{ loaded: false }] };
-  const controller = new LibraryController(library as unknown as Library, player as unknown as Player, mixer as unknown as Mixer, vi.fn());
+  const controller = new LibraryController(library as unknown as Library, player as unknown as Player, mixer as unknown as Mixer);
   return { controller, library, player, current, next, other, actions: view.actions! };
 }
 

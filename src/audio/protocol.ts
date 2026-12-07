@@ -11,8 +11,14 @@ export type DeckId = 0 | 1;
  */
 export type Quantize = 'now' | 'row' | 'beat' | 'pattern';
 
+export interface TrackLoadOptions {
+  ext?: string;
+  companions?: Record<string, ArrayBuffer>;
+}
+
 export type MixerCommand =
-  | { type: 'load'; deck: DeckId; id: number; data: ArrayBuffer; name?: string }
+  | { type: 'load'; deck: DeckId; id: number; data: ArrayBuffer; name?: string; companions?: TrackLoadOptions['companions'];
+    console?: { module: WebAssembly.Module; format: string } }
   /** SoundFont (SF2/SF3/DLS) used by every MIDI deck loaded afterwards. */
   | { type: 'soundfont'; deck: DeckId; data: ArrayBuffer }
   /** Starts the deck. With `syncTo`, it starts exactly when that deck crosses the next `quantize` boundary. */

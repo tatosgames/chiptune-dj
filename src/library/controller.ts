@@ -9,8 +9,9 @@ import {
   EMPTY_COLLECTION_STATE, FAVORITES_MAX_BYTES, exportFavorites, favoriteRecord, parseFavorites, updateQueue,
   type CollectionTrack, type CollectionState,
 } from './collection';
-import { Library, supportedFormat, type LibraryTrack } from './library';
+import { Library, type LibraryTrack } from './library';
 import { OnlineLibrary } from './online';
+import { ONLINE_AUDIO_EXTENSIONS } from './online-formats';
 
 export class LibraryController {
   readonly preview: LibraryPreview;
@@ -31,12 +32,8 @@ export class LibraryController {
 
   constructor(
     private readonly library: Library, private readonly player: Player, private readonly mixer: Mixer,
-    private readonly onPreviewChange: () => void,
   ) {
-    this.preview = new LibraryPreview(mixer, () => {
-      this.render();
-      this.onPreviewChange();
-    }, (error) => this.showError(error, 'library.preview'));
+    this.preview = new LibraryPreview(mixer, () => this.render(), (error) => this.showError(error, 'library.preview'));
     this.screen = new LibraryView({
       onClose: () => this.didClose(),
       onLike: (track) => this.toggleLike(track),
@@ -134,6 +131,7 @@ export class LibraryController {
       this.local.set(track.id, previous ? {
         ...previous, ...track, bpm: track.bpm ?? previous.bpm, platform: track.platform ?? previous.platform,
         game: track.game ?? previous.game, description: track.description ?? previous.description,
+        getCompanions: previous.getCompanions ?? track.getCompanions,
       } : track);
     }
     this.syncQueue();
@@ -162,7 +160,7 @@ export class LibraryController {
       tracks: [...this.local.values()],
       favorites: this.state.favorites.map((saved) => this.local.get(saved.id) ??
         (saved.id.startsWith('chiptune:') && saved.page ? {
-          ...saved, source: 'online', playable: this.online.available && supportedFormat(saved.ext),
+          ...saved, source: 'online', playable: this.online.available && ONLINE_AUDIO_EXTENSIONS.has(saved.ext.toUpperCase()),
         } : { ...saved, unavailable: true, playable: false })),
       online: this.results.map((track) => this.local.get(track.id) ?? track),
       favoriteIds: this.state.favorites.map(({ id }) => id),

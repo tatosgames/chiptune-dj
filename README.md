@@ -32,13 +32,17 @@ npm run deploy
 
 Set the Worker's `AUDIO_TICKET_SECRET` once for Online downloads. For Git-driven deploys, connect the repository to Cloudflare Workers Builds with production branch `main`, build command `npm run build:cloudflare` and deploy command `npx wrangler@4 deploy`. The local deploy also works from a private checkout without granting Cloudflare GitHub access. [Worker setup](worker/README.md)
 
-The project owner has authorized the internal and licensed audio assets for this deployment. Vite copies `public/song/`, `public/set/` and the SoundFont into `dist/` with no licensing or network check during compilation. The bundled catalog is available online and individual tracks are cached on demand. The queue starts empty on the first visit. Open **Libreria** to add tracks. Keep any local-only fixtures in `local-demo/`; put tracks intended for this deployment in `public/song/` or `public/set/` and update their manifest. Repository visibility and access to the Cloudflare URL are configured independently.
+The project owner has authorized the internal and licensed audio assets for this deployment. Vite copies `public/song/`, `public/set/` and the SoundFont into `dist/` with no licensing or network check during compilation. The bundled catalog is available online and individual tracks are cached on demand. If the saved queue is empty, the app starts with the playable catalog and any local imports. Open **Library** to choose the next tracks. Keep any local-only fixtures in `local-demo/`; put tracks intended for this deployment in `public/song/` or `public/set/` and update their manifest. Repository visibility and access to the Cloudflare URL are configured independently.
 
 ## Library
 
-Filter **Brani** or **Preferiti** by title, game, console, or BPM similar to the playing track. The heart toggles a favorite, the check button selects a track, and the play button starts an isolated preview. On touch, swipe left to toggle a favorite or right to select a track. Stop the preview to resume the main set.
+Filter **Tracks** or **Favorites** by title, game, console, or BPM similar to the playing track. The heart toggles a favorite, the check button selects a track, and the play button starts an isolated preview. On touch, swipe left to toggle a favorite or right to select a track. Stop the preview to resume the main set.
 
-Use the selection bar to append tracks or replace upcoming tracks in the queue. MIDI and tracker modules can play in this version. Other catalog entries can still be browsed and favorited. Export or import favorites as a versioned JSON file from **Preferiti**. Imported files, favorites, and the queue are stored on the device.
+Use the selection bar to append tracks or replace upcoming tracks in the queue. Export or import favorites as a versioned JSON file from **Favorites**. Imported files, favorites, and the queue are stored on the device.
+
+The Library, preview and decks play MIDI, tracker modules, AY, GBS, GYM, HES, KSS, NSF, NSFE, SAP, SPC, VGM/VGZ, USF/MiniUSF, GSF/MiniGSF, and ROM-independent PSID files. VGM support depends on the chips used. The bundled arcade tracks use a separate decoder for YM2151, OKIM6295 and MultiPCM. Bundled MiniUSF tracks load their cataloged companion automatically. For a local MiniUSF or MiniGSF import, add the corresponding `.usflib` or `.gsflib` with its original name. Online imports support files the Worker can validate and fetch individually.
+
+Console tracks show position by elapsed time. Auto DJ crossfades without beat matching when a console track is involved. Pattern loops remain available for tracker and MIDI tracks. PSID supports restart, with seeking unavailable. RSID and ROM-dependent SID tunes require full C64 ROM emulation. MDX/PDX and V2M remain outside the supported formats.
 
 ## Controls
 
@@ -51,7 +55,7 @@ Use the selection bar to append tracks or replace upcoming tracks in the queue. 
 | Channel strip | Tap to mute/unmute; **S** to solo (tap S again to restore the previous mutes) |
 | Auto DJ | Preloads the next track and mixes it in near the end of the current one |
 | + File | Adds files from the phone to the library |
-| Libreria | Opens the full collection, favorites, and online search |
+| Library | Opens the full collection, favorites, and online search |
 
 ## Visualizer
 
@@ -83,6 +87,7 @@ Mixer: gains, crossfade, limiter
 
 - **MIDI engine:** [spessasynth_core](https://github.com/spessasus/spessasynth_core) 4.4.15 running inside the same worklet, with the GXSCC-FM GM 0.33 SoundFont (`public/soundfont/`). A MIDI file is shown like a module: bars are orders, 16th notes are rows (16 per bar, 4/4 assumed), used MIDI channels are lanes and strips. Mute, solo, bar jumps, bar loop, tempo match and Auto DJ work the same way.
 - **Tracker engine:** [libxmp](https://github.com/libxmp/libxmp) 4.7.4 compiled to WebAssembly with wasi-sdk 25 (`native/build.sh`, wrapper in `native/xmp_glue.c`). Plays MOD, XM, S3M, IT and about 90 other tracker formats; ProWizard-packed Amiga formats included, archive depackers disabled.
+- **Console engines:** Game Music Emu, an arcade VGM adapter, LazyUSF2, ViOGSF, and libsidplayfp run as separate WebAssembly modules within the same AudioWorklet. The app compiles each decoder when first needed, keeps one playback context per deck, and expands VGZ before handing it to the worklet. See [Third-party code](LICENSES.md) for source and rebuild instructions.
 - **Both decks in one worklet:** sync between decks is sample-accurate. The worklet renders in 32-frame slices and checks the tracker position between slices.
 - **Quantized actions:** jumps and loops are applied on the *last tick* of the row, beat or pattern, so the next row heard is already the new one (verified in `tests/engine.test.ts`).
 - **Auto DJ** (`src/dj/player.ts`):

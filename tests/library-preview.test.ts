@@ -61,7 +61,7 @@ describe('isolated library preview', () => {
     expect(preview.id).toBe('fast');
     expect(mixer.init).toHaveBeenCalledOnce();
     expect(mixer.load).toHaveBeenCalledOnce();
-    expect(mixer.load).toHaveBeenCalledWith(0, expect.any(ArrayBuffer), 'fast');
+    expect(mixer.load).toHaveBeenCalledWith(0, expect.any(ArrayBuffer), 'fast', { ext: 'MOD' });
     expect(main.resumeFromPreview).not.toHaveBeenCalled();
   });
 

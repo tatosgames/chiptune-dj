@@ -2,6 +2,8 @@
 
 The production Cloudflare Worker serves the PWA and connects its **Online** tab to the public Chiptune.app search endpoint at `/api` on the same origin. Search results can include a 15-minute audio ticket for supported files hosted under `https://gifx.co/music/`. An exact lookup by catalog path and track ID can refresh it. Records from other hosts or formats still include a link to their source page. Likes, imports, and playlists are stored by the app on the device. [Production app](https://chiptune-dj.risingpixel.workers.dev/)
 
+The Worker issues tickets for individually downloadable tracks and checks their format signatures before returning them. MiniUSF and MiniGSF depend on companion files, so they play from the bundled catalog or a local import with the corresponding libraries.
+
 ## Local verification
 
 From the repository root, run `node --test worker/index.test.mjs` with Node.js 24.

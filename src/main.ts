@@ -19,7 +19,7 @@ gate.className = 'gate';
 const startBtn = document.createElement('button');
 startBtn.className = 'icon-btn';
 startBtn.append(icon('play'));
-startBtn.setAttribute('aria-label', 'Avvia');
+startBtn.setAttribute('aria-label', 'Start audio');
 startBtn.disabled = true;
 gate.append(startBtn);
 document.body.append(gate);
@@ -27,8 +27,7 @@ document.body.append(gate);
 const mixer = new Mixer();
 const player = new Player(mixer);
 const library = new Library();
-let notifyUpdateUi = () => {};
-const collection = new LibraryController(library, player, mixer, () => notifyUpdateUi());
+const collection = new LibraryController(library, player, mixer);
 
 // Test hook: ?debug exposes the audio objects to automated browser tests.
 if (new URLSearchParams(location.search).has('debug')) {
@@ -85,7 +84,6 @@ startBtn.onclick = async () => {
     startBtn.disabled = false;
   } catch (err) {
     startBtn.replaceChildren(icon('remove'));
-    view.update();
     const info = reportError(
       err instanceof AppError ? err : new AppError('AUDIO_INIT_FAILED', 'Audio could not start in this browser', { cause: err }),
       'main.init',
@@ -99,7 +97,7 @@ startBtn.onclick = async () => {
 
 // PWA updates (src/update/updater.ts): version.json is checked at start, every 15 minutes, when the app
 // returns to the foreground and when back online; the service worker downloads the new version in the
-// background and the user applies it from the banner while playback is paused.
+// background and the top-bar update button applies it and reloads the app.
 if ('serviceWorker' in navigator && !import.meta.env.DEV) {
   void import('virtual:pwa-register').then(({ registerSW }) => {
     let registration: ServiceWorkerRegistration | undefined;
@@ -111,12 +109,9 @@ if ('serviceWorker' in navigator && !import.meta.env.DEV) {
         return res.json();
       },
       async requestDownload() {
-        if (!registration) return false;
-        await registration.update();
-        return !!(registration.installing || registration.waiting);
+        if (registration && !registration.installing && !registration.waiting) await registration.update();
       },
       applyUpdate: async () => {
-        if (player.playing || collection.preview.busy) return;
         // A page not controlled yet (first visit) or a worker that already activated: a plain reload loads it.
         if (!registration?.waiting || !navigator.serviceWorker.controller) {
           location.reload();
@@ -136,13 +131,7 @@ if ('serviceWorker' in navigator && !import.meta.env.DEV) {
       onRegisterError: (err) => reportError(err, 'main.serviceWorker'),
     });
     const top = document.querySelector<HTMLElement>('.top');
-    if (top) mountUpdateUi(top, updater, {
-      get playing() { return player.playing || collection.preview.busy; },
-      onChange(listener) {
-        notifyUpdateUi = listener;
-        return player.onChange(listener);
-      },
-    });
+    if (top) mountUpdateUi(top, updater);
     Object.assign(window, { __djUpdater: updater });
   });
 }

@@ -1,26 +1,81 @@
 import workletUrl from './dj-worklet.ts?worker&url';
-import type { DeckId, DeckState, MixerCommand, MixerEvent } from './protocol';
+import type { DeckId, DeckState, MixerCommand, MixerEvent, TrackLoadOptions } from './protocol';
+import { consoleDecoder, consoleFormat, type ConsoleDecoder } from './console-format';
 import type { ModuleMeta } from './xmp-engine';
 import { crossfadeGains } from '../dj/tempo';
+import type { TransitionKind } from '../dj/transitions';
 import { AppError, toErrorInfo } from '../errors';
 import { reportError } from '../error-center';
 
 type Listener = (ev: MixerEvent) => void;
+const consoleModules = new Map<ConsoleDecoder, Promise<WebAssembly.Module>>();
+const MAX_VGM_BYTES = 16 * 1024 * 1024;
+
+async function expandVgz(data: ArrayBuffer): Promise<Uint8Array<ArrayBuffer>> {
+  try {
+    const stream = new Blob([data]).stream().pipeThrough(new DecompressionStream('gzip'));
+    const reader = stream.getReader();
+    const chunks: Uint8Array[] = [];
+    let size = 0;
+    for (;;) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      size += value.byteLength;
+      if (size > MAX_VGM_BYTES) {
+        await reader.cancel();
+        throw new Error('Uncompressed data exceeds 16 MiB');
+      }
+      chunks.push(value);
+    }
+    const result = new Uint8Array(size);
+    let offset = 0;
+    for (const chunk of chunks) {
+      result.set(chunk, offset);
+      offset += chunk.byteLength;
+    }
+    if (consoleFormat(result) !== 'VGM') throw new Error('The gzip member does not contain a VGM file');
+    return result;
+  } catch (cause) {
+    throw new AppError('CORRUPT_FILE', 'This VGZ file could not be opened', { cause });
+  }
+}
+
+function getConsoleModule(decoder: ConsoleDecoder): Promise<WebAssembly.Module> {
+  const existing = consoleModules.get(decoder);
+  if (existing) return existing;
+  const url = `${import.meta.env.BASE_URL}console/${decoder}.wasm`;
+  const pending = WebAssembly.compileStreaming(fetch(url)).catch((cause) => {
+    consoleModules.delete(decoder);
+    throw new AppError('ENGINE_INIT_FAILED', 'The console audio engine could not be loaded', { cause, details: { url } });
+  });
+  consoleModules.set(decoder, pending);
+  return pending;
+}
 
 /**
  * Owns the AudioContext and the audio graph:
- * worklet (deck A, deck B) -> per-deck gain -> master gain -> limiter -> analyser -> speakers.
+ * worklet (deck A, deck B) -> high-pass -> low-pass -> per-deck gain -> transport gain -> master gain -> limiter ->
+ * analyser -> speakers. Each deck also feeds an echo send (delay with filtered feedback) that returns to the transport.
+ * Filters and echo sends rest in a neutral state and are only automated during a transition.
  */
 export class Mixer {
   readonly ctx: AudioContext;
   readonly analyser: AnalyserNode;
   private node: AudioWorkletNode | null = null;
   private deckGain: [GainNode, GainNode];
+  private highpass: [BiquadFilterNode, BiquadFilterNode];
+  private lowpass: [BiquadFilterNode, BiquadFilterNode];
+  private echoSend: [GainNode, GainNode];
+  private echoDelay: [DelayNode, DelayNode];
+  private echoFeedback: [GainNode, GainNode];
+  private transport: GainNode;
+  private transportRamp = { from: 1, to: 1, start: 0, end: 0 };
   private master: GainNode;
   private listeners = new Set<Listener>();
   readonly state: [DeckState, DeckState] = [emptyState(), emptyState()];
   readonly meta: [ModuleMeta | null, ModuleMeta | null] = [null, null];
   private loadSeq = 0;
+  private latestLoad: [number, number] = [0, 0];
   private pendingLoads = new Map<number, { resolve: (m: ModuleMeta) => void; reject: (e: Error) => void }>();
   private previewPause: { ready: Promise<void>; resume: boolean; revision: number } | null = null;
   private previewResumePending = false;
@@ -28,6 +83,7 @@ export class Mixer {
   constructor() {
     this.ctx = new AudioContext({ latencyHint: 'playback' });
     this.deckGain = [this.ctx.createGain(), this.ctx.createGain()];
+    this.transport = this.ctx.createGain();
     this.master = this.ctx.createGain();
     const limiter = this.ctx.createDynamicsCompressor();
     limiter.threshold.value = -3;
@@ -37,8 +93,25 @@ export class Mixer {
     limiter.release.value = 0.1;
     this.analyser = this.ctx.createAnalyser();
     this.analyser.fftSize = 2048;
-    this.deckGain[0].connect(this.master);
-    this.deckGain[1].connect(this.master);
+    this.highpass = [this.ctx.createBiquadFilter(), this.ctx.createBiquadFilter()];
+    this.lowpass = [this.ctx.createBiquadFilter(), this.ctx.createBiquadFilter()];
+    this.echoSend = [this.ctx.createGain(), this.ctx.createGain()];
+    this.echoDelay = [this.ctx.createDelay(4), this.ctx.createDelay(4)];
+    this.echoFeedback = [this.ctx.createGain(), this.ctx.createGain()];
+    for (const d of [0, 1] as const) {
+      this.highpass[d].type = 'highpass';
+      this.lowpass[d].type = 'lowpass';
+      this.highpass[d].connect(this.lowpass[d]).connect(this.deckGain[d]).connect(this.transport);
+      // Echo: taken after the filters, before the deck gain, so the dry signal can drop while the echo keeps ringing.
+      const tone = this.ctx.createBiquadFilter();
+      tone.type = 'bandpass';
+      tone.frequency.value = 1400;
+      tone.Q.value = 0.5;
+      this.lowpass[d].connect(this.echoSend[d]).connect(this.echoDelay[d]).connect(tone).connect(this.echoFeedback[d]).connect(this.echoDelay[d]);
+      tone.connect(this.transport);
+      this.neutral(d, 0);
+    }
+    this.transport.connect(this.master);
     this.master.connect(limiter).connect(this.analyser).connect(this.ctx.destination);
     this.deckGain[1].gain.value = 0;
   }
@@ -54,8 +127,8 @@ export class Mixer {
       outputChannelCount: [2, 2],
       processorOptions: { module: wasm },
     });
-    this.node.connect(this.deckGain[0], 0);
-    this.node.connect(this.deckGain[1], 1);
+    this.node.connect(this.highpass[0], 0);
+    this.node.connect(this.highpass[1], 1);
     await new Promise<void>((resolve, reject) => {
       this.node!.onprocessorerror = (cause) => {
         const error = new AppError('AUDIO_PROCESSOR_CRASHED', 'The audio processor crashed; reload the page', { cause });
@@ -126,16 +199,24 @@ export class Mixer {
 
   send(cmd: MixerCommand): void {
     if (!this.node) throw new Error('Mixer not initialised');
+    if (cmd.type === 'unload') this.latestLoad[cmd.deck] = ++this.loadSeq;
     this.node.port.postMessage(cmd, cmd.type === 'load' ? [cmd.data] : []);
   }
 
-  /** Loads bytes on a deck; resolves with the module metadata or rejects if libxmp refuses the file. */
-  load(deck: DeckId, data: ArrayBuffer, name?: string): Promise<ModuleMeta> {
+  /** Loads bytes and optional console companion files on a deck. */
+  async load(deck: DeckId, data: ArrayBuffer, name?: string, options: TrackLoadOptions = {}): Promise<ModuleMeta> {
     const id = ++this.loadSeq;
+    this.latestLoad[deck] = id;
+    const format = consoleFormat(new Uint8Array(data), options.ext);
+    const vgm = format === 'VGZ' ? await expandVgz(data) : null;
+    const decoder = format && consoleDecoder(format, vgm ?? new Uint8Array(data));
+    if (format && !decoder) throw new AppError('UNSUPPORTED_FORMAT', 'This VGM uses a chip combination the app cannot decode');
+    const consoleTrack = format && decoder ? { module: await getConsoleModule(decoder), format } : undefined;
+    if (this.latestLoad[deck] !== id) throw new AppError('ENGINE_INIT_FAILED', 'This load was replaced by a newer request');
     return new Promise((resolve, reject) => {
       this.pendingLoads.set(id, { resolve, reject });
       try {
-        this.send({ type: 'load', deck, id, data: data.slice(0), name });
+        this.send({ type: 'load', deck, id, data: vgm?.buffer ?? data.slice(0), name, companions: options.companions, console: consoleTrack });
       } catch (error) {
         this.pendingLoads.delete(id);
         reject(error);
@@ -143,15 +224,37 @@ export class Mixer {
     });
   }
 
-  /** Cancels any automation and sets a deck's gain at once. */
+  /** Cancels any automation and sets a deck's gain at once; its filters and echo send go back to neutral. */
   setDeckGain(deck: DeckId, value: number): void {
     const g = this.deckGain[deck].gain;
     g.cancelScheduledValues(this.ctx.currentTime);
     g.setValueAtTime(value, this.ctx.currentTime);
+    this.neutral(deck, this.ctx.currentTime);
   }
 
-  /** Schedules an equal-power crossfade and returns its end in AudioContext seconds. */
-  crossfade(from: DeckId, to: DeckId, startTime: number, seconds: number): number {
+  /** Open filters, no echo send: the deck sounds as if the effects were not there. */
+  private neutral(deck: DeckId, at: number) {
+    const top = Math.min(20000, this.ctx.sampleRate / 2 - 100);
+    const params: [AudioParam, number][] = [
+      [this.highpass[deck].frequency, 10], [this.highpass[deck].Q, 0.707],
+      [this.lowpass[deck].frequency, top], [this.lowpass[deck].Q, 0.707],
+      [this.echoSend[deck].gain, 0], [this.echoFeedback[deck].gain, 0],
+    ];
+    for (const [param, value] of params) {
+      param.cancelScheduledValues(at);
+      param.setValueAtTime(value, at);
+    }
+  }
+
+  /**
+   * Schedules a transition from one deck to the other and returns its end in AudioContext seconds.
+   * `fx.beatSeconds` sets the echo time (one beat at the outgoing tempo).
+   */
+  crossfade(from: DeckId, to: DeckId, startTime: number, seconds: number, fx?: { kind: TransitionKind; beatSeconds: number }): number {
+    const kind = fx?.kind ?? 'fade';
+    this.neutral(from, this.ctx.currentTime);
+    this.neutral(to, this.ctx.currentTime);
+    if (kind === 'swap') return this.swapGains(from, to, startTime, seconds);
     const steps = 64;
     const out = new Float32Array(steps);
     const inn = new Float32Array(steps);
@@ -168,7 +271,76 @@ export class Mixer {
       g.setValueAtTime(curve[0], this.ctx.currentTime);
       g.setValueCurveAtTime(curve, start, dur);
     }
-    return start + dur;
+    const end = start + dur;
+    if (kind === 'filter') {
+      // Outgoing: high-pass rises with some resonance; incoming: low-pass opens from the bass up.
+      const hp = this.highpass[from];
+      hp.Q.setValueAtTime(4, start);
+      hp.frequency.setValueAtTime(30, start);
+      hp.frequency.exponentialRampToValueAtTime(2500, end);
+      const lp = this.lowpass[to];
+      const top = Math.min(20000, this.ctx.sampleRate / 2 - 100);
+      lp.Q.setValueAtTime(2, start);
+      lp.frequency.setValueAtTime(220, start);
+      lp.frequency.exponentialRampToValueAtTime(top, end);
+      lp.Q.setValueAtTime(0.707, end);
+    } else if (kind === 'echo') {
+      // The dry outgoing deck leaves in the second half while its echo, synced to the beat, rings on.
+      const beat = Math.max(0.08, Math.min(2, fx?.beatSeconds ?? 0.5));
+      this.echoDelay[from].delayTime.setValueAtTime(beat * 0.75, start);
+      const send = this.echoSend[from].gain;
+      send.setValueAtTime(0, start);
+      send.linearRampToValueAtTime(0.9, start + dur * 0.5);
+      send.setValueAtTime(0.9, start + dur * 0.75);
+      send.linearRampToValueAtTime(0, end);
+      this.echoFeedback[from].gain.setValueAtTime(0.55, start);
+      const g = this.deckGain[from].gain;
+      g.cancelScheduledValues(0);
+      g.setValueAtTime(1, this.ctx.currentTime);
+      g.setValueAtTime(1, start + dur * 0.5);
+      g.linearRampToValueAtTime(0, start + dur * 0.75);
+      // Let the tail decay, then clear the feedback so the deck is neutral for the next track.
+      this.echoFeedback[from].gain.setValueAtTime(0.55, end + beat * 6);
+      this.echoFeedback[from].gain.linearRampToValueAtTime(0, end + beat * 8);
+    }
+    // Back to neutral once the outgoing deck is silent (the incoming one is already open).
+    if (kind === 'filter') {
+      this.highpass[from].frequency.setValueAtTime(10, end + 0.05);
+      this.highpass[from].Q.setValueAtTime(0.707, end + 0.05);
+    }
+    return end;
+  }
+
+  /** Channel swap: both decks at full level, the Player mutes and unmutes channels during the transition. */
+  private swapGains(from: DeckId, to: DeckId, startTime: number, seconds: number): number {
+    const start = Math.max(startTime, this.ctx.currentTime + 0.005);
+    const end = start + Math.max(0.05, seconds);
+    for (const [deck, target] of [[from, 1], [to, 1]] as const) {
+      const g = this.deckGain[deck].gain;
+      g.cancelScheduledValues(0);
+      g.setValueAtTime(g.value, this.ctx.currentTime);
+      g.linearRampToValueAtTime(target, start + 0.02);
+    }
+    const out = this.deckGain[from].gain;
+    out.setValueAtTime(1, end - 0.03);
+    out.linearRampToValueAtTime(0, end);
+    return end;
+  }
+
+  /** Ramps the shared playback level without changing the mix or master volume. */
+  fadeTransport(target: 0 | 1, seconds: number): number {
+    const now = this.ctx.currentTime;
+    const previous = this.transportRamp;
+    const current = now < previous.end
+      ? previous.from + (previous.to - previous.from) * (now - previous.start) / (previous.end - previous.start)
+      : previous.to;
+    const gain = this.transport.gain;
+    const end = now + seconds;
+    gain.cancelScheduledValues(now);
+    gain.setValueAtTime(seconds > 0 ? current : target, now);
+    if (seconds > 0) gain.linearRampToValueAtTime(target, end);
+    this.transportRamp = { from: current, to: target, start: now, end };
+    return end;
   }
 
   setMasterVolume(v: number): void {

@@ -76,7 +76,7 @@ export default defineConfig(({ mode }) => {
           name: 'Lucatronico Chiptune DJ',
           short_name: 'Chiptune DJ',
           id: './',
-          lang: 'it',
+          lang: 'en',
           display: 'standalone',
           orientation: 'portrait',
           background_color: '#101114',

@@ -9,7 +9,11 @@
  * - outro: where an outgoing track should start mixing out and where its music really ends (before silence or the loop)
  */
 
+import { PitchHistogram, type KeyResult } from './key';
+
 export const MAX_STEPS = 1024;
+/** Longest a single note counts for in the key histogram, in rows (sixteenths). */
+const MAX_NOTE_ROWS = 16;
 const MAX_INTRO_STEPS = 4;
 const MAX_OUTRO_STEPS = 4;
 const DEFAULT_OUTRO_STEPS = 2;
@@ -55,6 +59,11 @@ export interface TrackAnalysis {
   intro: { start: SectionPoint; endMs: number };
   /** Outgoing side: where mixing out should begin and where the music ends. */
   outro: { start: SectionPoint; endMs: number };
+  /** Mean energy (0..1) of the intro and outro steps: how busy each end of the song is. */
+  introEnergy: number;
+  outroEnergy: number;
+  /** Key from the pitch-class histogram (src/dj/key.ts), when the song has enough pitched notes. */
+  key?: KeyResult;
 }
 
 /** Read access to a tracker module (see XmpEngine.patternSource). */
@@ -69,6 +78,8 @@ export interface PatternSource {
   patternRows(pattern: number): number;
   /** note (1..120, 0 none), ins, fxt, fxp, f2t, f2p */
   event(pattern: number, row: number, channel: number): [number, number, number, number, number, number];
+  /** Sounding pitch in semitones of a note on an instrument (sample transpose applied), or -1. Optional. */
+  pitch?(instrument: number, note: number): number;
 }
 
 // libxmp effect codes (src/effects.h)
@@ -93,6 +104,16 @@ export function analyzePatterns(src: PatternSource): TrackAnalysis {
   let bpm = src.initialBpm || 125;
   let ms = 0;
   let loopsTo = -1;
+  const histogram = new PitchHistogram();
+  const lastIns = new Array<number>(src.channels).fill(0);
+  // Note sounding on each channel: instrument, pitch, and the global row where it started.
+  const sounding: ({ ins: number; pitch: number; row: number } | null)[] = new Array(src.channels).fill(null);
+  let globalRow = 0;
+  const release = (ch: number) => {
+    const n = sounding[ch];
+    if (n) histogram.add(n.ins, n.pitch, Math.min(MAX_NOTE_ROWS, Math.max(1, globalRow - n.row)));
+    sounding[ch] = null;
+  };
 
   while (steps.length < MAX_STEPS) {
     // Skip "+++" markers and stop at the end of the order list.
@@ -125,8 +146,15 @@ export function analyzePatterns(src: PatternSource): TrackAnalysis {
       let brk = -1;
       let rowHasNote = false;
       for (let ch = 0; ch < src.channels; ch++) {
-        const [note, , fxt, fxp, f2t, f2p] = src.event(pattern, r, ch);
+        const [note, ins, fxt, fxp, f2t, f2p] = src.event(pattern, r, ch);
+        if (ins > 0) lastIns[ch] = ins;
+        if (note > 120) release(ch); // key off, cut or fade
         if (note > 0 && note <= 120) {
+          release(ch);
+          if (src.pitch && lastIns[ch] > 0) {
+            const pitch = src.pitch(lastIns[ch], note);
+            if (pitch >= 0) sounding[ch] = { ins: lastIns[ch], pitch, row: globalRow };
+          }
           notes++;
           active.add(ch);
           rowHasNote = true;
@@ -147,6 +175,7 @@ export function analyzePatterns(src: PatternSource): TrackAnalysis {
         lastSoundRow = r;
       }
       ms += (speed * 2500) / bpm;
+      globalRow++;
       if (jump >= 0 || brk >= 0) {
         nextOrder = jump >= 0 ? jump : order + 1;
         nextRow = brk >= 0 ? brk : 0;
@@ -162,11 +191,12 @@ export function analyzePatterns(src: PatternSource): TrackAnalysis {
     order = nextOrder;
     row = nextRow;
   }
-  return finishAnalysis(steps, loopsTo, src.channels);
+  for (let ch = 0; ch < src.channels; ch++) release(ch);
+  return finishAnalysis(steps, loopsTo, src.channels, src.pitch ? histogram.detect() : undefined);
 }
 
 /** Builds the analysis from already measured steps (used by the MIDI engine too). */
-export function finishAnalysis(raw: RawStep[], loopsTo: number, channels: number): TrackAnalysis {
+export function finishAnalysis(raw: RawStep[], loopsTo: number, channels: number, key?: KeyResult): TrackAnalysis {
   const density = raw.map((s) => {
     const rows = Math.max(1, s.endRow - s.startRow);
     return (s.notes / rows) * 0.7 + (s.activeChannels / Math.max(1, channels)) * 0.3;
@@ -216,7 +246,14 @@ export function finishAnalysis(raw: RawStep[], loopsTo: number, channels: number
   outroStartIdx = Math.max(Math.min(outroStartIdx, lastIdx), floorIdx);
   const outroStart = pointAt(outroStartIdx, steps[outroStartIdx]?.startRow ?? 0);
 
+  const meanEnergy = (from: number, to: number) => {
+    const slice = steps.slice(from, Math.max(from + 1, to));
+    return slice.length ? slice.reduce((sum, st) => sum + st.energy, 0) / slice.length : 0;
+  };
   return {
+    key,
+    introEnergy: meanEnergy(firstIdx, introEndIdx),
+    outroEnergy: meanEnergy(outroStartIdx, lastIdx + 1),
     steps,
     loopsTo,
     durationMs,
@@ -234,24 +271,11 @@ function medianOf(values: number[]): number {
   return v[Math.floor(v.length / 2)];
 }
 
-/**
- * Crossfade length, Mixxx style: the shorter of the outgoing outro and the incoming intro, both at the tempo they
- * will play during the mix, kept between one beat-bar and 4 patterns of the outgoing track.
- */
-export function transitionSeconds(outro: number, intro: number, minSeconds: number, maxSeconds: number): number {
-  const candidates = [outro, intro].filter((x) => x > 0);
-  const shorter = candidates.length ? Math.min(...candidates) : maxSeconds;
-  return Math.min(maxSeconds, Math.max(minSeconds, shorter));
-}
-
-export interface TransitionPlan {
+interface TransitionPlan {
   /** Crossfade length in seconds, at the tempo of the mix. */
   seconds: number;
   /** Order of the outgoing track to loop when its outro is shorter than the crossfade, or -1. */
   extendOrder: number;
-  /** Outgoing outro and incoming intro lengths in seconds, at the tempo of the mix. */
-  outroSeconds: number;
-  introSeconds: number;
 }
 
 /**
@@ -265,13 +289,13 @@ export function planTransition(a: TrackAnalysis, b: TrackAnalysis | undefined, f
   const last = a.steps[lastMusicalStep(a)];
   const lastSeconds = last ? (last.durationMs / 1000) * factorA : 0;
   const wanted = introSeconds > outroSeconds ? Math.min(introSeconds, outroSeconds + lastSeconds) : introSeconds || outroSeconds;
-  const seconds = transitionSeconds(wanted, wanted, minSeconds, maxSeconds);
+  const seconds = wanted > 0 ? Math.min(maxSeconds, Math.max(minSeconds, wanted)) : maxSeconds;
   const extendOrder = seconds > outroSeconds + 0.05 && last ? last.order : -1;
-  return { seconds, extendOrder, outroSeconds, introSeconds };
+  return { seconds, extendOrder };
 }
 
 /** Index of the last step with notes (before trailing silence or the loop back). */
-export function lastMusicalStep(a: TrackAnalysis): number {
+function lastMusicalStep(a: TrackAnalysis): number {
   for (let i = a.steps.length - 1; i >= 0; i--) if (a.steps[i].firstSoundRow >= 0) return i;
   return a.steps.length - 1;
 }
@@ -280,7 +304,16 @@ export function lastMusicalStep(a: TrackAnalysis): number {
  * Orders whose start should trigger the mix: the step before the outro (the incoming deck then starts on the next
  * pattern boundary, which is the outro start) and every later step, in case a trigger was missed.
  */
-export function mixTriggerOrders(a: TrackAnalysis): Set<number> {
+export function shouldTriggerMix(a: TrackAnalysis, order: number): boolean {
   const from = Math.max(0, a.outro.start.step - 1);
-  return new Set(a.steps.slice(from).map((s) => s.order));
+  return a.steps.some((step, index) => index >= from && step.order === order);
+}
+
+/**
+ * Trigger for a cut on the beat: the start of the last musical step, so the incoming deck takes over on the next
+ * pattern boundary, right where the outgoing music ends (or loops back).
+ */
+export function shouldTriggerCut(a: TrackAnalysis, order: number): boolean {
+  const from = lastMusicalStep(a);
+  return a.steps.some((step, index) => index >= from && step.order === order);
 }

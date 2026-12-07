@@ -14,8 +14,8 @@ function noteName(note: number): string {
 }
 
 function bpmLabel(min: number, max = min): string {
-  const first = String(Math.round(min * 10) / 10).replace('.', ',');
-  const last = String(Math.round(max * 10) / 10).replace('.', ',');
+  const first = String(Math.round(min * 10) / 10);
+  const last = String(Math.round(max * 10) / 10);
   return first === last ? `${first} BPM` : `${first}–${last} BPM`;
 }
 
@@ -48,9 +48,11 @@ export class View {
   private trackMeta = el('div', 'tag');
   private mixBanner = el('div', 'mix');
   private visual = el('canvas', 'visual');
-  private playBtn = iconButton('play', 'play', 'Play/Pausa');
+  private playBtn = iconButton('play', 'play', 'Play');
   private autoBtn = iconButton('autodj', 'autoDj', 'Auto DJ', true);
   private loopBtn = iconButton('', 'loop', 'Loop pattern');
+  private backBtn = iconButton('', 'patternBack', 'Previous pattern');
+  private forwardBtn = iconButton('', 'patternForward', 'Next pattern');
   private shownPlayIcon: 'play' | 'pause' = 'play';
   private channels = el('div', 'channels');
   private list = el('ul', 'list');
@@ -98,24 +100,22 @@ export class View {
     now.append(this.title, this.trackMeta, this.visual, this.mixBanner);
 
     const transport = el('div', 'row transport');
-    const prev = iconButton('', 'prev', 'Precedente');
-    const next = iconButton('', 'next', 'Successivo');
+    const prev = iconButton('', 'prev', 'Previous track');
+    const next = iconButton('', 'next', 'Next track');
     prev.onclick = () => this.player.prev();
     next.onclick = () => this.player.next();
     this.playBtn.onclick = () => this.player.togglePlay();
     transport.append(prev, this.playBtn, next);
 
     const pattern = el('div', 'row');
-    const back = iconButton('', 'patternBack', 'Pattern precedente');
-    const fwd = iconButton('', 'patternForward', 'Pattern successivo');
-    back.onclick = () => this.player.jumpBy(-1);
-    fwd.onclick = () => this.player.jumpBy(1);
+    this.backBtn.onclick = () => this.player.jumpBy(-1);
+    this.forwardBtn.onclick = () => this.player.jumpBy(1);
     this.loopBtn.onclick = () => this.player.toggleLoop();
     this.loopBtn.setAttribute('aria-pressed', 'false');
-    pattern.append(back, this.loopBtn, fwd);
+    pattern.append(this.backBtn, this.loopBtn, this.forwardBtn);
 
     const listCard = el('section', 'card');
-    const add = iconButton('add', 'add', 'Aggiungi file');
+    const add = iconButton('add', 'add', 'Add files');
     const input = el('input');
     input.type = 'file';
     input.multiple = true;
@@ -127,7 +127,7 @@ export class View {
       input.value = '';
       if (files.length) this.handlers.onAddFiles(files);
     };
-    const library = iconButton('library-open', 'library', 'Libreria', true);
+    const library = iconButton('library-open', 'library', 'Library', true);
     library.onclick = () => this.handlers.onOpenLibrary(library);
     const tools = el('div', 'row queue-tools');
     tools.append(add, library);
@@ -146,9 +146,9 @@ export class View {
       const num = el('span', 'num', String(ch + 1));
       const note = el('span', 'note', '···');
       hit.append(num, note);
-      hit.setAttribute('aria-label', `Canale ${ch + 1}`);
+      hit.setAttribute('aria-label', `Mute channel ${ch + 1}`);
       hit.onclick = () => this.player.toggleMute(ch);
-      const solo = iconButton('solo', 'solo', `Solo canale ${ch + 1}`);
+      const solo = iconButton('solo', 'solo', `Solo channel ${ch + 1}`);
       solo.onclick = () => this.player.toggleSolo(ch);
       root.append(vu, hit, solo);
       this.channels.append(root);
@@ -168,8 +168,13 @@ export class View {
     if (playIcon !== this.shownPlayIcon) {
       this.shownPlayIcon = playIcon;
       this.playBtn.replaceChildren(icon(playIcon));
+      this.playBtn.setAttribute('aria-label', v.playing ? 'Pause' : 'Play');
     }
     this.loopBtn.setAttribute('aria-pressed', String(s.loopPattern));
+    this.loopBtn.disabled = meta?.timeline === 'time';
+    this.backBtn.disabled = this.forwardBtn.disabled = meta?.seekable === false;
+    this.backBtn.setAttribute('aria-label', meta?.timeline === 'time' ? 'Previous time segment' : 'Previous pattern');
+    this.forwardBtn.setAttribute('aria-label', meta?.timeline === 'time' ? 'Next time segment' : 'Next pattern');
 
     const track = p.track;
     this.title.textContent = meta?.title || track?.name || '';
@@ -220,7 +225,7 @@ export class View {
         pick.append(el('span', '', t.name), el('span', 'tag', tag));
         pick.onclick = () => void this.player.playIndex(i);
         li.append(pick);
-        const rm = iconButton('remove', 'remove', `Rimuovi dalla scaletta: ${t.name}`);
+        const rm = iconButton('remove', 'remove', `Remove ${t.name} from queue`);
         rm.onclick = () => this.handlers.onRemove(t);
         li.append(rm);
         return li;

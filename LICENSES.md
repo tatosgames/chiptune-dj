@@ -5,6 +5,11 @@
 | [libxmp](https://github.com/libxmp/libxmp) 4.7.4 | Tracker engine, compiled into `public/xmp.wasm` | MIT |
 | [wasi-sdk](https://github.com/WebAssembly/wasi-sdk) 25 (wasi-libc) | Build toolchain; wasi-libc is linked into the WASM | Apache-2.0 WITH LLVM-exception / MIT / CC0 (wasi-libc parts) |
 | [spessasynth_core](https://github.com/spessasus/spessasynth_core) 4.4.15 | MIDI synthesizer and sequencer, bundled in the worklet | Apache-2.0 |
+| [Game Music Emu](https://github.com/libgme/game-music-emu) | Console decoder in `public/console/gme.wasm` | [Notices and corresponding source](public/console/gme.NOTICE.md) |
+| [ymfm](https://github.com/aaronsgiles/ymfm) and MAME-derived PCM cores | YM2151, MultiPCM and OKIM6295 in the standalone arcade VGM decoder | [BSD-3-Clause notices](public/console/arcade.LICENSE.txt) |
+| LazyUSF2, PSFLib and zlib | USF/MiniUSF decoder in `public/console/usf.wasm` | [Licenses](public/console/usf.LICENSE.txt) · [Corresponding source](public/console/usf-source.tar.gz) |
+| ViOGSF, PSFLib and zlib | GSF/MiniGSF decoder in `public/console/gsf.wasm` | [Notices and rebuild instructions](native/gsf-NOTICES.md) |
+| [libsidplayfp](https://github.com/libsidplayfp/libsidplayfp) and SIDLite | Standalone PSID decoder in `public/console/sid.wasm` | [Notices and corresponding source](public/console/sid-NOTICE.md) |
 | [Tabler Icons](https://tabler.io/icons) 3.55.0 | UI icons, 11 icons vendored in `src/ui/icons.ts` (licence in `public/licenses/tabler-icons.txt`) | MIT |
 | Vite, vite-plugin-pwa, Workbox, TypeScript, Vitest | Build and test tooling | MIT |
 

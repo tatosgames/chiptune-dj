@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
+import { gzipSync } from 'node:zlib';
 import { createWorker } from './index.ts';
 
 const ORIGIN = 'https://example.test';
@@ -30,7 +31,7 @@ function harness(audio = () => new Response(midi), items = [sample]) {
       }
       return Response.json({ items, total: items.length });
     }
-    assert.equal(url.href, SOURCE);
+    assert.ok(items.some((item) => item.href === url.href));
     return audio();
   }, () => time);
   return {
@@ -91,7 +92,8 @@ test('search normalizes catalog items, deduplicates IDs, and only signs compatib
   assert.deepEqual(first, {
     id: 'zGhsTVqj', name: 'Sonicboom.mid', file: sample.file, ext: 'MID', page: 'https://chiptune.app/?play=zGhsTVqj',
   });
-  assert.ok(items.slice(1).every((item) => !item.ticket));
+  assert.ok(items.find(({ id }) => id === 'console').ticket);
+  assert.ok(items.slice(1).filter(({ id }) => id !== 'console').every((item) => !item.ticket));
 });
 
 test('downloads a signed, origin-bound track and blocks altered, expired or cross-origin tickets', async () => {
@@ -109,6 +111,17 @@ test('downloads a signed, origin-bound track and blocks altered, expired or cros
   worker.advance(15 * 60 * 1000);
   assert.equal((await worker.get(path)).status, 410);
   assert.equal(worker.calls.length, 2);
+});
+
+test('downloads a console track signed by the Worker', async () => {
+  const song = { song_id: 'console', file: 'Sonic.vgz', href: 'https://gifx.co/music/Sonic.vgz' };
+  const vgz = gzipSync(Buffer.from('Vgm '));
+  const worker = harness(() => new Response(vgz), [song]);
+  const ticket = await firstTicket(worker);
+  assert.ok(ticket);
+  const response = await worker.get(`/audio?ticket=${encodeURIComponent(ticket)}`);
+  assert.equal(response.status, 200);
+  assert.deepEqual(Buffer.from(await response.arrayBuffer()), vgz);
 });
 
 test('refreshes a ticket using the exact catalog path and ID even when a title search is ambiguous', async () => {

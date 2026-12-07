@@ -87,7 +87,7 @@ export function parseFavorites(contents: string): CollectionTrack[] {
     if (!item || typeof item.id !== 'string' || typeof item.name !== 'string' || typeof item.ext !== 'string' ||
       typeof item.source !== 'string' || !SOURCES.has(item.source) || !item.name.trim() ||
       item.id.length > 1024 || item.name.length > 1024 || !/^[a-z0-9]{0,16}$/i.test(item.ext) ||
-      !/^(?:chiptune:[A-Za-z0-9_-]+|(?:local|set):.+)$/.test(item.id)) {
+      !/^(?:(?:chiptune|catalog):[A-Za-z0-9_-]+|(?:local|set):.+)$/.test(item.id)) {
       throw new AppError('CORRUPT_FILE', 'The favorites file references an invalid track');
     }
     const bpm = item.bpm;
@@ -97,7 +97,8 @@ export function parseFavorites(contents: string): CollectionTrack[] {
       bpm: bpm && Number.isFinite(bpm.min) && Number.isFinite(bpm.max) && bpm.min > 0 && bpm.max >= bpm.min
         ? { min: bpm.min, max: bpm.max } : undefined,
       estimated: item.estimated === true,
-      page: item.id.startsWith('chiptune:') ? chiptunePage(item.id.slice(9)) : undefined,
+      page: item.id.startsWith('chiptune:') ? chiptunePage(item.id.slice(9)) : item.source === 'catalog'
+        ? optionalText(item.page, 2048) : undefined,
       description: optionalText(item.description, 2048),
     });
   }

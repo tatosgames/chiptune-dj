@@ -791,7 +791,7 @@
           "rank": 28
         }
       ],
-      "file": "mid/DOS - Duke Nukem 3D - Tune # Duke Nukem 3d.mid",
+      "file": "mid/DOS - Duke Nukem 3D - Tune - Duke Nukem 3d.mid",
       "page": "https://chiptune.app/?play=f2wU7e3S",
       "status": "verified",
       "bytes": 14287,
@@ -4567,6 +4567,830 @@
       "tempo": {
         "source": "unknown"
       }
+    },
+    {
+      "id": "demozoo-77525",
+      "name": "Kootie Var E Du?",
+      "artist": "Dubmood & zabutom",
+      "platform": "TRK",
+      "format": "XM",
+      "page": "https://demozoo.org/music/77525/",
+      "source": "https://media.demozoo.org/music/75/d6/kootiee.XM",
+      "module_links": [
+        "https://media.demozoo.org/music/75/d6/kootiee.XM",
+        "https://ftp.modland.com/pub/modules/Fasttracker%202/Dubmood/coop-Zabutom/a%20tribute%20to%20kootie.xm"
+      ],
+      "credits": [
+        {
+          "name": "Dubmood",
+          "role": "Music"
+        },
+        {
+          "name": "zabutom",
+          "role": "Music"
+        }
+      ],
+      "status": "linked",
+      "musicdisks": [
+        {
+          "id": "demozoo-182071",
+          "position": 1
+        }
+      ]
+    },
+    {
+      "id": "demozoo-182179",
+      "name": ".august...",
+      "artist": "Blz",
+      "platform": "TRK",
+      "format": "XM",
+      "page": "https://demozoo.org/music/182179/",
+      "source": "https://ftp.modland.com/pub/modules/Fasttracker%202/Blz/august.xm",
+      "module_links": [
+        "https://ftp.modland.com/pub/modules/Fasttracker%202/Blz/august.xm"
+      ],
+      "credits": [
+        {
+          "name": "Blz",
+          "role": "Music"
+        }
+      ],
+      "status": "linked",
+      "musicdisks": [
+        {
+          "id": "demozoo-182071",
+          "position": 2
+        }
+      ]
+    },
+    {
+      "id": "demozoo-102798",
+      "name": ".chaos#1 intro...",
+      "artist": "Blz & Dubmood & zabutom",
+      "platform": "TRK",
+      "format": "XM",
+      "page": "https://demozoo.org/music/102798/",
+      "source": "https://ftp.modland.com/pub/modules/Fasttracker%202/Dubmood/coop-BLZ/chaos%231%20intro.xm",
+      "module_links": [
+        "https://ftp.modland.com/pub/modules/Fasttracker%202/Dubmood/coop-BLZ/chaos%231%20intro.xm",
+        "https://archive.org/download/dubmood-all-xm-modules/Chaos_1_Intro.xm"
+      ],
+      "credits": [
+        {
+          "name": "Blz",
+          "role": "Music"
+        },
+        {
+          "name": "Dubmood",
+          "role": "Music"
+        },
+        {
+          "name": "zabutom",
+          "role": "Music"
+        }
+      ],
+      "status": "linked",
+      "musicdisks": [
+        {
+          "id": "demozoo-182071",
+          "position": 3
+        }
+      ]
+    },
+    {
+      "id": "demozoo-182180",
+      "name": "Crackit",
+      "artist": "zabutom",
+      "platform": "TRK",
+      "format": "XM",
+      "page": "https://demozoo.org/music/182180/",
+      "source": "https://amp.dascene.net/module/129859",
+      "module_links": [
+        "https://amp.dascene.net/module/129859"
+      ],
+      "credits": [
+        {
+          "name": "zabutom",
+          "role": "Music"
+        }
+      ],
+      "status": "linked",
+      "musicdisks": [
+        {
+          "id": "demozoo-182071",
+          "position": 4
+        }
+      ]
+    },
+    {
+      "id": "demozoo-102567",
+      "name": "3D Galax",
+      "artist": "Dubmood",
+      "platform": "TRK",
+      "format": "XM",
+      "page": "https://demozoo.org/music/102567/",
+      "source": "https://media.demozoo.org/music/7b/77/3dgalax.XM",
+      "module_links": [
+        "https://media.demozoo.org/music/7b/77/3dgalax.XM"
+      ],
+      "credits": [
+        {
+          "name": "Dubmood",
+          "role": "Music"
+        }
+      ],
+      "status": "linked",
+      "musicdisks": [
+        {
+          "id": "demozoo-182071",
+          "position": 5
+        }
+      ]
+    },
+    {
+      "id": "demozoo-69639",
+      "name": "Chiphop #3",
+      "artist": "Dubmood",
+      "platform": "TRK",
+      "format": "XM",
+      "page": "https://demozoo.org/music/69639/",
+      "source": "https://media.demozoo.org/music/4a/99/chiphop3.XM",
+      "module_links": [
+        "https://media.demozoo.org/music/4a/99/chiphop3.XM"
+      ],
+      "credits": [
+        {
+          "name": "Dubmood",
+          "role": "Music"
+        }
+      ],
+      "status": "linked",
+      "musicdisks": [
+        {
+          "id": "demozoo-182071",
+          "position": 6
+        }
+      ]
+    },
+    {
+      "id": "demozoo-182181",
+      "name": "4everblue Morninsky",
+      "artist": "Dubmood",
+      "platform": "TRK",
+      "format": "XM",
+      "page": "https://demozoo.org/music/182181/",
+      "source": "https://ftp.modland.com/pub/modules/Fasttracker%202/Dubmood/4everblue%20morninsky.xm",
+      "module_links": [
+        "https://ftp.modland.com/pub/modules/Fasttracker%202/Dubmood/4everblue%20morninsky.xm"
+      ],
+      "credits": [
+        {
+          "name": "Dubmood",
+          "role": "Music"
+        }
+      ],
+      "status": "linked",
+      "musicdisks": [
+        {
+          "id": "demozoo-182071",
+          "position": 7
+        }
+      ]
+    },
+    {
+      "id": "demozoo-102834",
+      "name": "Songs from the Cell",
+      "artist": "Dubmood & zabutom",
+      "platform": "TRK",
+      "format": "XM",
+      "page": "https://demozoo.org/music/102834/",
+      "source": "https://media.demozoo.org/music/64/d0/songs_f.XM",
+      "module_links": [
+        "https://media.demozoo.org/music/64/d0/songs_f.XM"
+      ],
+      "credits": [
+        {
+          "name": "Dubmood",
+          "role": "Music"
+        },
+        {
+          "name": "zabutom",
+          "role": "Music"
+        }
+      ],
+      "status": "linked",
+      "musicdisks": [
+        {
+          "id": "demozoo-182071",
+          "position": 8
+        }
+      ]
+    },
+    {
+      "id": "demozoo-182182",
+      "name": "Lite Lösa Tankar Åså",
+      "artist": "Dubmood & zabutom",
+      "platform": "TRK",
+      "format": "XM",
+      "page": "https://demozoo.org/music/182182/",
+      "source": "https://ftp.modland.com/pub/modules/Fasttracker%202/Dubmood/lite%20losa%20tankar%20asa.xm",
+      "module_links": [
+        "https://ftp.modland.com/pub/modules/Fasttracker%202/Dubmood/lite%20losa%20tankar%20asa.xm"
+      ],
+      "credits": [
+        {
+          "name": "Dubmood",
+          "role": "Music"
+        },
+        {
+          "name": "zabutom",
+          "role": "Music"
+        }
+      ],
+      "status": "linked",
+      "musicdisks": [
+        {
+          "id": "demozoo-182071",
+          "position": 9
+        }
+      ]
+    },
+    {
+      "id": "demozoo-182156",
+      "name": "Brokenbrain",
+      "artist": "JosSs",
+      "platform": "TRK",
+      "format": "MOD",
+      "page": "https://demozoo.org/music/182156/",
+      "source": "https://ftp.modland.com/pub/modules/Protracker/Josss/brokenbrain.mod",
+      "module_links": [
+        "https://ftp.modland.com/pub/modules/Protracker/Josss/brokenbrain.mod"
+      ],
+      "credits": [
+        {
+          "name": "JosSs",
+          "role": "Music"
+        }
+      ],
+      "status": "linked",
+      "musicdisks": [
+        {
+          "id": "demozoo-182071",
+          "position": 10
+        }
+      ]
+    },
+    {
+      "id": "demozoo-182183",
+      "name": "ChipPpikal by JosSs",
+      "artist": "JosSs",
+      "platform": "TRK",
+      "format": "XM",
+      "page": "https://demozoo.org/music/182183/",
+      "source": "https://ftp.modland.com/pub/modules/Fasttracker%202/Josss/chippikal%20extended.xm",
+      "module_links": [
+        "https://ftp.modland.com/pub/modules/Fasttracker%202/Josss/chippikal%20extended.xm"
+      ],
+      "credits": [
+        {
+          "name": "JosSs",
+          "role": "Music"
+        }
+      ],
+      "status": "linked",
+      "musicdisks": [
+        {
+          "id": "demozoo-182071",
+          "position": 11
+        }
+      ]
+    },
+    {
+      "id": "demozoo-105722",
+      "name": "HappyNext",
+      "artist": "JosSs",
+      "platform": "TRK",
+      "format": "XM",
+      "page": "https://demozoo.org/music/105722/",
+      "source": "https://ftp.modland.com/pub/modules/Fasttracker%202/Josss/happynext.xm",
+      "module_links": [
+        "https://ftp.modland.com/pub/modules/Fasttracker%202/Josss/happynext.xm"
+      ],
+      "credits": [
+        {
+          "name": "JosSs",
+          "role": "Music"
+        }
+      ],
+      "status": "linked",
+      "musicdisks": [
+        {
+          "id": "demozoo-182071",
+          "position": 12
+        }
+      ]
+    },
+    {
+      "id": "demozoo-182185",
+      "name": "Pixeltropia by JosSs",
+      "artist": "JosSs",
+      "platform": "TRK",
+      "format": "XM",
+      "page": "https://demozoo.org/music/182185/",
+      "source": "https://ftp.modland.com/pub/modules/Fasttracker%202/Josss/pixeltropia.xm",
+      "module_links": [
+        "https://ftp.modland.com/pub/modules/Fasttracker%202/Josss/pixeltropia.xm"
+      ],
+      "credits": [
+        {
+          "name": "JosSs",
+          "role": "Music"
+        }
+      ],
+      "status": "linked",
+      "musicdisks": [
+        {
+          "id": "demozoo-182071",
+          "position": 13
+        }
+      ]
+    },
+    {
+      "id": "demozoo-67960",
+      "name": "Reed-e-Kal",
+      "artist": "JosSs",
+      "platform": "TRK",
+      "format": "XM",
+      "page": "https://demozoo.org/music/67960/",
+      "source": "https://ftp.modland.com/pub/modules/Fasttracker%202/Josss/reed-e-kal.xm",
+      "module_links": [
+        "https://ftp.modland.com/pub/modules/Fasttracker%202/Josss/reed-e-kal.xm"
+      ],
+      "credits": [
+        {
+          "name": "JosSs",
+          "role": "Music"
+        }
+      ],
+      "status": "linked",
+      "musicdisks": [
+        {
+          "id": "demozoo-182071",
+          "position": 14
+        }
+      ]
+    },
+    {
+      "id": "demozoo-182186",
+      "name": ".june...",
+      "artist": "Blz",
+      "platform": "TRK",
+      "format": "XM",
+      "page": "https://demozoo.org/music/182186/",
+      "source": "https://ftp.modland.com/pub/modules/Fasttracker%202/Blz/june.xm",
+      "module_links": [
+        "https://ftp.modland.com/pub/modules/Fasttracker%202/Blz/june.xm"
+      ],
+      "credits": [
+        {
+          "name": "Blz",
+          "role": "Music"
+        }
+      ],
+      "status": "linked",
+      "musicdisks": [
+        {
+          "id": "demozoo-182071",
+          "position": 15
+        }
+      ]
+    },
+    {
+      "id": "demozoo-182187",
+      "name": ".march...",
+      "artist": "Blz",
+      "platform": "TRK",
+      "format": "XM",
+      "page": "https://demozoo.org/music/182187/",
+      "source": "https://ftp.modland.com/pub/modules/Fasttracker%202/Blz/march.xm",
+      "module_links": [
+        "https://ftp.modland.com/pub/modules/Fasttracker%202/Blz/march.xm"
+      ],
+      "credits": [
+        {
+          "name": "Blz",
+          "role": "Music"
+        }
+      ],
+      "status": "linked",
+      "musicdisks": [
+        {
+          "id": "demozoo-182071",
+          "position": 16
+        }
+      ]
+    },
+    {
+      "id": "demozoo-182188",
+      "name": "Boredom (Nightbeat)",
+      "artist": "NightBeat",
+      "platform": "TRK",
+      "format": "XM",
+      "page": "https://demozoo.org/music/182188/",
+      "source": "https://amp.dascene.net/module/92799",
+      "module_links": [
+        "https://amp.dascene.net/module/92799"
+      ],
+      "credits": [
+        {
+          "name": "NightBeat",
+          "role": "Music"
+        }
+      ],
+      "status": "linked",
+      "musicdisks": [
+        {
+          "id": "demozoo-182071",
+          "position": 17
+        }
+      ]
+    },
+    {
+      "id": "demozoo-182189",
+      "name": "Doobtro",
+      "artist": "NightBeat",
+      "platform": "TRK",
+      "format": "XM",
+      "page": "https://demozoo.org/music/182189/",
+      "source": "https://amp.dascene.net/module/129863",
+      "module_links": [
+        "https://amp.dascene.net/module/129863"
+      ],
+      "credits": [
+        {
+          "name": "NightBeat",
+          "role": "Music"
+        }
+      ],
+      "status": "linked",
+      "musicdisks": [
+        {
+          "id": "demozoo-182071",
+          "position": 18
+        }
+      ]
+    },
+    {
+      "id": "demozoo-59259",
+      "name": "Essentials Intact",
+      "artist": "NightBeat",
+      "platform": "TRK",
+      "format": "MOD",
+      "page": "https://demozoo.org/music/59259/",
+      "source": "https://files.scene.org/get/parties/2002/dreamhack02/mmul/10_essentials_intact_by_nightbeat.zip",
+      "module_links": [
+        "https://files.scene.org/get/parties/2002/dreamhack02/mmul/10_essentials_intact_by_nightbeat.zip"
+      ],
+      "credits": [
+        {
+          "name": "NightBeat",
+          "role": "Music"
+        }
+      ],
+      "status": "linked",
+      "musicdisks": [
+        {
+          "id": "demozoo-182071",
+          "position": 19
+        }
+      ],
+      "archive_member": "10_essentials_intact_by_nightbeat.mod"
+    },
+    {
+      "id": "demozoo-20673",
+      "name": "Kweed",
+      "artist": "NightBeat",
+      "platform": "TRK",
+      "format": "MOD",
+      "page": "https://demozoo.org/music/20673/",
+      "source": "https://ftp.modland.com/pub/modules/Protracker/Nightbeat/kweed.mod",
+      "module_links": [
+        "https://ftp.modland.com/pub/modules/Protracker/Nightbeat/kweed.mod",
+        "https://files.scene.org/get/parties/2003/underscore03/chip/nightbeat-kweed.zip"
+      ],
+      "credits": [
+        {
+          "name": "NightBeat",
+          "role": "Music"
+        }
+      ],
+      "status": "linked",
+      "musicdisks": [
+        {
+          "id": "demozoo-182071",
+          "position": 20
+        }
+      ]
+    },
+    {
+      "id": "demozoo-182190",
+      "name": "Poke (Nightbeat)",
+      "artist": "NightBeat",
+      "platform": "TRK",
+      "format": "MOD",
+      "page": "https://demozoo.org/music/182190/",
+      "source": "https://amp.dascene.net/module/129864",
+      "module_links": [
+        "https://amp.dascene.net/module/129864"
+      ],
+      "credits": [
+        {
+          "name": "NightBeat",
+          "role": "Music"
+        }
+      ],
+      "status": "linked",
+      "musicdisks": [
+        {
+          "id": "demozoo-182071",
+          "position": 21
+        }
+      ]
+    },
+    {
+      "id": "demozoo-182173",
+      "name": "Sunflower",
+      "artist": "Blz",
+      "platform": "TRK",
+      "format": "XM",
+      "page": "https://demozoo.org/music/182173/",
+      "source": "https://ftp.modland.com/pub/modules/Fasttracker%202/Blz/sunflower.xm",
+      "module_links": [
+        "https://ftp.modland.com/pub/modules/Fasttracker%202/Blz/sunflower.xm"
+      ],
+      "credits": [
+        {
+          "name": "Blz",
+          "role": "Music"
+        }
+      ],
+      "status": "linked",
+      "musicdisks": [
+        {
+          "id": "demozoo-182071",
+          "position": 22
+        }
+      ]
+    },
+    {
+      "id": "demozoo-105327",
+      "name": "Toilet Story",
+      "artist": "Ghidorah",
+      "platform": "TRK",
+      "format": "XM",
+      "page": "https://demozoo.org/music/105327/",
+      "source": "https://ftp.modland.com/pub/modules/Fasttracker%202/Ghidorah/toilet%20story.xm",
+      "module_links": [
+        "https://ftp.modland.com/pub/modules/Fasttracker%202/Ghidorah/toilet%20story.xm"
+      ],
+      "credits": [
+        {
+          "name": "Ghidorah",
+          "role": "Music"
+        }
+      ],
+      "status": "linked",
+      "musicdisks": [
+        {
+          "id": "demozoo-182071",
+          "position": 23
+        }
+      ]
+    },
+    {
+      "id": "demozoo-105492",
+      "name": "Toilet Story 2",
+      "artist": "Ghidorah",
+      "platform": "TRK",
+      "format": "XM",
+      "page": "https://demozoo.org/music/105492/",
+      "source": "https://ftp.modland.com/pub/modules/Fasttracker%202/Ghidorah/toilet%20story%20ii.xm",
+      "module_links": [
+        "https://ftp.modland.com/pub/modules/Fasttracker%202/Ghidorah/toilet%20story%20ii.xm"
+      ],
+      "credits": [
+        {
+          "name": "Ghidorah",
+          "role": "Music"
+        }
+      ],
+      "status": "linked",
+      "musicdisks": [
+        {
+          "id": "demozoo-182071",
+          "position": 24
+        }
+      ]
+    },
+    {
+      "id": "demozoo-182191",
+      "name": "Toilet Story 3",
+      "artist": "Ghidorah",
+      "platform": "TRK",
+      "format": "XM",
+      "page": "https://demozoo.org/music/182191/",
+      "source": "https://ftp.modland.com/pub/modules/Fasttracker%202/Ghidorah/coop-Zerion/toilet%20story%203.xm",
+      "module_links": [
+        "https://ftp.modland.com/pub/modules/Fasttracker%202/Ghidorah/coop-Zerion/toilet%20story%203.xm"
+      ],
+      "credits": [
+        {
+          "name": "Ghidorah",
+          "role": "Music"
+        }
+      ],
+      "status": "linked",
+      "musicdisks": [
+        {
+          "id": "demozoo-182071",
+          "position": 25
+        }
+      ]
+    },
+    {
+      "id": "demozoo-155825",
+      "name": "Toilet Story 4",
+      "artist": "Ghidorah",
+      "platform": "TRK",
+      "format": "XM",
+      "page": "https://demozoo.org/music/155825/",
+      "source": "https://ftp.modland.com/pub/modules/Fasttracker%202/Ghidorah/toilet%20story%204%20u.xm",
+      "module_links": [
+        "https://ftp.modland.com/pub/modules/Fasttracker%202/Ghidorah/toilet%20story%204%20u.xm"
+      ],
+      "credits": [
+        {
+          "name": "Ghidorah",
+          "role": "Music"
+        }
+      ],
+      "status": "linked",
+      "musicdisks": [
+        {
+          "id": "demozoo-182071",
+          "position": 26
+        }
+      ]
+    },
+    {
+      "id": "demozoo-155778",
+      "name": "Toilet Story 5",
+      "artist": "Ghidorah",
+      "platform": "TRK",
+      "format": "XM",
+      "page": "https://demozoo.org/music/155778/",
+      "source": "https://ftp.modland.com/pub/modules/Fasttracker%202/Ghidorah/toilet%20story%205.xm",
+      "module_links": [
+        "https://ftp.modland.com/pub/modules/Fasttracker%202/Ghidorah/toilet%20story%205.xm"
+      ],
+      "credits": [
+        {
+          "name": "Ghidorah",
+          "role": "Music"
+        }
+      ],
+      "status": "linked",
+      "musicdisks": [
+        {
+          "id": "demozoo-182071",
+          "position": 27
+        }
+      ]
+    },
+    {
+      "id": "demozoo-182192",
+      "name": "Toilet Story 6 (aka. Toilet Sex!)",
+      "artist": "Ghidorah",
+      "platform": "TRK",
+      "format": "XM",
+      "page": "https://demozoo.org/music/182192/",
+      "source": "https://ftp.modland.com/pub/modules/Fasttracker%202/Ghidorah/toilet%20sex%21.xm",
+      "module_links": [
+        "https://ftp.modland.com/pub/modules/Fasttracker%202/Ghidorah/toilet%20sex%21.xm"
+      ],
+      "credits": [
+        {
+          "name": "Ghidorah",
+          "role": "Music"
+        }
+      ],
+      "status": "linked",
+      "musicdisks": [
+        {
+          "id": "demozoo-182071",
+          "position": 28
+        }
+      ]
+    },
+    {
+      "id": "demozoo-182193",
+      "name": "Return of the Ninja",
+      "artist": "zabutom",
+      "platform": "TRK",
+      "format": "XM",
+      "page": "https://demozoo.org/music/182193/",
+      "source": "https://amp.dascene.net/module/129363",
+      "module_links": [
+        "https://amp.dascene.net/module/129363"
+      ],
+      "credits": [
+        {
+          "name": "zabutom",
+          "role": "Music"
+        }
+      ],
+      "status": "linked",
+      "musicdisks": [
+        {
+          "id": "demozoo-182071",
+          "position": 29
+        }
+      ]
+    },
+    {
+      "id": "demozoo-182194",
+      "name": "Dubmood Is a Robot",
+      "artist": "zabutom",
+      "platform": "TRK",
+      "format": "XM",
+      "page": "https://demozoo.org/music/182194/",
+      "source": "https://amp.dascene.net/module/129860",
+      "module_links": [
+        "https://amp.dascene.net/module/129860"
+      ],
+      "credits": [
+        {
+          "name": "zabutom",
+          "role": "Music"
+        }
+      ],
+      "status": "linked",
+      "musicdisks": [
+        {
+          "id": "demozoo-182071",
+          "position": 30
+        }
+      ]
+    },
+    {
+      "id": "demozoo-182195",
+      "name": "Flying Hero",
+      "artist": "zabutom",
+      "platform": "TRK",
+      "format": "XM",
+      "page": "https://demozoo.org/music/182195/",
+      "source": "https://ftp.modland.com/pub/modules/Fasttracker%202/Zabutom/flying%20hero.xm",
+      "module_links": [
+        "https://ftp.modland.com/pub/modules/Fasttracker%202/Zabutom/flying%20hero.xm"
+      ],
+      "credits": [
+        {
+          "name": "zabutom",
+          "role": "Music"
+        }
+      ],
+      "status": "linked",
+      "musicdisks": [
+        {
+          "id": "demozoo-182071",
+          "position": 31
+        }
+      ]
+    },
+    {
+      "id": "demozoo-182196",
+      "name": "Teenage Riot III",
+      "artist": "zabutom",
+      "platform": "TRK",
+      "format": "XM",
+      "page": "https://demozoo.org/music/182196/",
+      "source": "https://amp.dascene.net/module/147796",
+      "module_links": [
+        "https://amp.dascene.net/module/147796"
+      ],
+      "credits": [
+        {
+          "name": "zabutom",
+          "role": "Music"
+        }
+      ],
+      "status": "linked",
+      "musicdisks": [
+        {
+          "id": "demozoo-182071",
+          "position": 32
+        }
+      ]
     }
   ],
   "dependencies": [
@@ -4581,6 +5405,64 @@
       "bytes": 1228676,
       "sha256": "e0504b90288e6afbe3109f6a14310ccd3d5d3f473301c3a9bff96b07d95cf95f",
       "status": "verified"
+    }
+  ],
+  "musicdisks": [
+    {
+      "id": "demozoo-182071",
+      "title": "Chipdisk 4 - The Essentials",
+      "group": "Razor 1911",
+      "released": "2004-11-25",
+      "event": "Dreamhack 2004",
+      "page": "https://demozoo.org/productions/182071/",
+      "archive": "https://files.scene.org/view/demos/groups/razor_1911/windows/chipdisk_4_%282004%29%28razor_1911%29%28win32%29%28chipdisk%29.zip",
+      "track_count": 32,
+      "credits": [
+        {
+          "name": "AM",
+          "role": "Graphics"
+        },
+        {
+          "name": "blackpanther",
+          "role": "Code"
+        },
+        {
+          "name": "Blz",
+          "role": "Music"
+        },
+        {
+          "name": "Dubmood",
+          "role": "Music"
+        },
+        {
+          "name": "Ghidorah",
+          "role": "Music"
+        },
+        {
+          "name": "JosSs",
+          "role": "Music"
+        },
+        {
+          "name": "Maxxtro",
+          "role": "Graphics"
+        },
+        {
+          "name": "NightBeat",
+          "role": "Music"
+        },
+        {
+          "name": "Rambo",
+          "role": "Graphics"
+        },
+        {
+          "name": "Sprocket",
+          "role": "Graphics"
+        },
+        {
+          "name": "zabutom",
+          "role": "Music"
+        }
+      ]
     }
   ]
 }

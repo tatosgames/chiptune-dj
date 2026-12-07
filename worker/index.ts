@@ -1,3 +1,5 @@
+import { ONLINE_AUDIO_EXTENSIONS } from '../src/library/online-formats.ts';
+
 interface RateLimiter {
   limit(options: { key: string }): Promise<{ success: boolean }>;
 }
@@ -30,7 +32,6 @@ const MAX_SEARCH_BYTES = 256 * 1024;
 const MAX_DIRECTORY_BYTES = 1024 * 1024;
 const MAX_AUDIO_BYTES = 8 * 1024 * 1024;
 const TICKET_SECONDS = 15 * 60;
-const AUDIO_EXTENSIONS = new Set(['MID', 'MIDI', 'RMI', 'MOD', 'XM', 'S3M', 'IT']);
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();
 
@@ -102,7 +103,7 @@ async function readTicket(key: CryptoKey, ticket: string | null, origin: string,
 }
 
 function audioUrl(href: unknown, ext: string): string | undefined {
-  if (typeof href !== 'string' || href.length > 1800 || !AUDIO_EXTENSIONS.has(ext)) return;
+  if (typeof href !== 'string' || href.length > 1800 || !ONLINE_AUDIO_EXTENSIONS.has(ext)) return;
   try {
     const url = new URL(href);
     if (url.origin !== 'https://gifx.co' || url.username || url.password || url.search || url.hash
@@ -166,6 +167,32 @@ function looksLikeAudio(bytes: Uint8Array, ext: string): boolean {
       return at(44, 'SCRM');
     case 'IT':
       return at(0, 'IMPM');
+    case 'NSF':
+      return bytes.length > 128 && at(0, 'NESM\x1a');
+    case 'NSFE':
+      return at(0, 'NSFE');
+    case 'SPC':
+      return at(0, 'SNES-SPC700 Sound File Data');
+    case 'GBS':
+      return bytes.length > 112 && at(0, 'GBS\x01');
+    case 'VGM':
+      return at(0, 'Vgm ');
+    case 'VGZ':
+      return bytes.length >= 20 && at(0, '\x1f\x8b\x08');
+    case 'AY':
+      return at(0, 'ZXAYEMUL');
+    case 'HES':
+      return at(0, 'HESM');
+    case 'KSS':
+      return at(0, 'KSCC') || at(0, 'KSSX');
+    case 'SAP':
+      return at(0, 'SAP\r') || at(0, 'SAP\n');
+    case 'USF':
+      return at(0, 'PSF\x21');
+    case 'GSF':
+      return at(0, 'PSF\x22');
+    case 'SID':
+      return bytes.length >= 0x7c && at(0, 'PSID');
     case 'MOD': {
       const tag = decoder.decode(bytes.subarray(1080, 1084));
       return /^(M\.K\.|M!K!|M&K!|N\.T\.|[0-9]CHN|[0-9]{2}CH|FLT[48]|EXO[48]|CD81|OKTA|OCTA|TDZ[1-3])$/.test(tag);

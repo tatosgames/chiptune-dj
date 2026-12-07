@@ -139,6 +139,22 @@ EXPORT(dj_event) int dj_event(Deck *d, int pat, int row, int ch) {
   return e->note | (e->ins << 8) | (e->fxt << 16) | ((unsigned)e->fxp << 24);
 }
 
+/* Sounding pitch in semitones (0 = C-0) of note (1-based, as in pattern events) played by instrument ins (1-based):
+ * the note plus the key map and sample transpose, finetune rounded. -1 for no note, no instrument or an empty key slot. */
+EXPORT(dj_note_pitch) int dj_note_pitch(Deck *d, int ins, int note) {
+  struct xmp_module_info mi; xmp_get_module_info(d->ctx, &mi);
+  struct xmp_module *m = mi.mod;
+  if (note < 1 || note > XMP_MAX_KEYS || ins < 1 || ins > m->ins) return -1;
+  struct xmp_instrument *xi = &m->xxi[ins - 1];
+  int key = note - 1;
+  int sub = xi->map[key].ins;
+  if (sub == 0xff || sub >= xi->nsm || !xi->sub) return -1;
+  struct xmp_subinstrument *s = &xi->sub[sub];
+  if (s->sid < 0 || s->sid >= m->smp || m->xxs[s->sid].len <= 2) return -1;
+  int fin = s->fin >= 0 ? (s->fin + 64) / 128 : -((-s->fin + 64) / 128);
+  return key + xi->map[key].xpo + s->xpo + fin;
+}
+
 /* Second effect and volume column: f2t | f2p << 8 | vol << 16. */
 EXPORT(dj_event2) int dj_event2(Deck *d, int pat, int row, int ch) {
   struct xmp_module_info mi; xmp_get_module_info(d->ctx, &mi);

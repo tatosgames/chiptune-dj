@@ -2,7 +2,7 @@
 
 ## Progetto
 
-Lucatronico Chiptune DJ è un prototipo web mobile-first per riprodurre e mixare moduli tracker (MOD, XM, S3M, IT e altri formati supportati da libxmp). Usa TypeScript strict, Vite, DOM nativo, Web Audio e IndexedDB. La build è una PWA con supporto offline dopo il primo caricamento. Usa `README.md` per l'avvio e i controlli, `NOTES.md` per stato e limiti del prototipo e `LICENSES.md` per le licenze. MIDI e formati console come NSF, SPC e VGM sono lavoro futuro.
+Lucatronico Chiptune DJ è un prototipo web mobile-first per riprodurre e mixare moduli tracker, MIDI e musica da console. Usa TypeScript strict, Vite, DOM nativo, Web Audio e IndexedDB. La build è una PWA con supporto offline dopo il primo caricamento. Usa `README.md` per avvio, controlli e formati supportati, `NOTES.md` per lo stato del prototipo e `LICENSES.md` per le licenze.
 
 ## Dove intervenire
 
@@ -10,6 +10,7 @@ Lucatronico Chiptune DJ è un prototipo web mobile-first per riprodurre e mixare
 - `src/dj/player.ts` è il punto di controllo di playlist, deck attivo, mute/solo e Auto DJ. Usa l'interfaccia `MixerPort` per mantenere la logica verificabile senza browser. La matematica del tempo e del crossfade è in `src/dj/tempo.ts`.
 - `src/audio/mixer.ts` possiede l'AudioContext e il grafo audio. `src/audio/protocol.ts` definisce i messaggi tipizzati tra il thread principale e `src/audio/dj-worklet.ts`.
 - `src/audio/dj-worklet.ts` renderizza entrambi i deck nello stesso AudioWorklet, con un'istanza WASM per deck e un'uscita stereo ciascuno. `src/audio/xmp-engine.ts` e `src/audio/wasi-shim.ts` collegano TypeScript al motore compilato da `native/xmp_glue.c`.
+- `src/audio/console-engine.ts` esegue i decoder console WASM caricati su richiesta. I deck console usano la posizione temporale e il crossfade senza beat matching.
 - `src/library/library.ts` unisce la scaletta di `public/set/index.json` ai file locali salvati in IndexedDB. `src/ui/view.ts` e `src/style.css` gestiscono la vista e lo stile.
 - `vite.config.ts` configura il percorso base relativo, il bundle del worklet e la cache della PWA. Risolvi gli URL degli asset con `import.meta.env.BASE_URL` come nel codice esistente.
 
@@ -17,9 +18,9 @@ Lucatronico Chiptune DJ è un prototipo web mobile-first per riprodurre e mixare
 
 - Nel worklet, controlla i confini ogni 32 frame. Applica salti e loop all'ultimo tick del segmento e avvia il deck in attesa quando viene rilevato il nuovo confine. Mantieni questa temporizzazione nel worklet.
 - Distingui la posizione nella sequenza degli ordini dal numero del pattern. Per il beat matching usa la frequenza effettiva delle righe, basata su BPM, speed e fattore di tempo. Il BPM mostrato assume quattro righe per beat.
-- Auto DJ precarica sul deck inattivo e usa il crossfade a potenza costante. Verifica sia la corrispondenza del tempo (anche a metà o al doppio) sia il crossfade senza correzione oltre la soglia configurata in `DEFAULT_AUTODJ`. Se tocchi le transizioni, verifica lo scambio dei deck, il ritorno al tempo originale e l'annullamento del mix quando si seleziona un brano.
+- Auto DJ precarica sul deck inattivo e usa il crossfade a potenza costante. Verifica sia la corrispondenza del tempo (anche a metà o al doppio) sia il crossfade senza correzione oltre la soglia configurata in `DEFAULT_AUTODJ`. Se tocchi le transizioni, verifica lo scambio dei deck, il ritorno al tempo originale e l'annullamento del mix quando si seleziona un brano. Il punto di uscita e la durata del mix vengono da `src/dj/analysis.ts` (analisi di pattern o battute MIDI al caricamento, `meta.analysis`): il mix parte all'outro di A, B entra dal suo intro, il crossfade dura la sezione più corta e, se l'outro di A è più corto, il suo ultimo pattern musicale si ripete in loop. Senza analisi resta la regola fissa `exitPatterns`.
 - Mantieni il precedente stato di mute quando si esce dal solo. Per le modifiche alla libreria, verifica che i file già importati restino accessibili dopo il riavvio della pagina.
-- Per i controlli touch usa la struttura DOM e gli stili esistenti. Preferisci simboli e stati visivi, con nomi accessibili per i pulsanti a icona. Segui l'italiano già usato nell'interfaccia.
+- Per i controlli touch usa la struttura DOM e gli stili esistenti. Preferisci simboli e stati visivi, con nomi accessibili per i pulsanti a icona. Usa l’inglese per i testi e le etichette accessibili dell’interfaccia.
 
 - Gli errori passano tutti da `reportError` (`src/error-center.ts`) con un `AppError` di `src/errors.ts`: codice stabile, messaggio breve in inglese per l'interfaccia, dettagli tecnici per la console. Nel worklet crea un `ErrorInfo` con `toErrorInfo` e invialo nell'evento `error`. Non usare `console.error` diretto o messaggi in italiano per gli errori.
 

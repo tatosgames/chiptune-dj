@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { analyzePatterns, mixTriggerOrders, planTransition, transitionSeconds, type PatternSource } from '../src/dj/analysis';
+import { analyzePatterns, planTransition, shouldTriggerMix, type PatternSource } from '../src/dj/analysis';
 
 type Ev = [number, number, number, number, number, number];
 const ROWS = 16;
@@ -81,11 +81,6 @@ describe('track analysis', () => {
     expect(a.outro.endMs - a.outro.start.ms).toBeGreaterThan(ROWS * ROW_MS * 0.75);
   });
 
-  it('transition length is the shorter section, clamped', () => {
-    expect(transitionSeconds(12, 6, 2, 30)).toBe(6);
-    expect(transitionSeconds(1, 6, 2, 30)).toBe(2);
-    expect(transitionSeconds(0, 0, 2, 30)).toBe(30);
-  });
 });
 
 describe('transition plan', () => {
@@ -98,7 +93,6 @@ describe('transition plan', () => {
   it('uses the shorter section when the outro is long enough', () => {
     const a = analyzePatterns(song([{ density: 4 }, { density: 4 }, { density: 4 }, { density: 2 }, { density: 2 }, { density: 0 }]));
     const p = planTransition(a, incoming(1), 1, 1, 1, 60);
-    expect(p.introSeconds).toBeCloseTo(PAT, 6);
     expect(p.seconds).toBeCloseTo(PAT, 6);
     expect(p.extendOrder).toBe(-1);
   });
@@ -106,14 +100,21 @@ describe('transition plan', () => {
   it('loops the last musical pattern when the incoming intro is longer than the outro', () => {
     const a = outgoing();
     const p = planTransition(a, incoming(3), 1, 1, 1, 60);
-    expect(p.outroSeconds).toBeLessThan(p.introSeconds);
-    expect(p.seconds).toBeGreaterThan(p.outroSeconds);
-    expect(p.seconds).toBeLessThanOrEqual(p.outroSeconds + PAT + 1e-6);
+    const outro = (a.outro.endMs - a.outro.start.ms) / 1000;
+    expect(p.seconds).toBeGreaterThan(outro);
+    expect(p.seconds).toBeLessThanOrEqual(outro + PAT + 1e-6);
     expect(p.extendOrder).toBe(3);
   });
 
   it('triggers one step before the outro', () => {
     const a = outgoing();
-    expect([...mixTriggerOrders(a)]).toEqual([2, 3, 4]);
+    expect([0, 1, 2, 3, 4].filter((order) => shouldTriggerMix(a, order))).toEqual([2, 3, 4]);
+  });
+
+  it('clamps the crossfade and uses the maximum when both sections are empty', () => {
+    const a = outgoing();
+    expect(planTransition(a, incoming(1), 1, 1, 10, 30).seconds).toBe(10);
+    expect(planTransition(a, incoming(1), 1, 1, 0.1, 0.2).seconds).toBe(0.2);
+    expect(planTransition(a, undefined, 0, 1, 2, 30).seconds).toBe(30);
   });
 });

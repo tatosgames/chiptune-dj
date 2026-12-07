@@ -1,6 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { DeckId, DeckState, MixerCommand, MixerEvent } from '../src/audio/protocol';
 import type { FrameInfo, ModuleMeta } from '../src/audio/xmp-engine';
+import { finishAnalysis, type RawStep, type TrackAnalysis } from '../src/dj/analysis';
 import { Player, type MixerPort, type Track } from '../src/dj/player';
 
 function info(over: Partial<FrameInfo> = {}): FrameInfo {
@@ -21,8 +22,10 @@ class FakeMixer implements MixerPort {
   meta: [ModuleMeta | null, ModuleMeta | null] = [null, null];
   sent: MixerCommand[] = [];
   fades: { from: DeckId; to: DeckId; start: number; seconds: number }[] = [];
+  transportFades: { target: 0 | 1; seconds: number }[] = [];
   gains: [number, number] = [1, 0];
   bpmByLoad: number[] = [];
+  analysisByLoad: (TrackAnalysis | undefined)[] = [];
   private fn: ((ev: MixerEvent) => void) | null = null;
 
   constructor() {
@@ -62,12 +65,19 @@ class FakeMixer implements MixerPort {
   }
   async load(deck: DeckId, _data: ArrayBuffer) {
     const bpm = this.bpmByLoad.shift() ?? 125;
-    this.meta[deck] = META;
+    const analysis = this.analysisByLoad.shift();
+    const meta = analysis ? { ...META, analysis } : META;
+    this.meta[deck] = meta;
     this.state[deck] = { ...this.empty(), loaded: true, info: info({ bpm }) };
-    return META;
+    return meta;
   }
   setDeckGain(deck: DeckId, v: number) {
     this.gains[deck] = v;
+  }
+
+  fadeTransport(target: 0 | 1, seconds: number) {
+    this.transportFades.push({ target, seconds });
+    return this.ctx.currentTime + seconds;
   }
   crossfade(from: DeckId, to: DeckId, start: number, seconds: number) {
     this.fades.push({ from, to, start, seconds });
@@ -86,6 +96,16 @@ const tracks: Track[] = ['a', 'b', 'c'].map((id) => ({
   getData: async () => new ArrayBuffer(8),
 }));
 
+/** 20 orders of 64 rows at 125 BPM / speed 6 (7.68 s each), with `notes[i]` notes per row in order i on 4 channels. */
+function analysisOf(notes: number[]): TrackAnalysis {
+  const PAT_MS = 7680;
+  const steps: RawStep[] = notes.map((n, i) => ({
+    order: i, pattern: i, startRow: 0, endRow: 64, startMs: i * PAT_MS, durationMs: PAT_MS, notes: n * 64, activeChannels: n,
+    firstSoundRow: n ? 0 : -1, lastSoundRow: n ? 63 : -1, rowMs: PAT_MS / 64,
+  }));
+  return finishAnalysis(steps, -1, 4);
+}
+
 async function flush() {
   for (let i = 0; i < 5; i++) await Promise.resolve();
 }
@@ -93,6 +113,61 @@ async function flush() {
 describe('Player with Auto DJ', () => {
   beforeEach(() => vi.useFakeTimers());
   afterEach(() => vi.useRealTimers());
+
+  it('fades initial play, pause and resume over two beats at the track tempo', async () => {
+    const m = new FakeMixer();
+    const p = new Player(m);
+    p.setPlaylist(tracks);
+    await p.playIndex(0);
+    expect(m.transportFades).toEqual([{ target: 0, seconds: 0 }]);
+    m.emit({ type: 'started', deck: 0, contextTime: m.ctx.currentTime });
+    expect(m.transportFades.at(-1)).toEqual({ target: 1, seconds: 0.96 });
+    p.togglePlay();
+    expect(m.transportFades.at(-1)).toEqual({ target: 0, seconds: 0.96 });
+    vi.advanceTimersByTime(900);
+    expect(p.playing).toBe(true);
+    vi.advanceTimersByTime(100);
+    expect(p.playing).toBe(false);
+    p.togglePlay();
+    expect(m.transportFades.at(-1)).toEqual({ target: 1, seconds: 0.96 });
+    expect(p.playing).toBe(true);
+  });
+
+  it('reverses a fade-out when Play/Pause is pressed again and keeps the deck running', async () => {
+    const m = new FakeMixer();
+    const p = new Player(m);
+    p.setPlaylist(tracks);
+    await p.playIndex(0);
+    m.emit({ type: 'started', deck: 0, contextTime: m.ctx.currentTime });
+    p.togglePlay();
+    vi.advanceTimersByTime(350);
+    p.togglePlay();
+    vi.advanceTimersByTime(1100);
+    expect(m.transportFades.slice(-2)).toEqual([
+      { target: 0, seconds: 0.96 }, { target: 1, seconds: 0.96 },
+    ]);
+    expect(p.playing).toBe(true);
+  });
+
+  it('pauses both decks only after the transport fade during a mix', async () => {
+    const m = new FakeMixer();
+    const p = new Player(m);
+    p.setPlaylist(tracks);
+    p.setAutoDj(true);
+    await p.playIndex(0);
+    m.emit({ type: 'started', deck: 0, contextTime: m.ctx.currentTime });
+    await flush();
+    p.startMix();
+    m.state[1].playing = true;
+    m.emit({ type: 'started', deck: 1, contextTime: m.ctx.currentTime });
+    p.togglePlay();
+    vi.advanceTimersByTime(900);
+    expect(m.state.map((deck) => deck.playing)).toEqual([true, true]);
+    vi.advanceTimersByTime(100);
+    expect(m.state.map((deck) => deck.playing)).toEqual([false, false]);
+    p.togglePlay();
+    expect(m.state.map((deck) => deck.playing)).toEqual([true, true]);
+  });
 
   it('advances to the next pattern on the next beat with loop disabled', async () => {
     const m = new FakeMixer();
@@ -129,11 +204,28 @@ describe('Player with Auto DJ', () => {
     p.setPlaylist(tracks);
     await p.playIndex(0);
     p.togglePlay();
+    vi.advanceTimersByTime(1000);
     await p.seek(3, 0.5);
     expect(m.last('jump')).toMatchObject({ deck: 0, order: 3, row: 32, quantize: 'now' });
     expect(p.playing).toBe(false);
     expect(p.mix).toBeNull();
     expect(m.fades).toEqual([]);
+  });
+
+  it('uses the time remaining to mix a console track without beat matching', async () => {
+    const mixer = new FakeMixer();
+    const player = new Player(mixer);
+    player.setPlaylist(tracks);
+    player.setAutoDj(true);
+    await player.playIndex(0);
+    await flush();
+    mixer.meta[0] = { ...META, format: 'SPC', timeline: 'time' };
+    const deck = { ...mixer.state[0], info: info({ bpm: 0, timeMs: 117_000 }) };
+    mixer.emit({ type: 'state', deck: 0, state: deck });
+    expect(mixer.last('play')).toMatchObject({ deck: 1, syncTo: 0, quantize: 'now' });
+    expect(player.mix?.match).toEqual({ factor: 1, matched: false, ratio: 1 });
+    mixer.emit({ type: 'started', deck: 1, contextTime: mixer.ctx.currentTime });
+    expect(mixer.fades[0].seconds).toBe(3);
   });
 
   it('preloads the next track on the idle deck and mixes at the exit pattern with tempo match', async () => {
@@ -180,6 +272,40 @@ describe('Player with Auto DJ', () => {
     await flush();
     expect(p.nextReady).toBe(true);
     expect(m.state[0].loaded).toBe(true);
+  });
+
+  it('mixes on the analysed outro, starts the next song at its intro and loops a short outro', async () => {
+    const m = new FakeMixer();
+    // A: dense until order 16, a lighter order 17, then silence. B: silent order 0, light intro (1-2), dense from 3.
+    m.analysisByLoad = [
+      analysisOf([...Array(17).fill(4), 1, 0, 0]),
+      analysisOf([0, 1, 1, ...Array(17).fill(4)]),
+    ];
+    const p = new Player(m);
+    p.setPlaylist(tracks);
+    p.setAutoDj(true);
+    await p.playIndex(0);
+    await flush();
+    expect(p.nextReady).toBe(true);
+
+    // The fixed rule would mix at order 16 of 20; the analysed outro starts at 17, so the trigger is order 16.
+    m.emit({ type: 'pattern', deck: 0, pos: 15, contextTime: 20 });
+    expect(p.mix).toBeNull();
+    m.emit({ type: 'pattern', deck: 0, pos: 16, contextTime: 30 });
+    expect(p.mix?.phase).toBe('waiting');
+    // B skips its silent opening.
+    expect(m.sent.find((c) => c.type === 'jump' && c.deck === 1)).toMatchObject({ order: 1, row: 0, quantize: 'now' });
+
+    // Crossfade: B's 2-pattern intro, longer than A's 1-pattern outro, so A's last musical pattern repeats once.
+    m.emit({ type: 'started', deck: 1, contextTime: 37.68 });
+    expect(m.fades[0].seconds).toBeCloseTo(15.36, 2);
+    expect(p.mix?.extendOrder).toBe(17);
+    m.emit({ type: 'pattern', deck: 0, pos: 17, contextTime: 37.68 });
+    expect(m.last('loopPattern')).toMatchObject({ deck: 0, enabled: true, order: 17 });
+
+    vi.advanceTimersByTime((37.68 - 10 + 15.36) * 1000 + 200);
+    expect(p.active).toBe(1);
+    expect(m.last('loopPattern')).toMatchObject({ deck: 0, enabled: false });
   });
 
   it('only crossfades when tempos are too far apart', async () => {

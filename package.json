@@ -11,6 +11,7 @@
     "deploy": "npm run build:cloudflare && npx --yes wrangler@4 deploy",
     "preview": "vite preview --host",
     "test": "vitest run",
+    "catalog:import": "node scripts/import-chiptune-catalog.mjs",
     "build:wasm": "bash native/build.sh"
   },
   "devDependencies": {

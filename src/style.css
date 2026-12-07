@@ -59,19 +59,13 @@ button:disabled { opacity: 0.35; cursor: default; transform: none; }
 .top h1 { font-size: 18px; margin: 0; letter-spacing: 0.04em; }
 .autodj { font-weight: 600; }
 
-/* Updater: button in the top bar, banner when a new version is ready. */
+/* Top-bar update action. */
 .top .update-btn { margin-left: auto; position: relative; padding: 0; }
+.top .update-btn[hidden] { display: none; }
 .update-btn.spin .icon { animation: update-spin 1s linear infinite; }
 .update-btn.ready { color: var(--accent); border-color: var(--accent); }
 .update-btn.ready::after { content: ''; position: absolute; top: 6px; right: 6px; width: 8px; height: 8px; border-radius: 50%; background: var(--accent-2); }
-.update-btn.failed { color: var(--mute); }
 @keyframes update-spin { to { transform: rotate(360deg); } }
-.update-banner { display: flex; flex-direction: column; gap: 8px; border-color: var(--accent); }
-.update-banner[hidden] { display: none; }
-.update-title { font-weight: 700; }
-.update-notes { color: var(--dim); font-size: 14px; }
-.update-now { background: var(--accent); color: #0b0c0e; border-color: var(--accent); font-weight: 700; }
-.update-now:disabled { opacity: .5; }
 
 /* Tabler icons: inline SVG sized by the button, coloured with currentColor. */
 .icon { width: 24px; height: 24px; flex: none; display: block; }

@@ -6,6 +6,7 @@
  */
 import { XmpEngine } from './xmp-engine';
 import { MidiEngine } from './midi-engine';
+import { ConsoleEngine } from './console-engine';
 import { isMidi, type DeckEngine } from './deck-engine';
 import { AppError, describeBytes, toErrorInfo } from '../errors';
 import { rowsPerSecond } from '../dj/tempo';
@@ -33,7 +34,7 @@ interface PendingStart { syncTo: DeckId; quantize: Quantize; matchTempo?: boolea
 let soundBank: BasicSoundBank | null = null;
 
 class Deck {
-  /** Engine playing the loaded file (the deck's libxmp instance or a MIDI engine). */
+  /** Engine playing the loaded file. */
   engine: DeckEngine | null = null;
   xmp: XmpEngine | null = null;
   playing = false;
@@ -49,6 +50,12 @@ class Deck {
   lastStateAt = -1;
   /** True during the last tick of the current row, beat or pattern (computed once per sub-chunk). */
   edge: Record<Exclude<Quantize, 'now'>, boolean> = { row: false, beat: false, pattern: false };
+
+  resetEngine(): void {
+    const previous = this.engine;
+    this.engine = this.xmp;
+    if (previous !== this.xmp) previous?.dispose?.();
+  }
 }
 
 function lastTickEdges(h: Int32Array) {
@@ -108,10 +115,13 @@ class DjMixerProcessor extends AudioWorkletProcessor {
     let engine = d.engine!;
     switch (cmd.type) {
       case 'load': {
+        const bytes = new Uint8Array(cmd.data);
         try {
           d.playing = false;
-          const bytes = new Uint8Array(cmd.data);
-          if (isMidi(bytes)) {
+          d.resetEngine();
+          if (cmd.console) {
+            engine = new ConsoleEngine(cmd.console.module, cmd.console.format, cmd.name, cmd.companions);
+          } else if (isMidi(bytes)) {
             if (!soundBank) throw new AppError('SOUNDFONT_MISSING', 'MIDI needs a SoundFont, but none is loaded');
             const bank = soundBank;
             engine = new MidiEngine(() => bank);
@@ -120,6 +130,14 @@ class DjMixerProcessor extends AudioWorkletProcessor {
           }
           d.engine = engine;
           const meta = engine.load(bytes, sampleRate);
+          if (engine.analyze) {
+            try {
+              meta.analysis = engine.analyze();
+            } catch (err) {
+              // Not fatal: the Auto DJ falls back to fixed exit points.
+              this.emit({ type: 'error', deck: cmd.deck, error: toErrorInfo(err, 'worklet.analyze', { fileName: cmd.name ?? '(unknown)' }) });
+            }
+          }
           d.loaded = true;
           d.tempoFactor = 1;
           d.loopPattern = false;
@@ -132,11 +150,11 @@ class DjMixerProcessor extends AudioWorkletProcessor {
           this.emit({ type: 'loaded', deck: cmd.deck, id: cmd.id, meta });
         } catch (err) {
           d.loaded = false;
-          const bytes = new Uint8Array(cmd.data);
+          d.resetEngine();
           const error = toErrorInfo(err, 'worklet.load', {
             fileName: cmd.name ?? '(unknown)',
             deck: cmd.deck === 0 ? 'A' : 'B',
-            detected: isMidi(bytes) ? 'MIDI' : 'tracker module (libxmp)',
+            detected: cmd.console?.format ?? (isMidi(bytes) ? 'MIDI' : 'tracker module (libxmp)'),
             ...describeBytes(bytes),
           });
           this.emit({ type: 'error', deck: cmd.deck, id: cmd.id, error });
@@ -145,7 +163,11 @@ class DjMixerProcessor extends AudioWorkletProcessor {
       }
       case 'play':
         if (!d.loaded) break;
-        if (cmd.syncTo !== undefined && cmd.quantize && cmd.quantize !== 'now' && this.decks[cmd.syncTo].playing) {
+        if (engine instanceof ConsoleEngine && engine.ended) {
+          engine.setPosition(0);
+        }
+        if (cmd.syncTo !== undefined && cmd.quantize && cmd.quantize !== 'now' &&
+          this.decks[cmd.syncTo].playing && this.decks[cmd.syncTo].engine?.kind !== 'console') {
           d.pendingStart = { syncTo: cmd.syncTo, quantize: cmd.quantize, matchTempo: cmd.matchTempo };
         } else {
           d.playing = true;
@@ -162,7 +184,7 @@ class DjMixerProcessor extends AudioWorkletProcessor {
         break;
       case 'jump':
         if (!d.loaded) break;
-        if (cmd.quantize === 'now' || !d.playing) {
+        if (cmd.quantize === 'now' || !d.playing || engine.kind === 'console') {
           engine.setPosition(cmd.order, cmd.row);
           if (d.loopPattern) d.loopOrder = cmd.order;
           d.pendingJump = null;
@@ -171,6 +193,7 @@ class DjMixerProcessor extends AudioWorkletProcessor {
         }
         break;
       case 'loopPattern':
+        if (engine.kind === 'console') break;
         d.loopPattern = cmd.enabled;
         d.loopOrder = cmd.enabled && d.loaded ? (cmd.order ?? engine.head()[H_POS]) : -1;
         break;
@@ -181,6 +204,7 @@ class DjMixerProcessor extends AudioWorkletProcessor {
       case 'unload':
         d.playing = false;
         d.loaded = false;
+        d.resetEngine();
         break;
     }
     this.sendState(cmd.deck, true);
@@ -285,7 +309,7 @@ class DjMixerProcessor extends AudioWorkletProcessor {
       // Edges first for both decks, so sync decisions use the same instant.
       for (const id of [0, 1] as DeckId[]) {
         const d = this.decks[id];
-        if (d.loaded && d.playing) {
+        if (d.loaded && d.playing && d.engine?.kind !== 'console') {
           const e = lastTickEdges(d.engine!.head());
           d.edge.row = e.row; d.edge.beat = e.beat; d.edge.pattern = e.pattern;
         } else {
@@ -306,7 +330,16 @@ class DjMixerProcessor extends AudioWorkletProcessor {
           const { left, right } = d.engine!.render(n);
           out[0].set(left, offset);
           out[1].set(right, offset);
-          this.trackBoundaries(id, time + n / sampleRate);
+          const endTime = time + n / sampleRate;
+          if (d.engine instanceof ConsoleEngine) {
+            if (d.engine.ended) {
+              d.playing = false;
+              this.emit({ type: 'ended', deck: id, contextTime: endTime });
+              this.sendState(id, true);
+            }
+          } else {
+            this.trackBoundaries(id, endTime);
+          }
         } catch (err) {
           // Stop only the failing deck; the other keeps playing and the error reaches the console with context.
           d.playing = false;

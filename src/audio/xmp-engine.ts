@@ -1,6 +1,7 @@
 import type { DeckEngine } from './deck-engine';
 import { createWasiImports } from './wasi-shim';
 import { AppError, LIBXMP_ERRORS } from '../errors';
+import { analyzePatterns, type TrackAnalysis } from '../dj/analysis';
 
 /** Raw exports of xmp.wasm (see native/xmp_glue.c). Pointers are numbers. */
 interface XmpExports {
@@ -26,6 +27,11 @@ interface XmpExports {
   dj_ins_name(d: number, i: number): number;
   dj_order(d: number, i: number): number;
   dj_pattern_rows(d: number, pat: number): number;
+  dj_event(d: number, pat: number, row: number, ch: number): number;
+  dj_event2(d: number, pat: number, row: number, ch: number): number;
+  dj_initial_tempo(d: number): number;
+  dj_entry_point(d: number): number;
+  dj_num_patterns(d: number): number;
 }
 
 export interface ChannelState {
@@ -65,6 +71,10 @@ export interface ModuleMeta {
   /** Rows of the pattern played at each order position. */
   orderRows: number[];
   durationMs: number;
+  timeline?: 'time';
+  seekable?: boolean;
+  /** Auto DJ analysis (intro, outro, energy per step), computed in the worklet right after loading. */
+  analysis?: TrackAnalysis;
 }
 
 const INFO_HEAD = 13;
@@ -209,6 +219,29 @@ export class XmpEngine implements DeckEngine {
       if (c.eventNote > 0 && c.eventNote <= 120) notes.push(ch, c.eventNote - 1, c.eventIns || c.instrument + 1, c.volume);
     });
     return notes;
+  }
+
+  /** Walks the loaded module in play order for the Auto DJ (src/dj/analysis.ts). */
+  analyze(): TrackAnalysis {
+    const ex = this.ex;
+    const d = this.deck;
+    const info = this.info();
+    const tempo = ex.dj_initial_tempo(d);
+    return analyzePatterns({
+      length: info.length,
+      channels: info.channels,
+      numPatterns: ex.dj_num_patterns(d),
+      entryOrder: ex.dj_entry_point(d),
+      initialSpeed: tempo & 0xffff,
+      initialBpm: tempo >>> 16,
+      orderPattern: (o) => ex.dj_order(d, o),
+      patternRows: (p) => ex.dj_pattern_rows(d, p),
+      event: (p, r, c) => {
+        const a = ex.dj_event(d, p, r, c);
+        const b = ex.dj_event2(d, p, r, c);
+        return [a & 0xff, (a >> 8) & 0xff, (a >> 16) & 0xff, (a >>> 24) & 0xff, b & 0xff, (b >> 8) & 0xff];
+      },
+    });
   }
 
   setMute(ch: number, muted: boolean): void {

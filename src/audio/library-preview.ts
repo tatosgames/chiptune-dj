@@ -41,9 +41,11 @@ export class LibraryPreview {
       // Request both context changes in the original touch/click, before any fetch finishes.
       const mainPaused = this.main.suspendForPreview();
       const previewUnlocked = engine.mixer.unlock();
-      const [data] = await Promise.all([track.getData(), mainPaused, previewUnlocked, engine.ready]);
+      const [data, companions] = await Promise.all([
+        track.getData(), track.getCompanions?.(), mainPaused, previewUnlocked, engine.ready,
+      ]);
       if (revision !== this.revision) return;
-      await engine.mixer.load(0, data, track.name);
+      await engine.mixer.load(0, data, track.name, { ext: track.ext, companions });
       if (revision !== this.revision) return;
       engine.mixer.send({ type: 'play', deck: 0 });
       this.loading = false;

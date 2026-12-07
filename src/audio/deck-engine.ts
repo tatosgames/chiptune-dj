@@ -5,7 +5,10 @@ import type { FrameInfo, ModuleMeta } from './xmp-engine';
  * order positions (MIDI: bars), rows (MIDI: 16th notes), channels (MIDI: used MIDI channels).
  */
 export interface DeckEngine {
-  readonly kind: 'tracker' | 'midi';
+  readonly kind: 'tracker' | 'midi' | 'console';
+  /** Intro/outro analysis for the Auto DJ; engines without note data (console formats) leave it out. */
+  analyze?(): import('../dj/analysis').TrackAnalysis;
+  dispose?(): void;
   /**
    * true: quantized jumps are applied on the last tick before the boundary (libxmp finishes the tick, so the
    * next row heard is the target). false: the engine jumps instantly, so jumps are applied right after the boundary.

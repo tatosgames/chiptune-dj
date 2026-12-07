@@ -1,6 +1,7 @@
 import { BasicMIDI, SoundBankLoader, SpessaSynthProcessor, SpessaSynthSequencer, type BasicSoundBank } from 'spessasynth_core';
 import { midiHeaderOffset, type DeckEngine } from './deck-engine';
 import { AppError } from '../errors';
+import { finishAnalysis, type RawStep, type TrackAnalysis } from '../dj/analysis';
 import type { FrameInfo, ModuleMeta } from './xmp-engine';
 import { MAX_RENDER_FRAMES } from './xmp-engine';
 
@@ -225,6 +226,41 @@ export class MidiEngine implements DeckEngine {
     const out = this.notes;
     this.notes = [];
     return out;
+  }
+
+  /** Bars as steps: note count, active lanes and first/last sounding 16th of each bar (src/dj/analysis.ts). */
+  analyze(): TrackAnalysis {
+    const midi = this.midi;
+    const barTicks = this.rowTicks * ROWS_PER_BAR;
+    const bars = Array.from({ length: this.lengthBars }, () => ({ notes: 0, lanes: new Set<number>(), first: -1, last: -1 }));
+    if (midi) {
+      for (const track of midi.tracks) {
+        const offset = midi.portChannelOffsetMap[track.port] ?? 0;
+        for (const ev of track.events) {
+          const status = ev.statusByte as number;
+          if ((status & 0xf0) !== 0x90 || !ev.data || ev.data[1] === 0) continue;
+          const lane = this.laneOf.get((status & 0x0f) + offset);
+          const bar = Math.floor(ev.ticks / barTicks);
+          if (lane === undefined || bar < 0 || bar >= bars.length) continue;
+          const b = bars[bar];
+          const row = Math.floor((ev.ticks - bar * barTicks) / this.rowTicks);
+          b.notes++;
+          b.lanes.add(lane);
+          if (b.first < 0 || row < b.first) b.first = row;
+          if (row > b.last) b.last = row;
+        }
+      }
+    }
+    const steps: RawStep[] = bars.map((b, i) => {
+      const startMs = this.secondsAtTick(i * barTicks) * 1000;
+      const endMs = this.secondsAtTick((i + 1) * barTicks) * 1000;
+      return {
+        order: i, pattern: i, startRow: 0, endRow: ROWS_PER_BAR, startMs, durationMs: endMs - startMs,
+        notes: b.notes, activeChannels: b.lanes.size, firstSoundRow: b.first, lastSoundRow: b.last,
+        rowMs: (endMs - startMs) / ROWS_PER_BAR,
+      };
+    });
+    return finishAnalysis(steps, -1, this.lanes.length);
   }
 
   setMute(lane: number, muted: boolean): void {

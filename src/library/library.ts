@@ -2,11 +2,13 @@ import { AppError } from '../errors';
 import { reportError } from '../error-center';
 import type { Track } from '../dj/player';
 import { isMidi } from '../audio/deck-engine';
+import { consoleDecoder, consoleFormat } from '../audio/console-format';
 import { chiptunePage, EMPTY_COLLECTION_STATE, type CollectionState, type CollectionTrack } from './collection';
 import { readMidiTempo } from './midi-tempo';
+import { localPsfCompanions, psfLibraryNames } from './psf-companions';
 
 /** Tracker formats offered for playback in the collection. */
-export const TRACKER_EXTENSIONS = [
+const TRACKER_EXTENSIONS = [
   'mod', 'xm', 's3m', 'it', 'mtm', 'stm', '669', 'far', 'med', 'mmd0', 'mmd1', 'mmd2', 'mmd3', 'okt', 'okta',
   'ult', 'ptm', 'mdl', 'dbm', 'amf', 'gdm', 'imf', 'psm', 'rtm', 'umx', 'fnk', 'dsm', 'liq', 'mgt', 'stx', 'sym',
 ];
@@ -23,13 +25,15 @@ interface StoredFile {
 const DB_NAME = 'chiptune-dj';
 const STORE = 'files';
 const STATE_STORE = 'collection';
+const COMPANION_EXTENSIONS = new Set(['USFLIB', 'GSFLIB']);
 
 export interface LibraryTrack extends CollectionTrack {
   getData: Track['getData'];
+  getCompanions?: () => Promise<Record<string, ArrayBuffer>>;
 }
 
 export function supportedFormat(ext: string): boolean {
-  return ['MID', 'MIDI', 'RMI'].includes(ext) || TRACKER_EXTENSIONS.includes(ext.toLowerCase());
+  return ['MID', 'MIDI', 'RMI'].includes(ext) || !!consoleDecoder(ext) || TRACKER_EXTENSIONS.includes(ext.toLowerCase());
 }
 
 function openDb(): Promise<IDBDatabase> {
@@ -59,7 +63,16 @@ function tx<T>(
   });
 }
 
-export function extOf(name: string): string {
+function catalogFileUrl(base: string, file: string): string {
+  const parts = file.split('/');
+  if (parts.some((part) => !part || part === '..' || part === '.' || /[\\:\u0000]/.test(part))) {
+    throw new AppError('CORRUPT_FILE', 'The catalog contains an invalid file path', { details: { file } });
+  }
+  // Keep valid path punctuation (for example commas and ampersands) literal across static hosts.
+  return `${base}${parts.map((part) => encodeURI(part).replace(/[?#]/g, encodeURIComponent)).join('/')}`;
+}
+
+function extOf(name: string): string {
   const m = /\.([^.]+)$/.exec(name);
   return m ? m[1].toUpperCase() : '';
 }
@@ -71,7 +84,7 @@ export function titleFromFile(name: string): string {
 /** Tracks from the bundled set (public/set) plus files the user added, kept in IndexedDB. */
 export class Library {
   private db: Promise<IDBDatabase> | null = null;
-  private cache = new Map<string, ArrayBuffer>();
+  private cache = new Map<string, Promise<ArrayBuffer>>();
 
   private database(): Promise<IDBDatabase> {
     this.db ??= openDb();
@@ -79,9 +92,9 @@ export class Library {
   }
 
   async setTracks(): Promise<LibraryTrack[]> {
-    const base = import.meta.env.BASE_URL;
+    const base = `${import.meta.env.BASE_URL}set/`;
     try {
-      const res = await fetch(`${base}set/index.json`);
+      const res = await fetch(`${base}index.json`);
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const json = (await res.json()) as { tracks: { file: string; title: string }[] };
       return json.tracks.map((t) => ({
@@ -90,20 +103,10 @@ export class Library {
         source: 'set' as const,
         ext: extOf(t.file),
         playable: supportedFormat(extOf(t.file)),
-        getData: () => this.cached(`set:${t.file}`, async () => {
-          const path = t.file.split('/').map(encodeURIComponent).join('/');
-          const url = `${base}set/${path}`;
-          const response = await fetch(url);
-          if (!response.ok) {
-            throw new AppError('NETWORK_FAILED', 'The bundled track could not be loaded', {
-              details: { url, status: response.status },
-            });
-          }
-          return response.arrayBuffer();
-        }),
+        getData: async () => this.fetchAudio(`set:${t.file}`, catalogFileUrl(base, t.file), 'The bundled track could not be loaded'),
       }));
     } catch (err) {
-      reportError(new AppError('NETWORK_FAILED', 'The bundled track list could not be loaded', { cause: err, details: { url: `${base}set/index.json` } }), 'library.setTracks');
+      reportError(new AppError('NETWORK_FAILED', 'The bundled track list could not be loaded', { cause: err, details: { url: `${base}index.json` } }), 'library.setTracks');
       return [];
     }
   }
@@ -113,30 +116,53 @@ export class Library {
     try {
       const res = await fetch(`${base}catalog.json`);
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      const { tracks } = await res.json() as { tracks: {
-        id: string; file: string; name: string; platform?: string; game?: string;
+      const { tracks, dependencies, musicdisks } = await res.json() as { tracks: {
+        id: string; file?: string; name: string; platform?: string; game?: string;
         artist?: string; catalog_path?: string; bpm?: CollectionTrack['bpm']; tempo?: { bpm?: number };
-      }[] };
+        page?: string; format?: string; musicdisks?: { id: string }[];
+        dependencies?: string[];
+      }[]; dependencies?: { file: string }[]; musicdisks?: { id: string; title: string }[] };
+      const knownCompanions = new Set(dependencies?.map(({ file }) => file));
+      const releaseTitles = new Map(musicdisks?.map(({ id, title }) => [id, title]));
       return tracks.map((track) => {
-        const ext = extOf(track.file);
+        const file = track.file;
+        const releases = track.musicdisks?.map(({ id }) => releaseTitles.get(id)).filter(Boolean).join(' · ');
+        if (!file) {
+          return {
+            id: `catalog:${track.id}`, name: track.name, ext: track.format?.toUpperCase() ?? '', source: 'catalog',
+            platform: track.platform, artist: track.artist, page: track.page, description: releases,
+            playable: false, unavailable: true,
+            getData: async () => { throw new AppError('NETWORK_FAILED', 'Open the source page to get the original module'); },
+          };
+        }
+        const ext = extOf(file);
         const id = `chiptune:${track.id}`;
         const estimate = track.tempo?.bpm;
+        const companionPaths = track.dependencies;
         return {
           id, name: titleFromFile(track.name), ext, platform: track.platform, game: track.game,
-          artist: track.artist, description: track.catalog_path, source: 'catalog', playable: supportedFormat(ext),
+          artist: track.artist, description: [track.catalog_path, releases].filter(Boolean).join(' · ') || undefined,
+          source: 'catalog', playable: supportedFormat(ext),
           page: chiptunePage(track.id),
           bpm: track.bpm ?? (estimate ? { min: estimate, max: estimate } : undefined),
           estimated: !!estimate && !track.bpm,
-          getData: () => this.cached(id, async () => {
-            const path = track.file.split('/');
-            if (path.some((part) => !part || part === '..' || part === '.' || /[\\:]/.test(part))) {
-              throw new AppError('CORRUPT_FILE', 'The catalog contains an invalid track path', { details: { file: track.file } });
-            }
-            const url = `${base}${path.map(encodeURIComponent).join('/')}`;
-            const response = await fetch(url);
-            if (!response.ok) throw new AppError('NETWORK_FAILED', 'This track could not be downloaded', { details: { url, status: response.status } });
-            return response.arrayBuffer();
-          }),
+          getData: async () => this.fetchAudio(id, catalogFileUrl(base, file), 'This track could not be downloaded'),
+          getCompanions: companionPaths?.length ? async () => {
+            const folder = file.slice(0, file.lastIndexOf('/') + 1);
+            const files = companionPaths.map((file) => {
+              const url = catalogFileUrl(base, file);
+              if (!knownCompanions.has(file) || !file.startsWith(folder)) {
+                throw new AppError('CORRUPT_FILE', 'The catalog is missing a companion file for this track', {
+                  details: { track: track.file, file },
+                });
+              }
+              return { url, name: file.slice(folder.length) };
+            });
+            return Object.fromEntries(await Promise.all(files.map(async ({ url, name }) => [
+              name,
+              await this.fetchAudio(`companion:${url}`, url, 'A companion file for this track could not be downloaded'),
+            ])));
+          } : undefined,
         };
       });
     } catch (err) {
@@ -148,8 +174,12 @@ export class Library {
   async localTracks(): Promise<LibraryTrack[]> {
     const db = await this.database();
     const all = await tx<StoredFile[]>(db, 'readonly', (s) => s.getAll() as IDBRequest<StoredFile[]>);
+    const libraries = new Map<string, ArrayBuffer>();
+    for (const file of all.sort((a, b) => a.addedAt - b.addedAt)) {
+      if (COMPANION_EXTENSIONS.has(extOf(file.name))) libraries.set(file.name, file.data);
+    }
     return all
-      .sort((a, b) => a.addedAt - b.addedAt)
+      .filter((file) => !COMPANION_EXTENSIONS.has(extOf(file.name)))
       .map((f) => ({
         id: f.id,
         name: f.track?.name ?? titleFromFile(f.name),
@@ -161,13 +191,15 @@ export class Library {
         page: f.track?.page,
         description: f.track?.description,
         bpm: readMidiTempo(f.data) ?? f.track?.bpm,
-        playable: supportedFormat(f.track?.ext ?? extOf(f.name)) || isMidi(new Uint8Array(f.data, 0, Math.min(f.data.byteLength, 512))),
+        playable: supportedFormat(f.track?.ext ?? extOf(f.name)) || !!consoleFormat(new Uint8Array(f.data)) ||
+          isMidi(new Uint8Array(f.data, 0, Math.min(f.data.byteLength, 512))),
         getData: () =>
           this.cached(f.id, async () => {
             const row = await tx<StoredFile>(db, 'readonly', (s) => s.get(f.id) as IDBRequest<StoredFile>);
             if (!row) throw new AppError('STORAGE_FAILED', 'This file is no longer in the app storage');
             return row.data;
           }),
+        getCompanions: psfLibraryNames(f.data).length ? async () => localPsfCompanions(f.data, libraries) : undefined,
       }));
   }
 
@@ -201,6 +233,7 @@ export class Library {
         const data = await file.arrayBuffer();
         const row: StoredFile = { id: `local:${file.name}:${file.size}`, name: file.name, size: file.size, addedAt: Date.now() + added, data };
         await tx(db, 'readwrite', (s) => s.put(row));
+        this.cache.delete(row.id);
       } catch (err) {
         reportError(new AppError('STORAGE_FAILED', `${file.name} could not be saved in the app`, { cause: err, details: { fileName: file.name, sizeBytes: file.size } }), 'library.addFiles');
         continue;
@@ -210,18 +243,27 @@ export class Library {
     return added;
   }
 
-  async remove(id: string): Promise<void> {
-    const db = await this.database();
-    this.cache.delete(id);
-    await tx(db, 'readwrite', (s) => s.delete(id));
+  private fetchAudio(id: string, url: string, message: string): Promise<ArrayBuffer> {
+    return this.cached(id, async () => {
+      const response = await fetch(url);
+      if (!response.ok || response.headers.get('Content-Type')?.startsWith('text/html')) {
+        throw new AppError('NETWORK_FAILED', message, { details: { url, status: response.status } });
+      }
+      return response.arrayBuffer();
+    });
   }
 
   private async cached(id: string, fetcher: () => Promise<ArrayBuffer>): Promise<ArrayBuffer> {
-    let buf = this.cache.get(id);
-    if (!buf) {
-      buf = await fetcher();
-      this.cache.set(id, buf);
+    let data = this.cache.get(id);
+    if (!data) {
+      data = fetcher();
+      this.cache.set(id, data);
     }
-    return buf;
+    try {
+      return await data;
+    } catch (error) {
+      if (this.cache.get(id) === data) this.cache.delete(id);
+      throw error;
+    }
   }
 }

@@ -67,7 +67,7 @@ export class Visualizer {
     canvas.addEventListener('contextrestored', () => (this.ctx2d = canvas.getContext('2d')));
     this.mountTimeline();
     mixer.on((ev) => {
-      if (ev.type === 'row') this.queue.push(ev);
+      if (ev.type === 'row' && this.running) this.queue.push(ev);
     });
     player.onTrackChange(() => {
       if (this.scrub) this.endScrub(this.scrub.pointerId);
@@ -86,14 +86,14 @@ export class Visualizer {
     const timeline = this.timeline;
     timeline.className = 'visual-timeline';
     timeline.setAttribute('role', 'slider');
-    timeline.setAttribute('aria-label', 'Posizione nel brano');
+    timeline.setAttribute('aria-label', 'Track position');
     timeline.setAttribute('aria-valuemin', '1');
     this.updateTimeline();
 
     timeline.onpointerdown = (ev) => {
       const state = this.mixer.state[this.player.active];
       const length = state.info?.length ?? 0;
-      if (ev.button !== 0 || this.scrub || length <= 0) return;
+      if (ev.button !== 0 || this.scrub || length <= 0 || this.mixer.meta[this.player.active]?.seekable === false) return;
       timeline.setPointerCapture(ev.pointerId);
       this.scrub = { pointerId: ev.pointerId, length, position: this.timelinePosition(ev.clientX, length) };
       this.updateTimeline();
@@ -114,7 +114,7 @@ export class Visualizer {
     timeline.onlostpointercapture = (ev) => this.endScrub(ev.pointerId);
     timeline.onkeydown = (ev) => {
       const info = this.mixer.state[this.player.active].info;
-      if (!info?.length || this.scrub) return;
+      if (!info?.length || this.scrub || this.mixer.meta[this.player.active]?.seekable === false) return;
       let order = info.pos;
       switch (ev.key) {
         case 'ArrowLeft':
@@ -147,8 +147,9 @@ export class Visualizer {
     const info = this.mixer.state[this.player.active].info;
     const length = info?.length ?? 0;
     const order = this.scrub ? Math.floor(this.scrub.position) : info?.pos ?? 0;
-    this.timeline.tabIndex = length ? 0 : -1;
-    this.timeline.setAttribute('aria-disabled', String(!length));
+    const canSeek = length > 0 && this.mixer.meta[this.player.active]?.seekable !== false;
+    this.timeline.tabIndex = canSeek ? 0 : -1;
+    this.timeline.setAttribute('aria-disabled', String(!canSeek));
     this.timeline.setAttribute('aria-valuemax', String(Math.max(1, length)));
     this.timeline.setAttribute('aria-valuenow', String(Math.min(Math.max(1, length), Math.max(1, order + 1))));
   }
@@ -229,7 +230,7 @@ export class Visualizer {
     }
     const view = this.player.view();
     const active = view.active;
-    const lastActive = this.last[active];
+    const lastActive = this.mixer.meta[active]?.timeline === 'time' ? null : this.last[active];
     const lanes = Math.max(1, lastActive?.channels ?? this.mixer.meta[active]?.channels ?? 4);
     const stripH = STRIP_H * dpr;
     const rainH = h - stripH - 4 * dpr;
@@ -314,7 +315,9 @@ export class Visualizer {
   /** One segment per order position; played ones lit, current one with a playhead, Auto DJ exit in amber. */
   private drawOrders(g: CanvasRenderingContext2D, w: number, h: number, stripH: number, dpr: number, autoDj: boolean) {
     const active = this.player.active;
-    const ev = this.last[active] ?? this.mixer.state[active].info;
+    const info = this.mixer.state[active].info;
+    const timeBased = this.mixer.meta[active]?.timeline === 'time';
+    const ev = timeBased ? info : this.last[active] ?? info;
     const len = ev?.length ?? this.mixer.meta[this.player.active]?.length ?? 0;
     const y = h - stripH;
     g.fillStyle = 'rgba(255,255,255,0.06)';
@@ -328,12 +331,20 @@ export class Visualizer {
       else g.fillStyle = 'rgba(255, 255, 255, 0.10)';
       g.fillRect(i * seg, y, seg - gap, stripH);
     }
-    const head = (ev.pos + ev.row / Math.max(1, ev.numRows)) * seg;
+    const head = timeBased && info?.totalMs ? w * info.timeMs / info.totalMs
+      : (ev.pos + ev.row / Math.max(1, ev.numRows)) * seg;
     g.fillStyle = '#e9eaee';
     g.fillRect(head - dpr, y - 2 * dpr, 2 * dpr, stripH + 2 * dpr);
     if (autoDj) {
       g.fillStyle = '#ffd166';
-      g.fillRect(exitOrder(len, this.player.settings.exitPatterns) * seg, y - 3 * dpr, 2 * dpr, stripH + 3 * dpr);
+      const meta = this.mixer.meta[active];
+      const outro = meta?.analysis?.outro.start;
+      const outroStep = outro ? meta?.analysis?.steps[outro.step] : undefined;
+      // The marker sits where the Auto DJ starts mixing out: the analysed outro, or the fixed fallback.
+      const exit = timeBased && info?.totalMs ? w * Math.max(0, 1 - 4000 / info.totalMs)
+        : outro && outroStep ? (outroStep.order + outro.row / Math.max(1, meta?.orderRows[outroStep.order] || 64)) * seg
+          : exitOrder(len, this.player.settings.exitPatterns) * seg;
+      g.fillRect(exit, y - 3 * dpr, 2 * dpr, stripH + 3 * dpr);
     }
     if (this.scrub) {
       const target = Math.min(w - dpr, Math.max(dpr, this.scrub.position * seg));

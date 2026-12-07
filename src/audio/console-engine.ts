@@ -1,0 +1,196 @@
+import { AppError } from '../errors';
+import type { DeckEngine } from './deck-engine';
+import { createWasiImports } from './wasi-shim';
+import type { ChannelState, FrameInfo, ModuleMeta } from './xmp-engine';
+
+interface ConsoleExports {
+  memory: WebAssembly.Memory;
+  _initialize?(): void;
+  malloc(size: number): number;
+  free(pointer: number): void;
+  dj_open(rate: number, data: number, size: number): number;
+  dj_file?(name: number, data: number, size: number): number;
+  dj_clear_files?(): void;
+  dj_render(context: number, frames: number, output: number): number;
+  dj_duration(context: number): number;
+  dj_close(context: number): void;
+  dj_seek?(context: number, milliseconds: number): number;
+  dj_seekable?(context: number): number;
+  dj_voices?(context: number): number;
+  dj_mute?(context: number, voice: number, muted: number): void;
+  dj_tempo?(context: number, durationFactor: number): void;
+  dj_title?(context: number): number;
+}
+
+const FRAMES = 128;
+const SEGMENT_SECONDS = 10;
+const MAX_DURATION_MS = 60 * 60 * 1000;
+const DEFAULT_DURATION_MS = 150_000;
+
+export class ConsoleEngine implements DeckEngine {
+  readonly kind = 'console' as const;
+  readonly jumpBeforeBoundary = false;
+  private readonly exports: ConsoleExports;
+  private context = 0;
+  private output = 0;
+  private pcm: Int16Array | null = null;
+  private readonly left = new Float32Array(FRAMES);
+  private readonly right = new Float32Array(FRAMES);
+  private readonly headData = new Int32Array(13);
+  private channels: ChannelState[] = [];
+  private position = 0;
+  private duration = 0;
+  private rate = 0;
+  private durationFactor = 1;
+  ended = false;
+
+  constructor(module: WebAssembly.Module, private format: string, private name = '',
+    private companions?: Record<string, ArrayBuffer>) {
+    let memory: WebAssembly.Memory;
+    const instance = new WebAssembly.Instance(module, {
+      ...createWasiImports(() => memory),
+      env: { emscripten_notify_memory_growth: () => {} },
+    });
+    this.exports = instance.exports as unknown as ConsoleExports;
+    memory = this.exports.memory;
+    this.exports._initialize?.();
+  }
+
+  load(data: Uint8Array, sampleRate: number): ModuleMeta {
+    this.dispose();
+    const ex = this.exports;
+    const allocations: number[] = [];
+    const copy = (bytes: Uint8Array): number => {
+      const pointer = ex.malloc(bytes.length || 1);
+      if (!pointer) throw new AppError('CORRUPT_FILE', 'The console track exceeds the decoder memory limit');
+      allocations.push(pointer);
+      new Uint8Array(ex.memory.buffer, pointer, bytes.length).set(bytes);
+      return pointer;
+    };
+    try {
+      if (this.format === 'SID' && data[0] === 0x52) {
+        throw new AppError('UNSUPPORTED_FORMAT', 'RSID requires full C64 ROM emulation. This decoder supports PSID.');
+      }
+      for (const [name, bytes] of Object.entries(this.companions ?? {})) {
+        const utf8 = encodeURIComponent(name).replace(/%([a-f\d]{2})/gi, (_, hex) => String.fromCharCode(parseInt(hex, 16)));
+        const terminated = Uint8Array.from(utf8 + '\0', (ch) => ch.charCodeAt(0));
+        if (!ex.dj_file?.(copy(terminated), copy(new Uint8Array(bytes)), bytes.byteLength)) {
+          throw new AppError('CORRUPT_FILE', 'A companion library could not be loaded', { details: { name } });
+        }
+      }
+      this.context = ex.dj_open(sampleRate, copy(data), data.byteLength);
+      if (!this.context) throw new AppError('CORRUPT_FILE', `Could not decode this ${this.format} track`);
+      this.output = ex.malloc(FRAMES * 4);
+      if (!this.output) throw new AppError('ENGINE_INIT_FAILED', 'The console audio buffer could not be allocated');
+    } catch (error) {
+      this.dispose();
+      throw error;
+    } finally {
+      ex.dj_clear_files?.();
+      for (const pointer of allocations) ex.free(pointer);
+    }
+    this.rate = sampleRate;
+    this.durationFactor = 1;
+    this.position = 0;
+    this.ended = false;
+    const reported = ex.dj_duration(this.context);
+    this.duration = reported > 0 ? Math.min(MAX_DURATION_MS, reported) : DEFAULT_DURATION_MS;
+    const count = ex.dj_mute && ex.dj_voices ? Math.min(32, Math.max(0, ex.dj_voices(this.context))) : 0;
+    this.channels = Array.from({ length: count }, () => ({ volume: 0, note: 0, instrument: 0, eventNote: 0, eventIns: 0 }));
+    const length = Math.ceil(this.duration / (1000 * SEGMENT_SECONDS));
+    const orderRows = Array.from({ length }, (_, i) =>
+      Math.min(SEGMENT_SECONDS, Math.ceil(this.duration / 1000) - i * SEGMENT_SECONDS));
+    this.headData.set([0, 0, 0, orderRows[0], 1, 0, 0, this.duration, 0, count, length, 0, 0]);
+    return {
+      title: this.name || this.title() || this.format, format: this.format, channels: count,
+      length, orderRows, instruments: [], durationMs: this.duration, timeline: 'time',
+      seekable: !!ex.dj_seek && (ex.dj_seekable?.(this.context) ?? Number(this.format !== 'SID')) !== 0,
+    };
+  }
+
+  render(frames: number): { left: Float32Array; right: Float32Array } {
+    frames = Math.min(frames, FRAMES);
+    const left = this.left.subarray(0, frames);
+    const right = this.right.subarray(0, frames);
+    if (this.ended) {
+      left.fill(0);
+      right.fill(0);
+      return { left, right };
+    }
+    const ex = this.exports;
+    const count = ex.dj_render(this.context, frames, this.output);
+    if (count < 0 || count > frames) throw new AppError('CORRUPT_FILE', 'The console decoder stopped during playback');
+    if (this.pcm?.buffer !== ex.memory.buffer) this.pcm = new Int16Array(ex.memory.buffer, this.output, FRAMES * 2);
+    for (let i = 0; i < frames; i++) {
+      left[i] = i < count ? this.pcm![i * 2] / 32768 : 0;
+      right[i] = i < count ? this.pcm![i * 2 + 1] / 32768 : 0;
+    }
+    this.position = Math.min(this.duration, this.position + count * 1000 / (this.rate * this.durationFactor));
+    this.ended = this.position >= this.duration || count < frames;
+    this.updatePosition();
+    return { left, right };
+  }
+
+  dispose(): void {
+    if (this.context) this.exports.dj_close(this.context);
+    if (this.output) this.exports.free(this.output);
+    this.context = this.output = 0;
+    this.pcm = null;
+  }
+
+  head(): Int32Array { return this.headData; }
+
+  info(): FrameInfo {
+    const h = this.headData;
+    return {
+      pos: h[0], pattern: h[1], row: h[2], numRows: h[3], speed: h[4], bpm: 0,
+      timeMs: h[6], totalMs: h[7], loopCount: h[8], channels: h[9], length: h[10], restart: 0,
+      frame: 0, channel: this.channels,
+    };
+  }
+
+  rowNotes(): number[] { return []; }
+
+  setMute(channel: number, muted: boolean): void {
+    this.exports.dj_mute?.(this.context, channel, Number(muted));
+  }
+
+  setPosition(order: number, row = 0): void {
+    const ms = Math.max(0, Math.min(this.duration - 1, (order * SEGMENT_SECONDS + row) * 1000));
+    if (!this.exports.dj_seek?.(this.context, ms)) return;
+    this.position = ms;
+    this.ended = false;
+    this.updatePosition();
+  }
+
+  setTempoRelative(factor: number): void {
+    if (!this.exports.dj_tempo) return;
+    this.exports.dj_tempo(this.context, factor);
+    this.durationFactor = factor;
+  }
+
+  private updatePosition(): void {
+    const time = Math.min(this.duration - 1, Math.floor(this.position));
+    const second = Math.floor(time / 1000);
+    const segment = Math.floor(second / SEGMENT_SECONDS);
+    this.headData[0] = this.headData[1] = segment;
+    this.headData[2] = second % SEGMENT_SECONDS;
+    this.headData[3] = Math.min(SEGMENT_SECONDS, Math.ceil(this.duration / 1000) - segment * SEGMENT_SECONDS);
+    this.headData[6] = Math.floor(this.position);
+    this.headData[8] = Number(this.ended);
+  }
+
+  private title(): string {
+    const ptr = this.exports.dj_title?.(this.context);
+    if (!ptr) return '';
+    const bytes = new Uint8Array(this.exports.memory.buffer, ptr);
+    const end = bytes.subarray(0, 512).indexOf(0);
+    if (end <= 0) return '';
+    const raw = bytes.subarray(0, end);
+    try {
+      return decodeURIComponent(Array.from(raw, (byte) => `%${byte.toString(16).padStart(2, '0')}`).join(''));
+    } catch {
+      return String.fromCharCode(...raw);
+    }
+  }
+}

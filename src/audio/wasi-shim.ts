@@ -1,5 +1,5 @@
 /**
- * Minimal WASI preview1 imports for the libxmp reactor module.
+ * Minimal WASI preview1 imports for the audio decoder modules.
  * The module never touches a real filesystem: modules are loaded from memory,
  * so every file call reports "bad descriptor" and only clock/random/stdout work.
  */
@@ -43,7 +43,7 @@ export function createWasiImports(getMemory: () => WebAssembly.Memory): WebAssem
       path_filestat_get: () => ENOSYS,
       path_open: () => ENOSYS,
       proc_exit: (code: number) => {
-        throw new Error(`libxmp exited with code ${code}`);
+        throw new Error(`The audio decoder exited with code ${code}`);
       },
     },
   };

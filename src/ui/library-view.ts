@@ -39,13 +39,13 @@ const EMPTY: LibraryViewState = {
   onlineAvailable: false, onlineLoading: false, onlineTotal: 0,
 };
 
-const MODES = { tracks: 'Brani', favorites: 'Preferiti', online: 'Online' } as const;
+const MODES = { tracks: 'Tracks', favorites: 'Favorites', online: 'Online' } as const;
 const PLATFORM_NAMES: Record<string, string> = {
   NES: 'Nintendo NES', SNS: 'Super Nintendo', N64: 'Nintendo 64', GBY: 'Game Boy',
   GEN: 'Mega Drive', SEG: 'Sega', PSX: 'PlayStation', ARC: 'Arcade',
-  DOS: 'DOS', WIN: 'Windows', MID: 'MIDI', TRK: 'Tracker', UNK: 'Sconosciuta',
+  DOS: 'DOS', WIN: 'Windows', MID: 'MIDI', TRK: 'Tracker', UNK: 'Unknown',
 };
-const bpmNumber = new Intl.NumberFormat('it', { maximumFractionDigits: 1 });
+const bpmNumber = new Intl.NumberFormat('en', { maximumFractionDigits: 1 });
 
 function el<K extends keyof HTMLElementTagNameMap>(tag: K, className = '', value = ''): HTMLElementTagNameMap[K] {
   const element = document.createElement(tag);
@@ -73,7 +73,7 @@ function setPressed(element: HTMLButtonElement, value: boolean) {
 }
 
 function tempoLabel(track: CollectionTrack): string {
-  if (!track.bpm) return 'BPM ND';
+  if (!track.bpm) return 'BPM unknown';
   const min = bpmNumber.format(track.bpm.min);
   const max = bpmNumber.format(track.bpm.max);
   return `${track.estimated ? '≈ ' : ''}${min === max ? min : `${min}–${max}`} BPM`;
@@ -93,15 +93,15 @@ export class LibraryView {
   private readonly dialog = el('dialog', 'library-dialog');
   private readonly modeButtons = new Map<Mode, HTMLButtonElement>();
   private readonly search = el('input', 'library-search');
-  private readonly submit = button('Cerca', 'library-submit');
+  private readonly submit = button('Search', 'library-submit');
   private readonly filters = el('div', 'library-filter-row');
   private readonly platforms = el('div', 'library-platforms');
-  private readonly match = button('BPM simili', 'library-match');
+  private readonly match = button('Similar BPM', 'library-match');
   private readonly details = el('span', 'library-count');
   private readonly message = el('p', 'library-message');
   private readonly results = el('ul', 'library-results');
   private readonly empty = el('p', 'library-empty');
-  private readonly onlineFallback = el('a', 'library-source-page library-online-fallback', 'Apri Chiptune.app');
+  private readonly onlineFallback = el('a', 'library-source-page library-online-fallback', 'Open Chiptune.app');
   private readonly scroll = el('div', 'library-scroll');
   private readonly bottom = el('footer', 'library-bottom');
   private readonly preview = el('div', 'library-preview');
@@ -131,14 +131,14 @@ export class LibraryView {
     const frame = el('div', 'library-frame');
     const header = el('header', 'library-header');
     const heading = el('div', 'library-heading');
-    const title = el('h1', '', 'Libreria');
+    const title = el('h1', '', 'Library');
     title.id = 'library-title';
-    const back = button('Torna al player', 'library-back', 'patternBack');
+    const back = button('Back to player', 'library-back', 'patternBack');
     back.onclick = () => this.close();
     heading.append(back, title);
 
     const tabs = el('nav', 'library-tabs');
-    tabs.setAttribute('aria-label', 'Sezioni della libreria');
+    tabs.setAttribute('aria-label', 'Library sections');
     for (const [mode, label] of Object.entries(MODES) as [Mode, string][]) {
       const tab = button(label, 'library-tab');
       tab.onclick = () => this.setMode(mode);
@@ -150,14 +150,14 @@ export class LibraryView {
     this.search.type = 'search';
     this.search.autocomplete = 'off';
     this.search.maxLength = 100;
-    this.search.setAttribute('aria-label', 'Cerca brani');
     this.search.addEventListener('input', () => {
-      if (this.mode === 'online') this.onlineQuery = this.search.value;
-      else {
+      if (this.mode === 'online') {
+        this.onlineQuery = this.search.value;
+        this.refreshSearch();
+      } else {
         this.localQuery = this.search.value;
         this.refreshResults();
       }
-      this.refreshSearch();
     });
     this.submit.type = 'submit';
     form.append(this.search, this.submit);
@@ -170,20 +170,20 @@ export class LibraryView {
     };
 
     this.platforms.setAttribute('role', 'group');
-    this.platforms.setAttribute('aria-label', 'Filtra per console');
+    this.platforms.setAttribute('aria-label', 'Filter by platform');
     this.match.onclick = () => {
       this.matching = !this.matching;
       this.refreshResults();
     };
     this.filters.append(this.platforms, this.match);
     const headingActions = el('div', 'library-heading-actions');
-    const importLocal = button('Aggiungi file', 'library-text-action');
+    const importLocal = button('Add files', 'library-text-action');
     const tracksInput = this.fileInput(true, '', (files) => this.handlers.onAddFiles(files));
     importLocal.onclick = () => tracksInput.click();
     this.localActions.append(importLocal, tracksInput);
-    const exportFavorites = button('Esporta JSON', 'library-text-action');
+    const exportFavorites = button('Export JSON', 'library-text-action');
     exportFavorites.onclick = () => this.handlers.onExport();
-    const importFavorites = button('Importa JSON', 'library-text-action');
+    const importFavorites = button('Import JSON', 'library-text-action');
     const favoritesInput = this.fileInput(false, '.json,application/json', ([file]) => this.handlers.onImport(file));
     importFavorites.onclick = () => favoritesInput.click();
     this.favoritesActions.append(importFavorites, exportFavorites, favoritesInput);
@@ -192,13 +192,13 @@ export class LibraryView {
     header.append(heading, tabs, form, this.filters);
 
     this.message.setAttribute('role', 'status');
-    this.results.setAttribute('aria-label', 'Elenco brani');
+    this.results.setAttribute('aria-label', 'Track list');
     this.onlineFallback.href = 'https://chiptune.app/';
     this.onlineFallback.target = '_blank';
     this.onlineFallback.rel = 'noopener noreferrer';
     this.scroll.append(this.details, this.message, this.results, this.empty, this.onlineFallback);
 
-    const stop = button('Ferma anteprima', 'library-stop', 'remove');
+    const stop = button('Stop preview', 'library-stop', 'remove');
     stop.onclick = () => {
       if (document.activeElement === stop) {
         const key = `preview:${this.state.previewId}`;
@@ -207,11 +207,13 @@ export class LibraryView {
       }
       this.handlers.onStopPreview();
     };
-    this.preview.setAttribute('aria-label', 'Anteprima');
+    this.preview.setAttribute('aria-label', 'Preview');
     this.preview.append(icon('solo'), this.previewTitle, stop);
-    const append = button('Aggiungi in fondo', 'library-append');
+    const append = button('Add to queue', 'library-append', 'queueAdd');
+    append.title = append.getAttribute('aria-label')!;
     append.onclick = () => this.handlers.onQueue('append');
-    const replace = button('Sostituisci i prossimi', 'library-replace');
+    const replace = button('Replace upcoming tracks', 'library-replace', 'queueReplace');
+    replace.title = replace.getAttribute('aria-label')!;
     replace.onclick = () => this.handlers.onQueue('replace');
     this.selectedCount.setAttribute('aria-live', 'polite');
     this.selection.append(this.selectedCount, append, replace);
@@ -271,8 +273,8 @@ export class LibraryView {
     this.favoritesActions.hidden = mode !== 'favorites';
     this.filters.hidden = mode === 'online';
     this.search.value = mode === 'online' ? this.onlineQuery : this.localQuery;
-    this.search.placeholder = mode === 'online' ? 'Cerca su Chiptune.app' : 'Titolo, gioco o autore';
-    this.search.setAttribute('aria-label', mode === 'online' ? 'Cerca su Chiptune.app' : 'Cerca brani');
+    this.search.placeholder = mode === 'online' ? 'Search Chiptune.app' : 'Title, game, or artist';
+    this.search.setAttribute('aria-label', mode === 'online' ? 'Search Chiptune.app' : 'Search tracks');
     this.scroll.scrollTop = 0;
     this.refreshResults();
   }
@@ -320,9 +322,9 @@ export class LibraryView {
     this.match.disabled = s.referenceBpm === null;
     setPressed(this.match, this.matching);
     const matchLabel = this.matching && s.referenceBpm !== null
-      ? `${bpmNumber.format(s.referenceBpm)} BPM` : 'BPM simili';
+      ? `${bpmNumber.format(s.referenceBpm)} BPM` : 'Similar BPM';
     if (this.match.textContent !== matchLabel) this.match.textContent = matchLabel;
-    this.match.setAttribute('aria-label', this.matching ? `BPM simili a ${matchLabel}` : 'BPM simili al brano corrente');
+    this.match.setAttribute('aria-label', this.matching ? `BPM close to ${matchLabel}` : 'Match the current track’s BPM');
 
     const tracks = online ? source : filterCollection([...source], {
       query: this.localQuery,
@@ -331,7 +333,7 @@ export class LibraryView {
     });
     const count = tracks.length;
     const onlineTotal = online && s.onlineTotal > source.length ? ` · ${s.onlineTotal} online` : '';
-    const countText = `${count} ${count === 1 ? 'brano' : 'brani'}${onlineTotal}`;
+    const countText = `${count} ${count === 1 ? 'track' : 'tracks'}${onlineTotal}`;
     if (this.details.textContent !== countText) this.details.textContent = countText;
     const message = s.message ?? '';
     if (this.message.textContent !== message) this.message.textContent = message;
@@ -375,22 +377,22 @@ export class LibraryView {
     this.preview.hidden = !active;
     this.selection.hidden = selected.size === 0;
     this.bottom.hidden = !active && selected.size === 0;
-    const selectedText = selected.size === 1 ? '1 selezionato' : `${selected.size} selezionati`;
+    const selectedText = `${selected.size} selected`;
     if (this.selectedCount.textContent !== selectedText) this.selectedCount.textContent = selectedText;
     const current = [...s.tracks, ...s.favorites, ...s.online].find((track) => track.id === s.previewId);
-    const previewTitle = s.previewLoading ? 'Caricamento anteprima…' : (current?.name ?? 'Anteprima in corso');
+    const previewTitle = s.previewLoading ? 'Loading preview…' : (current?.name ?? 'Preview playing');
     if (this.previewTitle.textContent !== previewTitle) this.previewTitle.textContent = previewTitle;
   }
 
   private emptyText(): string {
     if (this.mode === 'online') {
-      if (!this.state.onlineAvailable) return 'La ricerca online non è disponibile.';
-      if (this.state.onlineLoading) return 'Ricerca in corso…';
-      if (!this.searchedOnline && this.state.online.length === 0) return 'Cerca un titolo o un gioco.';
+      if (!this.state.onlineAvailable) return 'Online search is unavailable.';
+      if (this.state.onlineLoading) return 'Searching…';
+      if (!this.searchedOnline && this.state.online.length === 0) return 'Search for a track or game.';
     }
-    if (this.mode === 'favorites' && !this.state.favorites.length) return 'Metti un like per ritrovare qui un brano.';
-    if (this.mode === 'tracks' && !this.state.tracks.length) return 'Aggiungi un file per iniziare.';
-    return 'Nessun brano corrispondente.';
+    if (this.mode === 'favorites' && !this.state.favorites.length) return 'Save a track to see it here.';
+    if (this.mode === 'tracks' && !this.state.tracks.length) return 'Add a file to get started.';
+    return 'No matching tracks.';
   }
 
   private trackRow(track: CollectionTrack, liked: boolean, selected: boolean, previewing: boolean, available: boolean): HTMLLIElement {
@@ -412,22 +414,22 @@ export class LibraryView {
     const canPlay = !track.unavailable && track.playable && (available || !!publicPage);
     if (!canPlay) {
       const reason = track.description ?? (!available && track.source !== 'online'
-        ? 'File non disponibile' : !track.playable ? 'Ascolto non supportato' : 'Importazione non disponibile');
+        ? 'File unavailable' : !track.playable ? 'Playback unsupported' : 'Import unavailable');
       content.append(el('small', 'library-track-note', reason));
     }
 
     const actions = el('div', 'library-track-actions');
-    const play = button(previewing ? `Ferma anteprima di ${track.name}` : `Ascolta ${track.name}`, 'library-track-action', previewing ? 'pause' : 'play');
+    const play = button(previewing ? `Stop preview of ${track.name}` : `Preview ${track.name}`, 'library-track-action', previewing ? 'pause' : 'play');
     play.dataset.libraryFocus = `preview:${track.id}`;
     play.disabled = !canPlay;
     play.onclick = () => previewing ? this.handlers.onStopPreview() : this.handlers.onPreview(track);
-    const heart = button(liked ? `Togli like a ${track.name}` : `Metti like a ${track.name}`, 'library-track-action library-like', 'heart');
+    const heart = button(liked ? `Remove ${track.name} from favorites` : `Add ${track.name} to favorites`, 'library-track-action library-like', 'heart');
     heart.dataset.libraryFocus = `like:${track.id}`;
     setPressed(heart, liked);
     const glyph = heart.querySelector('.library-heart');
     if (glyph && liked) glyph.textContent = '♥';
     heart.onclick = () => this.handlers.onLike(track);
-    const select = button(selected ? `Deseleziona ${track.name}` : `Seleziona ${track.name}`, 'library-track-action library-select', selected ? 'check' : 'add');
+    const select = button(selected ? `Deselect ${track.name}` : `Select ${track.name}`, 'library-track-action library-select', selected ? 'check' : 'add');
     select.dataset.libraryFocus = `select:${track.id}`;
     select.disabled = !canPlay || !available;
     setPressed(select, selected);
@@ -435,16 +437,16 @@ export class LibraryView {
     actions.append(play, heart, select);
     face.append(content, actions);
 
-    if (publicPage && !available) {
+    if (publicPage && (!available || track.unavailable)) {
       const onlineActions = el('div', 'library-track-links');
       if (canPlay && track.source === 'online') {
-        const download = button('Importa', 'library-text-action');
+        const download = button('Import', 'library-text-action');
         download.dataset.libraryFocus = `import:${track.id}`;
-        download.setAttribute('aria-label', `Importa ${track.name}`);
+        download.setAttribute('aria-label', `Import ${track.name}`);
         download.onclick = () => this.handlers.onOnlineImport(track);
         onlineActions.append(download);
       }
-      const link = el('a', 'library-source-page', 'Apri fonte');
+      const link = el('a', 'library-source-page', 'Open source page');
       link.href = publicPage.href;
       link.target = '_blank';
       link.rel = 'noopener noreferrer';

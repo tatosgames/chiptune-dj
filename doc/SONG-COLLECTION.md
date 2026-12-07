@@ -2,7 +2,19 @@
 
 The collection lives in `public/song/<format>/`, grouped by lowercase file extension. The [JSON catalog](../public/song/catalog.json) records each local path, track page, original URL, chart positions, file size, and SHA-256 hash. Check it first to avoid repeat downloads and reuse verified references.
 
-The first collection contains **168 unique tracks** from 200 entries across two Chiptune.app Top charts. The three *Super Mario 64* `.miniusf` files share `miniusf/NUS-NSME-USA.usflib`. The catalog lists the library as a dependency. Keep it alongside all three tracks. The app plays tracker and MIDI files. The catalog also includes console formats for future playback support.
+The first collection contains **168 unique tracks** from 200 entries across two Chiptune.app Top charts. The app plays every format represented in this collection: MIDI, XM, IT, S3M, NSF, NSFE, SPC, GBS, VGZ, and MiniUSF. The three *Super Mario 64* `.miniusf` files share `miniusf/NUS-NSME-USA.usflib`. The catalog lists that companion so both the decks and the Library preview can load it. Keep the companion at its cataloged path and preserve its original filename.
+
+## Full Chiptune.app metadata snapshot
+
+Run `npm run catalog:import` with Node.js 24 to index the entire public Chiptune.app library in `work/chiptune-app-catalog/`. The SQLite checkpoint resumes on the next run. Use `npm run catalog:import -- --status` for current progress. Use another `--out` directory for a fresh snapshot or to keep a previous export. An optional `--path` limits the scan to a subtree.
+
+The importer traverses the public directory API and writes `catalog.json` only after it has visited every discovered directory and matched the track and distinct-ID counts published by the source. It preserves multiple paths that share a song ID. JSON records include the filename-derived name, format, path, size, source modification time, position in its directory and links. The directory API does not include per-track BPM, game or artist fields, so the exporter does not infer them. [Directory API](https://chiptune.app/api/browse?path=) · [Catalog totals](https://chiptune.app/api/total)
+
+A complete scan makes one request per directory and can take hours. Requests are spaced by 500 ms by default, with retries that honor `Retry-After`. The output is separate from the bundled playable catalog. The scan does not fetch audio and runs independently of the app build or deploy.
+
+## Musicdisks
+
+The `musicdisks` list describes each release. Track records reference it by ID and one-based soundtrack position. Entries with `status: "linked"` include the original module URLs, source page and credits. The Library lists these entries and opens the source page to obtain the module. [Chipdisk 4 - The Essentials](https://demozoo.org/productions/182071/)
 
 ## Remix filenames
 
