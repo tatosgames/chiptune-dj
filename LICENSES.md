@@ -6,9 +6,9 @@
 | [wasi-sdk](https://github.com/WebAssembly/wasi-sdk) 25 (wasi-libc) | Build toolchain; wasi-libc is linked into the WASM | Apache-2.0 WITH LLVM-exception / MIT / CC0 (wasi-libc parts) |
 | Vite, vite-plugin-pwa, Workbox, TypeScript, Vitest | Build and test tooling | MIT |
 
-## Music in `public/set/`
+## Original local demo music
 
-`sundance.mod`, `dragonf.mod`, `lepeltheme.mod`, `ponylips.mod` come from the libxmp test data (`test-dev/data/m`). They are placeholders to exercise the prototype for personal use only; their authors' rights are not cleared for redistribution. Replace them with Lucatronico's own tracks before sharing the build.
+`sundance.mod`, `dragonf.mod`, `lepeltheme.mod`, `ponylips.mod` come from the libxmp test data (`test-dev/data/m`). They are placeholders to exercise the prototype for personal use only; their authors' rights are not cleared for redistribution. The original local copy keeps these files in `local-demo/`. Only bundle tracks cleared for redistribution.
 
 ## SoundFont (next spike)
 

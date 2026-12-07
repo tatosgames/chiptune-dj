@@ -3,7 +3,7 @@ import { describe, expect, it } from 'vitest';
 import { XmpEngine } from '../src/audio/xmp-engine';
 
 const wasm = new WebAssembly.Module(readFileSync(new URL('../public/xmp.wasm', import.meta.url)));
-/** Four ProTracker patterns with a generated looping waveform. */
+/** Four M.K. MOD patterns with a generated looping waveform. */
 function makeModule(): Uint8Array {
   const patternCount = 4;
   const sampleLength = 32;
@@ -55,7 +55,7 @@ describe('XmpEngine (libxmp WASM)', () => {
     expect(meta.channels).toBe(4);
     expect(meta.length).toBeGreaterThan(0);
     expect(meta.orderRows.length).toBe(meta.length);
-    expect(meta.format.toLowerCase()).toContain('protracker');
+    expect(meta.format).toBe('Fast Tracker M.K.');
     expect(meta.durationMs).toBeGreaterThan(10_000);
   });
 

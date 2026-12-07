@@ -24,7 +24,7 @@ Lucatronico Chiptune DJ è un prototipo web mobile-first per riprodurre e mixare
 ## Comandi e verifica
 
 - `npm ci` installa le dipendenze dal lockfile. `npm run dev` avvia Vite (porta predefinita 5173).
-- `npm test` esegue Vitest in Node. `tests/tempo.test.ts` copre i calcoli, `tests/player.test.ts` usa un mixer simulato e `tests/engine.test.ts` carica il WASM reale e un modulo ProTracker sintetico.
+- `npm test` esegue Vitest in Node. `tests/tempo.test.ts` copre i calcoli, `tests/player.test.ts` usa un mixer simulato e `tests/engine.test.ts` carica il WASM reale e un modulo MOD sintetico.
 - `npm run build` verifica i tipi e genera `dist/`. `npm run preview` serve la build. Per modifiche a worklet, interfaccia o PWA, verifica i flussi interessati in un browser su localhost o HTTPS. Per una prova da telefono usa HTTPS. L'avvio audio richiede un gesto utente.
 - Per modifiche al motore nativo, mantieni allineati gli export `dj_*` e il layout di `dj_info` in C, nel binding TypeScript e nel worklet. Rigenera `public/xmp.wasm` con `npm run build:wasm` da un ambiente con Bash, Python 3, wasi-sdk 25 e sorgenti libxmp 4.7.4. Imposta `WASI_SDK` e `LIBXMP` come indicato in `README.md`, poi riesegui i test del motore. La build web usa il WASM già presente.
-- I brani in `public/set/` sono segnaposto senza diritti di redistribuzione verificati. GitHub Pages pubblica da un checkout pulito con scaletta vuota. Per distribuire una scaletta integrata, usa brani autorizzati e aggiorna il manifest e le attribuzioni.
+- I brani demo originali si trovano nella cartella locale `local-demo/`, esclusa da Git e dalla build. GitHub Pages pubblica da un checkout pulito con scaletta vuota. Per distribuire una scaletta integrata, usa brani autorizzati e aggiorna il manifest e le attribuzioni.
