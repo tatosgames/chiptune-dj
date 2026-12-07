@@ -65,6 +65,11 @@ button:disabled { opacity: 0.35; cursor: default; transform: none; }
 }
 .transition-badge .icon { width: 13px; height: 13px; }
 .top { position: relative; }
+.top-actions { display: flex; align-items: center; gap: 8px; }
+/* Small header toggle: lit (the shared pressed style) when volume matching is on, dimmed when off. */
+.normalize { width: 44px; height: 44px; min-height: 0; padding: 0; display: grid; place-items: center; opacity: 0.55; }
+.normalize .icon { width: 18px; height: 18px; }
+.normalize[aria-pressed='true'] { opacity: 1; }
 .transition-menu {
   position: absolute; right: 0; top: calc(100% + 6px); z-index: 30; min-width: 210px;
   display: grid; gap: 2px; padding: 6px; border-radius: 12px; background: #1b1d23;

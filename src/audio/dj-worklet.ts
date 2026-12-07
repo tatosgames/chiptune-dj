@@ -10,6 +10,7 @@ import { ConsoleEngine } from './console-engine';
 import { isMidi, type DeckEngine } from './deck-engine';
 import { AppError, describeBytes, toErrorInfo } from '../errors';
 import { rowsPerSecond } from '../dj/tempo';
+import { LoudnessMeter } from './loudness';
 import type { BasicSoundBank } from 'spessasynth_core';
 import type { DeckId, DeckState, MixerCommand, MixerEvent, Quantize } from './protocol';
 
@@ -24,6 +25,17 @@ declare function registerProcessor(name: string, ctor: unknown): void;
 /** Frames rendered between boundary checks; a tick is ~900 frames, so 32 keeps quantized actions inside one tick. */
 const SUB_CHUNK = 32;
 const STATE_INTERVAL_S = 0.06;
+/**
+ * Loudness, checked against whole-song measurements of the bundled collection: two 10 s windows rendered ahead on an
+ * idle deck (35% and 65% into the song), or live playback reported at 30 s and refined at 60 s (intros are quieter:
+ * the first 10 s were off by 2 dB on average).
+ */
+const MEASURE_AHEAD_S = 20;
+const MEASURE_LIVE_S = [30, 60];
+/** Frames rendered ahead per audio quantum on an idle deck: twice real time, a fraction of one deck's cost. */
+const MEASURE_SLICE = 256;
+/** Where the two ahead windows start, as fractions of the song: past the intro, into its usual level. */
+const MEASURE_FROM = [0.35, 0.65];
 
 // Indexes into XmpEngine.head()
 const H_POS = 0, H_ROW = 2, H_NUMROWS = 3, H_SPEED = 4, H_BPM = 5, H_LOOP = 8, H_FRAME = 12;
@@ -48,6 +60,15 @@ class Deck {
   lastRow = -1;
   lastLoopCount = 0;
   lastStateAt = -1;
+  /** Loudness of the loaded track: rendered ahead while the deck is idle, or metered while it plays. */
+  meter: LoudnessMeter | null = null;
+  /** Frames still to render ahead; 0 when measuring live or not at all. */
+  aheadFrames = 0;
+  /** Order where the second ahead window starts. */
+  aheadSecond = 0;
+  /** Live reports already sent (see MEASURE_LIVE_S). */
+  liveReports = 0;
+  loadId = 0;
   /** True during the last tick of the current row, beat or pattern (computed once per sub-chunk). */
   edge: Record<Exclude<Quantize, 'now'>, boolean> = { row: false, beat: false, pattern: false };
 
@@ -112,6 +133,8 @@ class DjMixerProcessor extends AudioWorkletProcessor {
       }
       return;
     }
+    // Any command for a deck that is still measuring ahead gets it back at the start first.
+    if (cmd.type !== 'load' && d.aheadFrames > 0) this.finishAhead(cmd.deck);
     let engine = d.engine!;
     switch (cmd.type) {
       case 'load': {
@@ -147,7 +170,19 @@ class DjMixerProcessor extends AudioWorkletProcessor {
           d.lastPos = -1;
           d.lastRow = -1;
           d.lastLoopCount = 0;
+          d.loadId = cmd.id;
+          d.meter = cmd.measure ? new LoudnessMeter(sampleRate) : null;
+          d.aheadFrames = 0;
+          d.liveReports = 0;
           this.emit({ type: 'loaded', deck: cmd.deck, id: cmd.id, meta });
+          if (d.meter && engine.restart) {
+            // Render ahead from inside the song while the deck waits; restart() rewinds it before it is used.
+            const steps = meta.analysis?.steps;
+            const [first, second] = MEASURE_FROM.map((f) => (steps?.length ? steps[Math.floor(steps.length * f)].order : Math.floor(meta.length * f)));
+            engine.setPosition(first);
+            d.aheadSecond = second;
+            d.aheadFrames = Math.round(MEASURE_AHEAD_S * sampleRate);
+          }
         } catch (err) {
           d.loaded = false;
           d.resetEngine();
@@ -204,10 +239,57 @@ class DjMixerProcessor extends AudioWorkletProcessor {
       case 'unload':
         d.playing = false;
         d.loaded = false;
+        d.meter = null;
         d.resetEngine();
         break;
     }
     this.sendState(cmd.deck, true);
+  }
+
+  /** Ends a measurement ahead: reports the loudness (when enough was heard) and rewinds the deck to a fresh start. */
+  private finishAhead(id: DeckId) {
+    const d = this.decks[id];
+    d.aheadFrames = 0;
+    // Reported: done. Too little heard (the deck was started early): measure the rest live instead.
+    d.meter = this.reportLoudness(id, 3) ? null : new LoudnessMeter(sampleRate);
+    const engine = d.engine;
+    if (!engine?.restart) return;
+    engine.restart();
+    if (d.tempoFactor !== 1) engine.setTempoRelative(d.tempoFactor);
+    d.lastPos = -1;
+    d.lastRow = -1;
+    d.lastLoopCount = 0;
+  }
+
+  private reportLoudness(id: DeckId, minLoudSeconds: number): boolean {
+    const d = this.decks[id];
+    const db = d.meter?.db;
+    if (!d.meter || db === null || db === undefined || d.meter.loudSeconds < minLoudSeconds) return false;
+    this.emit({ type: 'loudness', deck: id, id: d.loadId, db });
+    return true;
+  }
+
+  /** Renders one slice of an idle deck that is measuring ahead (output stays silent). */
+  private measureAhead(id: DeckId) {
+    const d = this.decks[id];
+    if (!d.loaded || d.playing || d.aheadFrames <= 0 || !d.meter) return;
+    try {
+      // Same slice size as live playback: the MIDI synth renders at most 128 frames per call.
+      const half = Math.round((MEASURE_AHEAD_S * sampleRate) / 2);
+      for (let done = 0; done < MEASURE_SLICE && d.aheadFrames > 0; done += SUB_CHUNK) {
+        if (d.aheadFrames === half) d.engine!.setPosition(d.aheadSecond);
+        // Slices stop exactly at the half, where the second window starts.
+        const n = Math.min(SUB_CHUNK, d.aheadFrames > half ? d.aheadFrames - half : d.aheadFrames);
+        const { left, right } = d.engine!.render(n);
+        d.meter.add(left, right, n);
+        d.aheadFrames -= n;
+      }
+    } catch (err) {
+      // The measurement is optional: report why it stopped, then measure live if the deck is played.
+      d.aheadFrames = 0;
+      this.emit({ type: 'error', deck: id, error: toErrorInfo(err, 'worklet.measureLoudness') });
+    }
+    if (d.aheadFrames <= 0) this.finishAhead(id);
   }
 
   private sendState(id: DeckId, force = false) {
@@ -330,6 +412,14 @@ class DjMixerProcessor extends AudioWorkletProcessor {
           const { left, right } = d.engine!.render(n);
           out[0].set(left, offset);
           out[1].set(right, offset);
+          if (d.meter) {
+            // Live measurement (a track that started without one): report once, after enough playback.
+            d.meter.add(left, right, n);
+            if (d.meter.frames >= MEASURE_LIVE_S[d.liveReports] * sampleRate) {
+              this.reportLoudness(id, 3);
+              if (++d.liveReports >= MEASURE_LIVE_S.length) d.meter = null;
+            }
+          }
           const endTime = time + n / sampleRate;
           if (d.engine instanceof ConsoleEngine) {
             if (d.engine.ended) {
@@ -354,6 +444,8 @@ class DjMixerProcessor extends AudioWorkletProcessor {
         }
       }
     }
+    this.measureAhead(0);
+    this.measureAhead(1);
     this.sendState(0);
     this.sendState(1);
     return true;

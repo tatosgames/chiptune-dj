@@ -4,6 +4,7 @@ import type { ModuleMeta } from '../audio/xmp-engine';
 import type { TempoRange } from '../library/midi-tempo';
 import { cutPoint, planTransition, shouldTriggerMix } from './analysis';
 import { keyCompatibility } from './key';
+import { trimGain } from '../audio/loudness';
 import { CUT_SECONDS, resolveTransition, swapMasks, type TransitionKind, type TransitionMode } from './transitions';
 import { exitOrder, matchTempo, ROWS_PER_BEAT, rowsPerSecond, secondsForRows, type TempoMatch } from './tempo';
 
@@ -16,6 +17,7 @@ export interface MixerPort {
   send(cmd: MixerCommand): void;
   load(deck: DeckId, data: ArrayBuffer, name?: string, options?: TrackLoadOptions): Promise<ModuleMeta>;
   setDeckGain(deck: DeckId, value: number): void;
+  setDeckTrim(deck: DeckId, gain: number, seconds?: number): void;
   fadeTransport(target: 0 | 1, seconds: number): number;
   crossfade(from: DeckId, to: DeckId, startTime: number, seconds: number, fx?: { kind: TransitionKind; beatSeconds: number }): number;
 }
@@ -91,6 +93,12 @@ export class Player {
   mix: MixInfo | null = null;
   nextReady = false;
   error: string | null = null;
+  /** Volume matching between tracks (src/audio/loudness.ts); the header toggle switches it. */
+  normalize = true;
+  /** Measured loudness in dB by track id, kept across sessions. */
+  private loudness = loadLoudness();
+  /** Track id loaded on each deck, to file its loudness when the worklet reports it. */
+  private deckTrack: [string | null, string | null] = [null, null];
   private nextLoadToken = 0;
   private currentLoadToken = 0;
   private loading = false;
@@ -189,8 +197,7 @@ export class Player {
     const track = this.tracks[i];
     if (!track) return;
     const fadeIn = !this.playing || this.fadeInDeck !== null || this.timers.pause !== null;
-    if (this.timers.pause !== null) clearTimeout(this.timers.pause);
-    this.timers.pause = null;
+    this.stopClock('pause');
     this.fadeInDeck = null;
     const token = ++this.currentLoadToken;
     this.loading = true;
@@ -206,7 +213,7 @@ export class Player {
     try {
       const [data, companions] = await Promise.all([track.getData(), track.getCompanions?.()]);
       if (token !== this.currentLoadToken) return;
-      const meta = await this.mixer.load(this.active, data, track.name, { ext: track.ext, companions });
+      const meta = await this.loadDeck(this.active, track, data, companions);
       if (token !== this.currentLoadToken) return;
       this.resetChannels(meta.channels);
       if (fadeIn) {
@@ -359,7 +366,7 @@ export class Player {
     try {
       const [data, companions] = await Promise.all([track.getData(), track.getCompanions?.()]);
       if (this.mix !== mix) return;
-      await this.mixer.load(to, data, track.name, { ext: track.ext, companions });
+      await this.loadDeck(to, track, data, companions);
       if (this.mix !== mix) return;
       this.stopClock('settle');
       mix.phase = 'waiting';
@@ -417,6 +424,29 @@ export class Player {
     this.nextLoadToken++;
   }
 
+  /** Loads a track on a deck with its volume matching: known loudness applies at once, unknown is measured. */
+  private async loadDeck(deck: DeckId, track: Track, data: ArrayBuffer, companions?: Record<string, ArrayBuffer>) {
+    this.deckTrack[deck] = track.id;
+    const meta = await this.mixer.load(deck, data, track.name, { ext: track.ext, companions, measure: this.loudness[track.id] === undefined });
+    this.applyTrim(deck);
+    return meta;
+  }
+
+  /** Sets a deck's volume matching gain: 1 when off or not measured yet. */
+  private applyTrim(deck: DeckId, seconds = 0) {
+    const id = this.deckTrack[deck];
+    const db = id ? this.loudness[id] : undefined;
+    this.mixer.setDeckTrim(deck, this.normalize && db !== undefined ? trimGain(db) : 1, seconds);
+  }
+
+  setNormalize(on: boolean): void {
+    if (on === this.normalize) return;
+    this.normalize = on;
+    this.applyTrim(0, 0.4);
+    this.applyTrim(1, 0.4);
+    this.changed();
+  }
+
   private async preloadNext(): Promise<void> {
     if (!this.autoDj || this.mix || this.loading || this.index < 0) return;
     const track = this.tracks[this.nextIndex()];
@@ -427,7 +457,7 @@ export class Player {
     try {
       const [data, companions] = await Promise.all([track.getData(), track.getCompanions?.()]);
       if (token !== this.nextLoadToken) return;
-      await this.mixer.load(deck, data, track.name, { ext: track.ext, companions });
+      await this.loadDeck(deck, track, data, companions);
       if (token !== this.nextLoadToken) return;
       this.mixer.setDeckGain(deck, 0);
       this.nextReady = true;
@@ -686,6 +716,15 @@ export class Player {
           this.transitionFor(this.active, this.idle) === 'cut') this.startMix('beat');
         break;
       }
+      case 'loudness': {
+        const id = this.deckTrack[ev.deck];
+        if (!id) break;
+        this.loudness[id] = Math.round(ev.db * 10) / 10;
+        saveLoudness(this.loudness);
+        // A track already playing glides to its new level; a waiting one is silent, so it changes at once.
+        this.applyTrim(ev.deck, this.mixer.state[ev.deck].playing ? 3 : 0);
+        break;
+      }
       case 'started':
         if (ev.deck === this.fadeInDeck) {
           this.fadeInDeck = null;
@@ -714,5 +753,28 @@ export class Player {
         break;
       }
     }
+  }
+}
+
+const LOUDNESS_KEY = 'chiptune-dj.loudness';
+/** Oldest entries are dropped past this many tracks. */
+const LOUDNESS_MAX = 2000;
+
+function loadLoudness(): Record<string, number> {
+  try {
+    const raw = JSON.parse(globalThis.localStorage?.getItem(LOUDNESS_KEY) ?? '{}') as unknown;
+    if (!raw || typeof raw !== 'object') return {};
+    return Object.fromEntries(Object.entries(raw).filter(([, v]) => typeof v === 'number' && v > -80 && v < 10)) as Record<string, number>;
+  } catch {
+    return {};
+  }
+}
+
+function saveLoudness(values: Record<string, number>) {
+  try {
+    const entries = Object.entries(values);
+    globalThis.localStorage?.setItem(LOUDNESS_KEY, JSON.stringify(Object.fromEntries(entries.slice(-LOUDNESS_MAX))));
+  } catch {
+    // No storage: measurements are kept for this session only.
   }
 }

@@ -60,6 +60,18 @@ describe('XmpEngine (libxmp WASM)', () => {
     expect(meta.durationMs).toBeGreaterThan(10_000);
   });
 
+  it('restart rewinds to the start with fresh state, as after loading (used after the loudness meter)', async () => {
+    const e = await XmpEngine.create(wasm);
+    e.load(makeModule(), RATE);
+    const fresh = Array.from(e.render(2048).left);
+    e.setPosition(2);
+    e.setTempoRelative(1.5);
+    for (let i = 0; i < 40; i++) e.render(1024);
+    e.restart();
+    expect(e.info()).toMatchObject({ pos: 0, row: 0 });
+    expect(Array.from(e.render(2048).left)).toEqual(fresh);
+  });
+
   it('renders non-silent audio and advances rows', async () => {
     const e = await XmpEngine.create(wasm);
     e.load(makeModule(), RATE);

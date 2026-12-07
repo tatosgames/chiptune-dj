@@ -19,6 +19,7 @@ typedef struct {
   int info[INFO_HEAD + XMP_MAX_CHANNELS * INFO_PER_CH];
   int channels;
   int ended;
+  int rate;
 } Deck;
 
 EXPORT(dj_malloc) void *dj_malloc(int n) { return malloc(n); }
@@ -48,6 +49,7 @@ EXPORT(dj_load) int dj_load(Deck *d, const void *data, int len, int rate) {
   d->loaded = 1;
   r = xmp_start_player(d->ctx, rate, 0);
   if (r < 0) return r;
+  d->rate = rate;
   d->playing = 1;
   d->ended = 0;
   xmp_set_player(d->ctx, XMP_PLAYER_INTERP, XMP_INTERP_SPLINE);
@@ -55,6 +57,18 @@ EXPORT(dj_load) int dj_load(Deck *d, const void *data, int len, int rate) {
   xmp_get_module_info(d->ctx, &mi);
   d->channels = mi.mod->chn;
   return 0;
+}
+
+/* Back to the very start with fresh player state (no ringing channels, effects or tempo changes left over), as if
+ * just loaded. Used after the loudness meter rendered part of the song ahead. Returns 0 or a negative libxmp error. */
+EXPORT(dj_restart) int dj_restart(Deck *d) {
+  if (!d->loaded) return -1;
+  if (d->playing) xmp_end_player(d->ctx);
+  int r = xmp_start_player(d->ctx, d->rate, 0);
+  d->playing = r == 0;
+  d->ended = 0;
+  if (r == 0) xmp_set_player(d->ctx, XMP_PLAYER_INTERP, XMP_INTERP_SPLINE);
+  return r;
 }
 
 /* Renders n frames into left/right. Returns 1 while playing, 0 once the song looped back (end reached). */

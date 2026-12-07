@@ -12,6 +12,7 @@ const TRANSITION_ICONS: Record<TransitionMode, IconName> = {
   echo: 'transitionEcho', cut: 'transitionCut', swap: 'transitionSwap',
 };
 const TRANSITION_SETTING = 'chiptune-dj.transition';
+const NORMALIZE_SETTING = 'chiptune-dj.normalize';
 /** Hold time on the DJ button that opens the transition menu instead of toggling Auto DJ. */
 const HOLD_MS = 450;
 
@@ -67,6 +68,7 @@ export class View {
   private visual = el('canvas', 'visual');
   private playBtn = iconButton('play', 'play', 'Play');
   private autoBtn = iconButton('autodj', 'autoDj', 'Auto DJ', true);
+  private normalizeBtn = iconButton('normalize', 'volumeMatch', 'Volume matching');
   private loopBtn = iconButton('', 'loop', 'Loop pattern');
   private backBtn = iconButton('', 'patternBack', 'Previous pattern');
   private forwardBtn = iconButton('', 'patternForward', 'Next pattern');
@@ -189,6 +191,25 @@ export class View {
     });
   }
 
+  /** Header toggle for volume matching between tracks; remembered on this device. */
+  private buildNormalize() {
+    try {
+      if (localStorage.getItem(NORMALIZE_SETTING) === 'off') this.player.setNormalize(false);
+    } catch {
+      // No storage: on by default.
+    }
+    this.normalizeBtn.title = 'Volume matching: every track at the same loudness';
+    this.normalizeBtn.onclick = () => {
+      const on = !this.player.normalize;
+      this.player.setNormalize(on);
+      try {
+        localStorage.setItem(NORMALIZE_SETTING, on ? 'on' : 'off');
+      } catch {
+        // Not remembered, still applied.
+      }
+    };
+  }
+
   private openTransitionMenu() {
     this.transitionMenu.hidden = false;
     this.autoBtn.setAttribute('aria-expanded', 'true');
@@ -215,7 +236,10 @@ export class View {
 
   private build() {
     const top = el('div', 'top');
-    top.append(el('h1', '', 'CHIPTUNE DJ'), this.autoBtn);
+    const actions = el('div', 'top-actions');
+    actions.append(this.normalizeBtn, this.autoBtn);
+    top.append(el('h1', '', 'CHIPTUNE DJ'), actions);
+    this.buildNormalize();
     this.autoBtn.setAttribute('aria-pressed', 'false');
     this.buildTransitionMenu(top);
 
@@ -333,6 +357,7 @@ export class View {
       this.keyChip.title = `Key ${keyName(key)}`;
     }
     this.syncTransition();
+    this.normalizeBtn.setAttribute('aria-pressed', String(this.player.normalize));
     this.mixBanner.classList.toggle('on', !!v.mix);
 
     const channels = info?.channels ?? 0;

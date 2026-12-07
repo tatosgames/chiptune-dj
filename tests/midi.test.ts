@@ -119,6 +119,15 @@ describe('MidiEngine (spessasynth_core + GXSCC)', () => {
     expect(after.pos * 16 + after.row).toBeGreaterThan(before.pos * 16 + before.row);
   });
 
+  it('restart rewinds to bar 0 and silences voices left from rendering ahead', () => {
+    const e = new MidiEngine(() => bank);
+    e.load(midi, RATE);
+    e.setPosition(4);
+    play(e, 1);
+    e.restart();
+    expect(e.info()).toMatchObject({ pos: 0, row: 0, loopCount: 0 });
+  });
+
   it('seeks to a row within a bar using the destination tempo', () => {
     const e = new MidiEngine(() => bank);
     e.load(midi, RATE);

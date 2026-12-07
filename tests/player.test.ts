@@ -24,6 +24,8 @@ class FakeMixer implements MixerPort {
   fades: { from: DeckId; to: DeckId; start: number; seconds: number; kind?: string }[] = [];
   transportFades: { target: 0 | 1; seconds: number }[] = [];
   gains: [number, number] = [1, 0];
+  trims: [number, number] = [1, 1];
+  loads: { deck: DeckId; measure?: boolean }[] = [];
   bpmByLoad: number[] = [];
   analysisByLoad: (TrackAnalysis | undefined)[] = [];
   private fn: ((ev: MixerEvent) => void) | null = null;
@@ -63,13 +65,17 @@ class FakeMixer implements MixerPort {
     if (cmd.type === 'pause') s.playing = false;
     if (cmd.type === 'tempo') s.tempoFactor = cmd.factor;
   }
-  async load(deck: DeckId, _data: ArrayBuffer) {
+  async load(deck: DeckId, _data: ArrayBuffer, _name?: string, options?: { measure?: boolean }) {
+    this.loads.push({ deck, measure: options?.measure });
     const bpm = this.bpmByLoad.shift() ?? 125;
     const analysis = this.analysisByLoad.shift();
     const meta = analysis ? { ...META, analysis } : META;
     this.meta[deck] = meta;
     this.state[deck] = { ...this.empty(), loaded: true, info: info({ bpm }) };
     return meta;
+  }
+  setDeckTrim(deck: DeckId, gain: number) {
+    this.trims[deck] = gain;
   }
   setDeckGain(deck: DeckId, v: number) {
     this.gains[deck] = v;
@@ -375,6 +381,28 @@ describe('Player with Auto DJ', () => {
       { type: 'muteMask', deck: 0, muted: [false, false, false, false] },
       { type: 'muteMask', deck: 1, muted: [false, false, false, false] },
     ]);
+  });
+
+  it('matches volume: measures unknown tracks, applies and remembers the loudness, and can be switched off', async () => {
+    const m = new FakeMixer();
+    const p = new Player(m);
+    p.setPlaylist(tracks);
+    p.setAutoDj(true);
+    await p.playIndex(0);
+    await flush();
+    expect(m.loads.map((l) => l.measure)).toEqual([true, true]); // track a live, track b ahead on the idle deck
+    expect(m.trims).toEqual([1, 1]);
+    m.emit({ type: 'loudness', deck: 1, id: 2, db: -28 }); // b is quiet: boosted by 6 dB
+    expect(m.trims[1]).toBeCloseTo(10 ** (6 / 20), 6);
+    m.emit({ type: 'loudness', deck: 0, id: 1, db: -16 }); // a is loud: cut by 6 dB
+    expect(m.trims[0]).toBeCloseTo(10 ** (-6 / 20), 6);
+    p.setNormalize(false);
+    expect(m.trims).toEqual([1, 1]);
+    p.setNormalize(true);
+    await p.playIndex(0); // a again: already measured, applied at once
+    await flush();
+    expect(m.loads.at(-2)).toMatchObject({ deck: 0, measure: false });
+    expect(m.trims[0]).toBeCloseTo(10 ** (-6 / 20), 6);
   });
 
   it('only crossfades when tempos are too far apart', async () => {

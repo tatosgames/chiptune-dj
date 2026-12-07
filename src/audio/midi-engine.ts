@@ -300,6 +300,13 @@ export class MidiEngine implements DeckEngine {
     this.seq.currentTime = Math.min(targetSeconds, Math.max(0, (this.midi?.duration ?? 0) - 0.001));
   }
 
+  restart(): void {
+    this.loops = 0;
+    if (this.seq) this.seq.isFinished = false;
+    this.setPosition(0);
+    this.synth?.stopAll(true);
+  }
+
   setTempoRelative(factor: number): void {
     if (this.seq && factor > 0) this.seq.playbackRate = 1 / factor;
   }

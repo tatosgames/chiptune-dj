@@ -54,7 +54,7 @@ function getConsoleModule(decoder: ConsoleDecoder): Promise<WebAssembly.Module> 
 
 /**
  * Owns the AudioContext and the audio graph:
- * worklet (deck A, deck B) -> high-pass -> low-pass -> per-deck gain -> transport gain -> master gain -> limiter ->
+ * worklet (deck A, deck B) -> loudness trim -> high-pass -> low-pass -> per-deck gain -> transport gain -> master gain -> limiter ->
  * analyser -> speakers. Each deck also feeds an echo send (delay with filtered feedback) that returns to the transport.
  * Filters and echo sends rest in a neutral state and are only automated during a transition.
  */
@@ -63,6 +63,8 @@ export class Mixer {
   readonly analyser: AnalyserNode;
   private node: AudioWorkletNode | null = null;
   private deckGain: [GainNode, GainNode];
+  /** Per-track volume matching (src/audio/loudness.ts), apart from the transition gains. */
+  private trim: [GainNode, GainNode];
   private highpass: [BiquadFilterNode, BiquadFilterNode];
   private lowpass: [BiquadFilterNode, BiquadFilterNode];
   private echoSend: [GainNode, GainNode];
@@ -93,6 +95,7 @@ export class Mixer {
     limiter.release.value = 0.1;
     this.analyser = this.ctx.createAnalyser();
     this.analyser.fftSize = 2048;
+    this.trim = [this.ctx.createGain(), this.ctx.createGain()];
     this.highpass = [this.ctx.createBiquadFilter(), this.ctx.createBiquadFilter()];
     this.lowpass = [this.ctx.createBiquadFilter(), this.ctx.createBiquadFilter()];
     this.echoSend = [this.ctx.createGain(), this.ctx.createGain()];
@@ -101,6 +104,7 @@ export class Mixer {
     for (const d of [0, 1] as const) {
       this.highpass[d].type = 'highpass';
       this.lowpass[d].type = 'lowpass';
+      this.trim[d].connect(this.highpass[d]);
       this.highpass[d].connect(this.lowpass[d]).connect(this.deckGain[d]).connect(this.transport);
       // Echo: taken after the filters, before the deck gain, so the dry signal can drop while the echo keeps ringing.
       const tone = this.ctx.createBiquadFilter();
@@ -127,8 +131,8 @@ export class Mixer {
       outputChannelCount: [2, 2],
       processorOptions: { module: wasm },
     });
-    this.node.connect(this.highpass[0], 0);
-    this.node.connect(this.highpass[1], 1);
+    this.node.connect(this.trim[0], 0);
+    this.node.connect(this.trim[1], 1);
     await new Promise<void>((resolve, reject) => {
       this.node!.onprocessorerror = (cause) => {
         const error = new AppError('AUDIO_PROCESSOR_CRASHED', 'The audio processor crashed; reload the page', { cause });
@@ -216,12 +220,21 @@ export class Mixer {
     return new Promise((resolve, reject) => {
       this.pendingLoads.set(id, { resolve, reject });
       try {
-        this.send({ type: 'load', deck, id, data: vgm?.buffer ?? data.slice(0), name, companions: options.companions, console: consoleTrack });
+        this.send({ type: 'load', deck, id, data: vgm?.buffer ?? data.slice(0), name, companions: options.companions, console: consoleTrack, measure: options.measure });
       } catch (error) {
         this.pendingLoads.delete(id);
         reject(error);
       }
     });
+  }
+
+  /** Volume matching for the track on a deck: set at once on a silent deck, or glided over `seconds` while it plays. */
+  setDeckTrim(deck: DeckId, gain: number, seconds = 0): void {
+    const g = this.trim[deck].gain;
+    const now = this.ctx.currentTime;
+    g.cancelScheduledValues(now);
+    g.setValueAtTime(seconds > 0 ? g.value : gain, now);
+    if (seconds > 0) g.linearRampToValueAtTime(gain, now + seconds);
   }
 
   /** Cancels any automation and sets a deck's gain at once; its filters and echo send go back to neutral. */
@@ -349,6 +362,8 @@ export class Mixer {
 
   private onEvent(ev: MixerEvent) {
     if (ev.type === 'state') this.state[ev.deck] = ev.state;
+    // A measurement of a track that has since been replaced on that deck is stale.
+    if (ev.type === 'loudness' && ev.id !== this.latestLoad[ev.deck]) return;
     if (ev.type === 'loaded') {
       this.meta[ev.deck] = ev.meta;
       this.pendingLoads.get(ev.id)?.resolve(ev.meta);

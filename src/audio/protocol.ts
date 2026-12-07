@@ -14,11 +14,13 @@ export type Quantize = 'now' | 'row' | 'beat' | 'pattern';
 export interface TrackLoadOptions {
   ext?: string;
   companions?: Record<string, ArrayBuffer>;
+  /** Measure the track's loudness (src/audio/loudness.ts) and report it with a 'loudness' event. */
+  measure?: boolean;
 }
 
 export type MixerCommand =
   | { type: 'load'; deck: DeckId; id: number; data: ArrayBuffer; name?: string; companions?: TrackLoadOptions['companions'];
-    console?: { module: WebAssembly.Module; format: string } }
+    console?: { module: WebAssembly.Module; format: string }; measure?: boolean }
   /** SoundFont (SF2/SF3/DLS) used by every MIDI deck loaded afterwards. */
   | { type: 'soundfont'; deck: DeckId; data: ArrayBuffer }
   /** Starts the deck. With `syncTo`, it starts exactly when that deck crosses the next `quantize` boundary. */
@@ -43,6 +45,8 @@ export interface DeckState {
 export type MixerEvent =
   | { type: 'ready' }
   | { type: 'loaded'; deck: DeckId; id: number; meta: ModuleMeta }
+  /** Loudness in dB of the track loaded by load request `id` (src/audio/loudness.ts). */
+  | { type: 'loudness'; deck: DeckId; id: number; db: number }
   /** `id` is the load request that failed; without it the error is not tied to a load (init, render, SoundFont). */
   | { type: 'error'; deck: DeckId; id?: number; error: ErrorInfo }
   | { type: 'state'; deck: DeckId; state: DeckState }

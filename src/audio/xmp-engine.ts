@@ -29,6 +29,7 @@ interface XmpExports {
   dj_pattern_rows(d: number, pat: number): number;
   dj_track_events(d: number, pat: number, ch: number): number;
   dj_track_rows(d: number, pat: number, ch: number): number;
+  dj_restart(d: number): number;
   dj_initial_tempo(d: number): number;
   dj_entry_point(d: number): number;
   dj_num_patterns(d: number): number;
@@ -252,6 +253,10 @@ export class XmpEngine implements DeckEngine {
         return ptr ? new Uint8Array(ex.memory.buffer, ptr, ex.dj_track_rows(d, p, c) * 8) : EMPTY_TRACK;
       },
     });
+  }
+
+  restart(): void {
+    this.ex.dj_restart(this.deck);
   }
 
   setMute(ch: number, muted: boolean): void {

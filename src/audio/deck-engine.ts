@@ -8,6 +8,8 @@ export interface DeckEngine {
   readonly kind: 'tracker' | 'midi' | 'console';
   /** Intro/outro analysis for the Auto DJ; engines without note data (console formats) leave it out. */
   analyze?(): import('../dj/analysis').TrackAnalysis;
+  /** Back to the start with fresh playback state (after the loudness meter rendered ahead). Not for console engines. */
+  restart?(): void;
   dispose?(): void;
   /**
    * true: quantized jumps are applied on the last tick before the boundary (libxmp finishes the tick, so the
