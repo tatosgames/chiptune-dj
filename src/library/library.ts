@@ -1,4 +1,5 @@
 import type { Track } from '../dj/player';
+import { readMidiTempo } from './midi-tempo';
 
 /** Extensions libxmp plays; others are still accepted and rejected by the engine with a clear message. */
 export const TRACKER_EXTENSIONS = [
@@ -80,6 +81,7 @@ export class Library {
         name: titleFromFile(f.name),
         source: 'local' as const,
         ext: extOf(f.name),
+        bpm: readMidiTempo(f.data),
         getData: () =>
           this.cached(f.id, async () => {
             const row = await tx<StoredFile>(db, 'readonly', (s) => s.get(f.id) as IDBRequest<StoredFile>);

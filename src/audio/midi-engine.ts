@@ -1,0 +1,233 @@
+import { BasicMIDI, SoundBankLoader, SpessaSynthProcessor, SpessaSynthSequencer, type BasicSoundBank } from 'spessasynth_core';
+import type { DeckEngine } from './deck-engine';
+import type { FrameInfo, ModuleMeta } from './xmp-engine';
+import { MAX_RENDER_FRAMES } from './xmp-engine';
+
+const ROWS_PER_BAR = 16;
+const ROWS_PER_BEAT = 4;
+/** Virtual tracker speed: with speed 6 the tracker "bpm" field equals the musical BPM (see tempo.ts). */
+const SPEED = 6;
+
+interface TempoSegment {
+  tick: number;
+  seconds: number;
+  /** Seconds per tick from this segment on. */
+  spt: number;
+  bpm: number;
+}
+
+/**
+ * MIDI deck: spessasynth_core synthesizer + sequencer running inside the AudioWorklet,
+ * presented to the mixer like a tracker module (bars = orders, 16ths = rows, used MIDI channels = lanes).
+ */
+export class MidiEngine implements DeckEngine {
+  readonly kind = 'midi' as const;
+  readonly jumpBeforeBoundary = false;
+  private synth: SpessaSynthProcessor | null = null;
+  private seq: SpessaSynthSequencer | null = null;
+  private midi: BasicMIDI | null = null;
+  private left = new Float32Array(MAX_RENDER_FRAMES);
+  private right = new Float32Array(MAX_RENDER_FRAMES);
+  private headView = new Int32Array(13);
+  private segments: TempoSegment[] = [];
+  private rowTicks = 120;
+  private lengthBars = 1;
+  private lanes: number[] = [];
+  private laneOf = new Map<number, number>();
+  private muted: boolean[] = [];
+  private loops = 0;
+  private notes: number[] = [];
+  private level: number[] = [];
+  private lastNote: number[] = [];
+
+  constructor(private bank: () => BasicSoundBank) {}
+
+  static parseBank(data: ArrayBuffer): BasicSoundBank {
+    return SoundBankLoader.fromArrayBuffer(data);
+  }
+
+  load(data: Uint8Array, sampleRate: number): ModuleMeta {
+    const buf = data.buffer.slice(data.byteOffset, data.byteOffset + data.byteLength) as ArrayBuffer;
+    const midi = BasicMIDI.fromArrayBuffer(buf);
+    const synth = new SpessaSynthProcessor(sampleRate, { effectsEnabled: true, eventsEnabled: true });
+    synth.soundBankManager.addSoundBank(this.bank(), 'main');
+    const seq = new SpessaSynthSequencer(synth);
+    seq.loopCount = 0;
+    seq.skipToFirstNoteOn = true;
+    seq.loadNewSongList([midi]);
+    seq.pause();
+    this.synth = synth;
+    this.seq = seq;
+    this.midi = midi;
+    this.loops = 0;
+    this.notes = [];
+    this.buildTempoMap(midi);
+    this.buildLanes(midi);
+    synth.onEventCall = (ev) => {
+      if (ev.type !== 'noteOn') return;
+      const lane = this.laneOf.get(ev.data.channel);
+      if (lane === undefined || ev.data.velocity === 0) return;
+      const program = this.synth!.midiChannels[ev.data.channel]?.patch?.program ?? 0;
+      const vol = Math.round(ev.data.velocity / 2);
+      this.notes.push(lane, ev.data.midiNote, program + 1, vol);
+      this.level[lane] = Math.max(this.level[lane] ?? 0, vol);
+      this.lastNote[lane] = ev.data.midiNote;
+    };
+    seq.play();
+    return {
+      title: '',
+      format: 'MIDI',
+      channels: this.lanes.length,
+      length: this.lengthBars,
+      instruments: [],
+      orderRows: new Array(this.lengthBars).fill(ROWS_PER_BAR),
+      durationMs: Math.round(midi.duration * 1000),
+    };
+  }
+
+  private buildTempoMap(midi: BasicMIDI) {
+    const ppq = midi.timeDivision || 480;
+    this.rowTicks = ppq / ROWS_PER_BEAT;
+    // SpessaSynth resolves the first matching entry in its descending tempo map.
+    // Reversing keeps that priority when rebuilding the map in chronological order.
+    const changes = [...midi.tempoChanges].reverse();
+    if (!changes.length || changes[0].ticks > 0) changes.unshift({ ticks: 0, tempo: 120 });
+    this.segments = [];
+    let seconds = 0;
+    for (let i = 0; i < changes.length; i++) {
+      const c = changes[i];
+      if (i > 0) {
+        const prev = this.segments[this.segments.length - 1];
+        seconds = prev.seconds + (c.ticks - prev.tick) * prev.spt;
+      }
+      this.segments.push({ tick: c.ticks, seconds, spt: 60 / c.tempo / ppq, bpm: c.tempo });
+    }
+    const endTick = Math.max(midi.lastVoiceEventTick, 1);
+    this.lengthBars = Math.max(1, Math.ceil(endTick / (this.rowTicks * ROWS_PER_BAR)));
+  }
+
+  private buildLanes(midi: BasicMIDI) {
+    const used = new Set<number>();
+    for (const t of midi.tracks) {
+      const offset = midi.portChannelOffsetMap[t.port] ?? 0;
+      for (const ch of t.channels) used.add(ch + offset);
+    }
+    this.lanes = [...used].sort((a, b) => a - b);
+    if (!this.lanes.length) this.lanes = [0];
+    this.laneOf = new Map(this.lanes.map((ch, lane) => [ch, lane]));
+    this.muted = new Array(this.lanes.length).fill(false);
+    this.level = new Array(this.lanes.length).fill(0);
+    this.lastNote = new Array(this.lanes.length).fill(-1);
+  }
+
+  private segmentAtSeconds(s: number): TempoSegment {
+    let seg = this.segments[0];
+    for (const x of this.segments) {
+      if (x.seconds <= s) seg = x;
+      else break;
+    }
+    return seg;
+  }
+
+  private ticksAt(seconds: number): number {
+    const seg = this.segmentAtSeconds(seconds);
+    return seg.tick + (seconds - seg.seconds) / seg.spt;
+  }
+
+  private secondsAtTick(tick: number): number {
+    let seg = this.segments[0];
+    for (const x of this.segments) {
+      if (x.tick <= tick) seg = x;
+      else break;
+    }
+    return seg.seconds + (tick - seg.tick) * seg.spt;
+  }
+
+  render(frames: number) {
+    const n = Math.min(frames, MAX_RENDER_FRAMES);
+    const left = this.left.subarray(0, n);
+    const right = this.right.subarray(0, n);
+    left.fill(0);
+    right.fill(0);
+    const seq = this.seq;
+    const synth = this.synth;
+    if (!seq || !synth) return { left, right };
+    seq.processTick();
+    if (seq.isFinished) {
+      // Behave like a tracker module: wrap to the start and count the loop (Auto DJ uses it as "song ended").
+      this.loops++;
+      seq.currentTime = 0;
+      seq.play();
+    }
+    synth.process(left, right, 0, n);
+    // Strip meters: note velocity decaying like a tracker channel volume (about -6 dB every 100 ms).
+    const k = Math.pow(0.5, n / (synth.sampleRate * 0.1));
+    for (let i = 0; i < this.level.length; i++) this.level[i] *= k;
+    return { left, right };
+  }
+
+  head(): Int32Array {
+    const h = this.headView;
+    const seq = this.seq;
+    if (!seq) return h;
+    const t = seq.currentTime;
+    const tick = Math.max(0, this.ticksAt(t));
+    const rowFloat = tick / this.rowTicks;
+    const rowAbs = Math.floor(rowFloat);
+    const pos = Math.min(this.lengthBars - 1, Math.floor(rowAbs / ROWS_PER_BAR));
+    const seg = this.segmentAtSeconds(t);
+    h[0] = pos;
+    h[1] = pos;
+    h[2] = rowAbs % ROWS_PER_BAR;
+    h[3] = ROWS_PER_BAR;
+    h[4] = SPEED;
+    h[5] = Math.round(seg.bpm);
+    h[6] = Math.round(t * 1000);
+    h[7] = Math.round((this.midi?.duration ?? 0) * 1000);
+    h[8] = this.loops;
+    h[9] = this.lanes.length;
+    h[10] = this.lengthBars;
+    h[11] = 0;
+    h[12] = Math.min(SPEED - 1, Math.floor((rowFloat - rowAbs) * SPEED));
+    return h;
+  }
+
+  info(): FrameInfo {
+    const h = this.head();
+    const channel = this.lanes.map((ch, lane) => {
+      const c = this.synth?.midiChannels[ch];
+      const volume = this.muted[lane] ? 0 : Math.round(this.level[lane] ?? 0);
+      return { volume, note: this.lastNote[lane] ?? -1, instrument: c?.patch?.program ?? 0, eventNote: 0, eventIns: 0 };
+    });
+    return {
+      pos: h[0], pattern: h[1], row: h[2], numRows: h[3], speed: h[4], bpm: h[5], timeMs: h[6], totalMs: h[7],
+      loopCount: h[8], channels: h[9], length: h[10], restart: h[11], frame: h[12], channel,
+    };
+  }
+
+  rowNotes(): number[] {
+    const out = this.notes;
+    this.notes = [];
+    return out;
+  }
+
+  setMute(lane: number, muted: boolean): void {
+    const ch = this.lanes[lane];
+    if (ch === undefined || !this.synth) return;
+    this.muted[lane] = muted;
+    const channel = this.synth.midiChannels[ch];
+    channel?.setSystemParameter('isMuted', muted);
+    // Cut sounding notes too, like a tracker channel mute (otherwise held notes ring out).
+    if (muted) channel?.stopAllNotes(true);
+  }
+
+  setPosition(order: number): void {
+    if (!this.seq) return;
+    const bar = Math.max(0, Math.min(this.lengthBars - 1, order));
+    this.seq.currentTime = this.secondsAtTick(bar * ROWS_PER_BAR * this.rowTicks);
+  }
+
+  setTempoRelative(factor: number): void {
+    if (this.seq && factor > 0) this.seq.playbackRate = 1 / factor;
+  }
+}

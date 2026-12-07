@@ -1,0 +1,4586 @@
+{
+  "source": "https://chiptune.app/top",
+  "chart_entries": 200,
+  "tracks": [
+    {
+      "id": "HoDKbagP",
+      "name": "02 - At Doom's Gate (E1M1).mid",
+      "catalog_path": "Game MIDI/Doom (PC∕DOS, 1993)/02 - At Doom's Gate (E1M1).mid",
+      "source": "https://gifx.co/music/Game%20MIDI/Doom%20(PC%E2%88%95DOS%2C%201993)/02%20-%20At%20Doom's%20Gate%20(E1M1).mid",
+      "expected_bytes": 17961,
+      "charts": [
+        {
+          "chart": "Most played",
+          "rank": 1
+        },
+        {
+          "chart": "Most favorited",
+          "rank": 5
+        }
+      ],
+      "file": "mid/DOS - Doom - 02 At Doom's Gate.mid",
+      "page": "https://chiptune.app/?play=HoDKbagP",
+      "status": "verified",
+      "bytes": 17961,
+      "sha256": "c4b0a629259fdfee37cd9982edf9e62a80b09abef6d227481bead6353a794c3a",
+      "original_file": "mid/02 - At Doom's Gate (E1M1).mid",
+      "platform": "DOS",
+      "game": "Doom",
+      "game_short": "Doom",
+      "tempo": {
+        "source": "midi-set-tempo"
+      },
+      "bpm": {
+        "min": 94.99999208333399,
+        "max": 94.99999208333399
+      }
+    },
+    {
+      "id": "FNoFrsE2",
+      "name": "town.mid",
+      "catalog_path": "Demo MIDI/Microsoft Windows/Windows 7/town.mid",
+      "source": "https://gifx.co/music/Demo%20MIDI/Microsoft%20Windows/Windows%207/town.mid",
+      "expected_bytes": 22097,
+      "charts": [
+        {
+          "chart": "Most played",
+          "rank": 2
+        }
+      ],
+      "file": "mid/WIN - Windows 7 - town.mid",
+      "page": "https://chiptune.app/?play=FNoFrsE2",
+      "status": "verified",
+      "bytes": 22097,
+      "sha256": "184030546d71f7323b3c58be5692b5692cc46469df060b2e670a5a3ade90c4af",
+      "original_file": "mid/town.mid",
+      "platform": "WIN",
+      "game": "Windows 7",
+      "game_short": "Windows 7",
+      "tempo": {
+        "source": "midi-set-tempo"
+      },
+      "bpm": {
+        "min": 120,
+        "max": 120
+      }
+    },
+    {
+      "id": "F7Jd0_JR",
+      "name": "onestop.mid",
+      "catalog_path": "Demo MIDI/MidiSoft Recording Session/onestop.mid",
+      "source": "https://gifx.co/music/Demo%20MIDI/MidiSoft%20Recording%20Session/onestop.mid",
+      "expected_bytes": 40075,
+      "charts": [
+        {
+          "chart": "Most played",
+          "rank": 3
+        },
+        {
+          "chart": "Most favorited",
+          "rank": 41
+        }
+      ],
+      "file": "mid/MID - MidiSoft Session - onestop.mid",
+      "page": "https://chiptune.app/?play=F7Jd0_JR",
+      "status": "verified",
+      "bytes": 40075,
+      "sha256": "679054db4e301027fef6a80c7b5d3e0f4f159e7be38dc4392b56d264f77a8632",
+      "original_file": "mid/onestop.mid",
+      "platform": "MID",
+      "game": "MidiSoft Recording Session",
+      "game_short": "MidiSoft Session",
+      "tempo": {
+        "source": "midi-set-tempo"
+      },
+      "bpm": {
+        "min": 40,
+        "max": 180.99984313346928
+      }
+    },
+    {
+      "id": "3BCifPRE",
+      "name": "Chips.mid",
+      "catalog_path": "Game MIDI/Chip's Challenge (PC∕DOS, 1990)/Chips.mid",
+      "source": "https://gifx.co/music/Game%20MIDI/Chip's%20Challenge%20(PC%E2%88%95DOS%2C%201990)/Chips.mid",
+      "expected_bytes": 23165,
+      "charts": [
+        {
+          "chart": "Most played",
+          "rank": 4
+        },
+        {
+          "chart": "Most favorited",
+          "rank": 34
+        }
+      ],
+      "file": "mid/DOS - Chip's Challenge.mid",
+      "page": "https://chiptune.app/?play=3BCifPRE",
+      "status": "verified",
+      "bytes": 23165,
+      "sha256": "ec49a2f312673c24e51feac054c34eb37a46192462c6086ad2dd4c90edcb91fe",
+      "original_file": "mid/Chips.mid",
+      "platform": "DOS",
+      "game": "Chip's Challenge",
+      "game_short": "Chip's Challenge",
+      "tempo": {
+        "source": "midi-set-tempo"
+      },
+      "bpm": {
+        "min": 175.00007291669704,
+        "max": 175.00007291669704
+      }
+    },
+    {
+      "id": "Ri3Aq1Va",
+      "name": "01 - Main Theme.mid",
+      "catalog_path": "Nintendo 64 (SoundFont MIDI)/Mario Kart 64/01 - Main Theme.mid",
+      "source": "https://gifx.co/music/Nintendo%2064%20(SoundFont%20MIDI)/Mario%20Kart%2064/01%20-%20Main%20Theme.mid",
+      "expected_bytes": 17281,
+      "charts": [
+        {
+          "chart": "Most played",
+          "rank": 5
+        }
+      ],
+      "file": "mid/N64 - Mario Kart 64 - 01 Main Theme.mid",
+      "page": "https://chiptune.app/?play=Ri3Aq1Va",
+      "status": "verified",
+      "bytes": 17281,
+      "sha256": "09ec069c80f740bfda26bd1330c9baf9290aaaa25c28b2be964607f3d15cc833",
+      "original_file": "mid/01 - Main Theme.mid",
+      "platform": "N64",
+      "game": "Mario Kart 64",
+      "game_short": "Mario Kart 64",
+      "tempo": {
+        "source": "midi-set-tempo"
+      },
+      "bpm": {
+        "min": 140.00014000014,
+        "max": 140.00014000014
+      }
+    },
+    {
+      "id": "f62n7mLH",
+      "name": "Fandango.mid",
+      "catalog_path": "MIDI Datasets/PiJAMA/Erroll Garner/Afternoon Of An Elf/Fandango.mid",
+      "source": "https://gifx.co/music/MIDI%20Datasets/PiJAMA/Erroll%20Garner/Afternoon%20Of%20An%20Elf/Fandango.mid",
+      "expected_bytes": 35575,
+      "charts": [
+        {
+          "chart": "Most played",
+          "rank": 6
+        }
+      ],
+      "file": "mid/MID - Erroll Garner - Fandango.mid",
+      "page": "https://chiptune.app/?play=f62n7mLH",
+      "status": "verified",
+      "bytes": 35575,
+      "sha256": "d1c0eee50020cbcaacff31605ff8f32bba28683ab91295edb7791ea24ac72ba7",
+      "original_file": "mid/Fandango.mid",
+      "platform": "MID",
+      "game": "Erroll Garner",
+      "game_short": "Erroll Garner",
+      "tempo": {
+        "source": "midi-set-tempo"
+      },
+      "bpm": {
+        "min": 120,
+        "max": 120
+      }
+    },
+    {
+      "id": "RJIu_sw9",
+      "name": "02 - Green Hill Zone.vgz",
+      "catalog_path": "Sega Genesis/Sonic the Hedgehog/02 - Green Hill Zone.vgz",
+      "source": "https://gifx.co/music/Sega%20Genesis/Sonic%20the%20Hedgehog/02%20-%20Green%20Hill%20Zone.vgz",
+      "expected_bytes": 30131,
+      "charts": [
+        {
+          "chart": "Most played",
+          "rank": 7
+        },
+        {
+          "chart": "Most favorited",
+          "rank": 3
+        }
+      ],
+      "file": "vgz/GEN - Sonic 1 - 02 Green Hill Zone - ~150 BPM.vgz",
+      "page": "https://chiptune.app/?play=RJIu_sw9",
+      "status": "verified",
+      "bytes": 30131,
+      "sha256": "42f189cfdb1d485ebdd0992ed98e1279441b2dbc9cc35f417923c728dd4032fd",
+      "original_file": "vgz/02 - Green Hill Zone.vgz",
+      "platform": "GEN",
+      "game": "Sonic the Hedgehog",
+      "game_short": "Sonic 1",
+      "tempo": {
+        "source": "waveform-estimate",
+        "bpm": 150.0,
+        "method": "FFmpeg/libgme onset periodicity with independent same-song tempo reference; estimated",
+        "reference": "https://vgleadsheets.com/assets/sheets/G/Sonic%20the%20Hedgehog%20-%20Green%20Hill%20Zone.pdf"
+      }
+    },
+    {
+      "id": "EdIsWshK",
+      "name": "flourish.mid",
+      "catalog_path": "Demo MIDI/Microsoft Windows/Windows 7/flourish.mid",
+      "source": "https://gifx.co/music/Demo%20MIDI/Microsoft%20Windows/Windows%207/flourish.mid",
+      "expected_bytes": 24253,
+      "charts": [
+        {
+          "chart": "Most played",
+          "rank": 8
+        }
+      ],
+      "file": "mid/WIN - Windows 7 - flourish.mid",
+      "page": "https://chiptune.app/?play=EdIsWshK",
+      "status": "verified",
+      "bytes": 24253,
+      "sha256": "5921b5e73febe6e1df1b99c76271eb8c693075280ed5e6ee663c6d0fe1758953",
+      "original_file": "mid/flourish.mid",
+      "platform": "WIN",
+      "game": "Windows 7",
+      "game_short": "Windows 7",
+      "tempo": {
+        "source": "midi-set-tempo"
+      },
+      "bpm": {
+        "min": 120,
+        "max": 120
+      }
+    },
+    {
+      "id": "H4MxOWEo",
+      "name": "01 NFL Theme.spc",
+      "catalog_path": "Nintendo SNES/Madden NFL 96/01 NFL Theme.spc",
+      "source": "https://gifx.co/music/Nintendo%20SNES/Madden%20NFL%2096/01%20NFL%20Theme.spc",
+      "expected_bytes": 66184,
+      "charts": [
+        {
+          "chart": "Most played",
+          "rank": 9
+        }
+      ],
+      "file": "spc/SNS - Madden NFL 96 - BPM ND.spc",
+      "page": "https://chiptune.app/?play=H4MxOWEo",
+      "status": "verified",
+      "bytes": 66184,
+      "sha256": "829ce69b7a438bd97ca2b3ec0c68a6ce332ea6e07cade77124b3694e5a8830dc",
+      "original_file": "spc/01 NFL Theme.spc",
+      "platform": "SNS",
+      "game": "Madden NFL 96",
+      "game_short": "Madden NFL 96",
+      "tempo": {
+        "source": "unknown"
+      }
+    },
+    {
+      "id": "8CYRJ7c3",
+      "name": "Super Mario Bros. (1985-09-13)(Nintendo EAD)(Nintendo).nsf",
+      "catalog_path": "Nintendo/Super Mario Bros/Super Mario Bros. (1985-09-13)(Nintendo EAD)(Nintendo).nsf",
+      "source": "https://gifx.co/music/Nintendo/Super%20Mario%20Bros/Super%20Mario%20Bros.%20(1985-09-13)(Nintendo%20EAD)(Nintendo).nsf",
+      "expected_bytes": 17084,
+      "charts": [
+        {
+          "chart": "Most played",
+          "rank": 10
+        },
+        {
+          "chart": "Most favorited",
+          "rank": 21
+        }
+      ],
+      "file": "nsf/NES - Super Mario Bros - BPM ND.nsf",
+      "page": "https://chiptune.app/?play=8CYRJ7c3",
+      "status": "verified",
+      "bytes": 17084,
+      "sha256": "a58f95749bb2943ebe858fa1ed49f1d442040e442e29b5524da5ddafaaa1e83d",
+      "original_file": "nsf/Super Mario Bros. (1985-09-13)(Nintendo EAD)(Nintendo).nsf",
+      "platform": "NES",
+      "game": "Super Mario Bros",
+      "game_short": "Super Mario Bros",
+      "tempo": {
+        "source": "unknown"
+      }
+    },
+    {
+      "id": "PaqHLNyU",
+      "name": "All My Loves Are You.mid",
+      "catalog_path": "MIDI Datasets/PiJAMA/Erroll Garner/Afternoon Of An Elf/All My Loves Are You.mid",
+      "source": "https://gifx.co/music/MIDI%20Datasets/PiJAMA/Erroll%20Garner/Afternoon%20Of%20An%20Elf/All%20My%20Loves%20Are%20You.mid",
+      "expected_bytes": 15230,
+      "charts": [
+        {
+          "chart": "Most played",
+          "rank": 11
+        }
+      ],
+      "file": "mid/MID - Erroll Garner - All My Loves Are You.mid",
+      "page": "https://chiptune.app/?play=PaqHLNyU",
+      "status": "verified",
+      "bytes": 15230,
+      "sha256": "188f952490bed42cf4eeb79984c9988e6121f6163ca98a06f8c62e2cf1fe25db",
+      "original_file": "mid/All My Loves Are You.mid",
+      "platform": "MID",
+      "game": "Erroll Garner",
+      "game_short": "Erroll Garner",
+      "tempo": {
+        "source": "midi-set-tempo"
+      },
+      "bpm": {
+        "min": 120,
+        "max": 120
+      }
+    },
+    {
+      "id": "wAqt4Xm3",
+      "name": "Never Gonna Give You Up.mid",
+      "catalog_path": "MIDI/Rick Astley/Never Gonna Give You Up.mid",
+      "source": "https://gifx.co/music/MIDI/Rick%20Astley/Never%20Gonna%20Give%20You%20Up.mid",
+      "expected_bytes": 63998,
+      "charts": [
+        {
+          "chart": "Most played",
+          "rank": 12
+        }
+      ],
+      "file": "mid/MID - Rick Astley - Never Gonna Give You.mid",
+      "page": "https://chiptune.app/?play=wAqt4Xm3",
+      "status": "verified",
+      "bytes": 63998,
+      "sha256": "f1f7552410a6f8f20bbd3a4e6906f35bb518a7cd09906f3fabb40b7df20e6d23",
+      "original_file": "mid/Never Gonna Give You Up.mid",
+      "platform": "MID",
+      "game": "Rick Astley",
+      "game_short": "Rick Astley",
+      "tempo": {
+        "source": "midi-set-tempo"
+      },
+      "bpm": {
+        "min": 114.00125401379415,
+        "max": 114.00125401379415
+      }
+    },
+    {
+      "id": "Sfe8ac-G",
+      "name": "canyon.mid",
+      "catalog_path": "Demo MIDI/Microsoft Windows/Windows 95/canyon.mid",
+      "source": "https://gifx.co/music/Demo%20MIDI/Microsoft%20Windows/Windows%2095/canyon.mid",
+      "expected_bytes": 20861,
+      "charts": [
+        {
+          "chart": "Most played",
+          "rank": 13
+        }
+      ],
+      "file": "mid/WIN - Windows 95.mid",
+      "page": "https://chiptune.app/?play=Sfe8ac-G",
+      "status": "verified",
+      "bytes": 20861,
+      "sha256": "a50eabf9175535d0d1ddad647b4a90b2474fb63a8976648edc1835445fbc521e",
+      "original_file": "mid/canyon.mid",
+      "platform": "WIN",
+      "game": "Windows 95",
+      "game_short": "Windows 95",
+      "tempo": {
+        "source": "midi-set-tempo"
+      },
+      "bpm": {
+        "min": 170.0000850000425,
+        "max": 170.0000850000425
+      }
+    },
+    {
+      "id": "D2gqITc9",
+      "name": "13 - Sand Hell (Stage 4A).vgz",
+      "catalog_path": "Sega Genesis/Lightening Force - Quest for the Darkstar/13 - Sand Hell (Stage 4A).vgz",
+      "source": "https://gifx.co/music/Sega%20Genesis/Lightening%20Force%20-%20Quest%20for%20the%20Darkstar/13%20-%20Sand%20Hell%20(Stage%204A).vgz",
+      "expected_bytes": 31666,
+      "charts": [
+        {
+          "chart": "Most played",
+          "rank": 14
+        }
+      ],
+      "file": "vgz/GEN - Lightening Force - 13 Sand Hell - BPM ND.vgz",
+      "page": "https://chiptune.app/?play=D2gqITc9",
+      "status": "verified",
+      "bytes": 31666,
+      "sha256": "d38e3326a39c59e7d5040b7336550f2e4a9942687a2bd3ea5caa1e67fbad73bc",
+      "original_file": "vgz/13 - Sand Hell (Stage 4A).vgz",
+      "platform": "GEN",
+      "game": "Lightening Force - Quest for the Darkstar",
+      "game_short": "Lightening Force",
+      "tempo": {
+        "source": "unknown"
+      }
+    },
+    {
+      "id": "1eG2ztSk",
+      "name": "Shovel Knight (VRC6).nsfe",
+      "catalog_path": "Nintendo (NSFE)/Homebrew/Shovel Knight (VRC6).nsfe",
+      "source": "https://gifx.co/music/Nintendo%20(NSFE)/Homebrew/Shovel%20Knight%20(VRC6).nsfe",
+      "expected_bytes": 619062,
+      "charts": [
+        {
+          "chart": "Most played",
+          "rank": 15
+        },
+        {
+          "chart": "Most favorited",
+          "rank": 22
+        }
+      ],
+      "file": "nsfe/NES - Shovel Knight - BPM ND.nsfe",
+      "page": "https://chiptune.app/?play=1eG2ztSk",
+      "status": "verified",
+      "bytes": 619062,
+      "sha256": "4e2ced41cdff4d82e3a52f544a23cacb8fd7765719cd59a31b57d007e638a0a2",
+      "original_file": "nsfe/Shovel Knight (VRC6).nsfe",
+      "platform": "NES",
+      "game": "Shovel Knight",
+      "game_short": "Shovel Knight",
+      "tempo": {
+        "source": "unknown"
+      }
+    },
+    {
+      "id": "3G4-f6NH",
+      "name": "BotB 17974 keramon - queen teleiotits' holiday fortress.nsfe",
+      "catalog_path": "Battle of the Bits/BotB's Decadent Decade [BotB 2462] (2016)/BotB 17974 keramon - queen teleiotits' holiday fortress.nsfe",
+      "source": "https://gifx.co/music/Battle%20of%20the%20Bits/BotB's%20Decadent%20Decade%20%5BBotB%202462%5D%20(2016)/BotB%2017974%20keramon%20-%20queen%20teleiotits'%20holiday%20fortress.nsfe",
+      "expected_bytes": 51531,
+      "charts": [
+        {
+          "chart": "Most played",
+          "rank": 16
+        }
+      ],
+      "file": "nsfe/NES - Queen's Fortress - BPM ND.nsfe",
+      "page": "https://chiptune.app/?play=3G4-f6NH",
+      "status": "verified",
+      "bytes": 51531,
+      "sha256": "87d041ba1504970706541eff61e8eee7e3970bfab8b64f162e58cb338232a8de",
+      "original_file": "nsfe/BotB 17974 keramon - queen teleiotits' holiday fortress.nsfe",
+      "platform": "NES",
+      "game": "Queen's Fortress",
+      "game_short": "Queen's Fortress",
+      "tempo": {
+        "source": "unknown"
+      }
+    },
+    {
+      "id": "f7RxV1Jx",
+      "name": "23 - Metal Squad (Stage 8).vgz",
+      "catalog_path": "Sega Genesis/Lightening Force - Quest for the Darkstar/23 - Metal Squad (Stage 8).vgz",
+      "source": "https://gifx.co/music/Sega%20Genesis/Lightening%20Force%20-%20Quest%20for%20the%20Darkstar/23%20-%20Metal%20Squad%20(Stage%208).vgz",
+      "expected_bytes": 57553,
+      "charts": [
+        {
+          "chart": "Most played",
+          "rank": 17
+        },
+        {
+          "chart": "Most favorited",
+          "rank": 88
+        }
+      ],
+      "file": "vgz/GEN - Lightening Force - 23 Metal Squad - BPM ND.vgz",
+      "page": "https://chiptune.app/?play=f7RxV1Jx",
+      "status": "verified",
+      "bytes": 57553,
+      "sha256": "cd1498297508b4d3d798aa1e5996decf72aa843283bdefdfdf6d3e6aad8d3f82",
+      "original_file": "vgz/23 - Metal Squad (Stage 8).vgz",
+      "platform": "GEN",
+      "game": "Lightening Force - Quest for the Darkstar",
+      "game_short": "Lightening Force",
+      "tempo": {
+        "source": "unknown"
+      }
+    },
+    {
+      "id": "2QFKjPD9",
+      "name": "Pictionary.nsfe",
+      "catalog_path": "Nintendo/Pictionary/Pictionary.nsfe",
+      "source": "https://gifx.co/music/Nintendo/Pictionary/Pictionary.nsfe",
+      "expected_bytes": 16681,
+      "charts": [
+        {
+          "chart": "Most played",
+          "rank": 18
+        }
+      ],
+      "file": "nsfe/NES - Pictionary - BPM ND.nsfe",
+      "page": "https://chiptune.app/?play=2QFKjPD9",
+      "status": "verified",
+      "bytes": 16681,
+      "sha256": "507e950c43340548177a473810e7b0d41d1e70587dd7ac45d9db0c44eafdb144",
+      "original_file": "nsfe/Pictionary.nsfe",
+      "platform": "NES",
+      "game": "Pictionary",
+      "game_short": "Pictionary",
+      "tempo": {
+        "source": "unknown"
+      }
+    },
+    {
+      "id": "kubMvSZP",
+      "name": "prtytime.mid",
+      "catalog_path": "Demo MIDI/MidiSoft Recording Session/prtytime.mid",
+      "source": "https://gifx.co/music/Demo%20MIDI/MidiSoft%20Recording%20Session/prtytime.mid",
+      "expected_bytes": 20223,
+      "charts": [
+        {
+          "chart": "Most played",
+          "rank": 19
+        }
+      ],
+      "file": "mid/MID - MidiSoft Session - prtytime.mid",
+      "page": "https://chiptune.app/?play=kubMvSZP",
+      "status": "verified",
+      "bytes": 20223,
+      "sha256": "da71e96d638bc7932a1dd56456ec3690d92248ea39e7d8a5fc6d594b1b5bfbb3",
+      "original_file": "mid/prtytime.mid",
+      "platform": "MID",
+      "game": "MidiSoft Recording Session",
+      "game_short": "MidiSoft Session",
+      "tempo": {
+        "source": "midi-set-tempo"
+      },
+      "bpm": {
+        "min": 142.0000710000355,
+        "max": 142.0000710000355
+      }
+    },
+    {
+      "id": "uLmZj1Ta",
+      "name": "03 The King of Speed.vgz",
+      "catalog_path": "VGM Rips/Arcade/Sega/Daytona USA (Sega Model 2)/03 The King of Speed.vgz",
+      "source": "https://gifx.co/music/VGM%20Rips/Arcade/Sega/Daytona%20USA%20(Sega%20Model%202)/03%20The%20King%20of%20Speed.vgz",
+      "expected_bytes": 1027491,
+      "charts": [
+        {
+          "chart": "Most played",
+          "rank": 20
+        }
+      ],
+      "file": "vgz/ARC - Daytona USA - 03 The King of Speed - BPM ND.vgz",
+      "page": "https://chiptune.app/?play=uLmZj1Ta",
+      "status": "verified",
+      "bytes": 1027491,
+      "sha256": "a059a03fc1b942126d9658253c8d2a2d88bc12c82e9fd460766a1e9942bdd93f",
+      "original_file": "vgz/03 The King of Speed.vgz",
+      "platform": "ARC",
+      "game": "Daytona USA",
+      "game_short": "Daytona USA",
+      "tempo": {
+        "source": "unknown"
+      }
+    },
+    {
+      "id": "fw0EHEu_",
+      "name": "【チョロQ2】ミドル・ロングサーキット.mid",
+      "catalog_path": "OnlyMIDIs/【チョロQ2】ミドル・ロングサーキット.mid",
+      "source": "https://gifx.co/music/OnlyMIDIs/%E3%80%90%E3%83%81%E3%83%A7%E3%83%ADQ2%E3%80%91%E3%83%9F%E3%83%88%E3%82%99%E3%83%AB%E3%83%BB%E3%83%AD%E3%83%B3%E3%82%AF%E3%82%99%E3%82%B5%E3%83%BC%E3%82%AD%E3%83%83%E3%83%88.mid",
+      "expected_bytes": 113512,
+      "charts": [
+        {
+          "chart": "Most played",
+          "rank": 21
+        }
+      ],
+      "file": "mid/PSX - Choro Q2.mid",
+      "page": "https://chiptune.app/?play=fw0EHEu_",
+      "status": "verified",
+      "bytes": 113512,
+      "sha256": "dac0f994c68d2b6e4f6f462508ec03b690598b855a518d6666e29f2cfd077379",
+      "original_file": "mid/【チョロQ2】ミドル・ロングサーキット.mid",
+      "platform": "PSX",
+      "game": "Choro Q2",
+      "game_short": "Choro Q2",
+      "tempo": {
+        "source": "midi-set-tempo"
+      },
+      "bpm": {
+        "min": 146.50011231675276,
+        "max": 256
+      }
+    },
+    {
+      "id": "6HlonHhF",
+      "name": "ALIENS.MID",
+      "catalog_path": "Demo MIDI/Audiotrix Pro OPL4 (1994)/ALIENS.MID",
+      "source": "https://gifx.co/music/Demo%20MIDI/Audiotrix%20Pro%20OPL4%20(1994)/ALIENS.MID",
+      "expected_bytes": 39111,
+      "charts": [
+        {
+          "chart": "Most played",
+          "rank": 22
+        }
+      ],
+      "file": "mid/MID - Audiotrix Pro.mid",
+      "page": "https://chiptune.app/?play=6HlonHhF",
+      "status": "verified",
+      "bytes": 39111,
+      "sha256": "e691687d4a0b0661e23e5bd76e5e61bb7ad07c052e260e5bbb4f5cb3309171dd",
+      "original_file": "mid/ALIENS.MID",
+      "platform": "MID",
+      "game": "Audiotrix Pro OPL4",
+      "game_short": "Audiotrix Pro",
+      "tempo": {
+        "source": "midi-set-tempo"
+      },
+      "bpm": {
+        "min": 120,
+        "max": 120
+      }
+    },
+    {
+      "id": "on_ei0uB",
+      "name": "001 - Title Theme.mid",
+      "catalog_path": "Nintendo 64 (SoundFont MIDI)/The Legend of Zelda - Ocarina of Time/001 - Title Theme.mid",
+      "source": "https://gifx.co/music/Nintendo%2064%20(SoundFont%20MIDI)/The%20Legend%20of%20Zelda%20-%20Ocarina%20of%20Time/001%20-%20Title%20Theme.mid",
+      "expected_bytes": 5483,
+      "charts": [
+        {
+          "chart": "Most played",
+          "rank": 23
+        }
+      ],
+      "file": "mid/N64 - Zelda Ocarina - 001 Title Theme.mid",
+      "page": "https://chiptune.app/?play=on_ei0uB",
+      "status": "verified",
+      "bytes": 5483,
+      "sha256": "91127430bc44d42312ac6e3757191464b3b67f9b31c093baba9d25d53393172c",
+      "original_file": "mid/001 - Title Theme.mid",
+      "platform": "N64",
+      "game": "The Legend of Zelda - Ocarina of Time",
+      "game_short": "Zelda Ocarina",
+      "tempo": {
+        "source": "midi-set-tempo"
+      },
+      "bpm": {
+        "min": 57.000031350017245,
+        "max": 100
+      }
+    },
+    {
+      "id": "Jjye1o4Y",
+      "name": "05 - Chemical Plant Zone.vgz",
+      "catalog_path": "Sega Genesis/Sonic the Hedgehog 2/05 - Chemical Plant Zone.vgz",
+      "source": "https://gifx.co/music/Sega%20Genesis/Sonic%20the%20Hedgehog%202/05%20-%20Chemical%20Plant%20Zone.vgz",
+      "expected_bytes": 42137,
+      "charts": [
+        {
+          "chart": "Most played",
+          "rank": 24
+        },
+        {
+          "chart": "Most favorited",
+          "rank": 11
+        }
+      ],
+      "file": "vgz/GEN - Sonic 2 - 05 Chemical Plant - ~138 BPM.vgz",
+      "page": "https://chiptune.app/?play=Jjye1o4Y",
+      "status": "verified",
+      "bytes": 42137,
+      "sha256": "4d5887341a1c68d8a9c60e55b5117250a7cd7a3e3349cf0fd4a1bbea2305cfb0",
+      "original_file": "vgz/05 - Chemical Plant Zone.vgz",
+      "platform": "GEN",
+      "game": "Sonic the Hedgehog 2",
+      "game_short": "Sonic 2",
+      "tempo": {
+        "source": "waveform-estimate",
+        "bpm": 138.0,
+        "method": "FFmpeg/libgme onset periodicity with independent same-song tempo reference; estimated",
+        "reference": "https://vgleadsheets.com/assets/sheets/G/Sonic%20the%20Hedgehog%202%20-%20Chemical%20Plant%20Zone.pdf"
+      }
+    },
+    {
+      "id": "V9euXA0r",
+      "name": "Legendary Wings.mid",
+      "catalog_path": "vgmusic.com MIDI/Sony PlayStation/Thunder Force V/Legendary Wings.mid",
+      "source": "https://gifx.co/music/vgmusic.com%20MIDI/Sony%20PlayStation/Thunder%20Force%20V/Legendary%20Wings.mid",
+      "expected_bytes": 81931,
+      "charts": [
+        {
+          "chart": "Most played",
+          "rank": 25
+        }
+      ],
+      "file": "mid/PSX - Thunder Force V.mid",
+      "page": "https://chiptune.app/?play=V9euXA0r",
+      "status": "verified",
+      "bytes": 81931,
+      "sha256": "5f7668d68103fdd08c4c7a55664a60ff74c7e698d39565f2b108d9db6fecca3f",
+      "original_file": "mid/Legendary Wings.mid",
+      "platform": "PSX",
+      "game": "Thunder Force V",
+      "game_short": "Thunder Force V",
+      "tempo": {
+        "source": "midi-set-tempo"
+      },
+      "bpm": {
+        "min": 146.00032120070665,
+        "max": 146.00032120070665
+      }
+    },
+    {
+      "id": "3gKnMxk7",
+      "name": "06 - Evil Destroyer (Stage 1 Boss).vgz",
+      "catalog_path": "Sega Genesis/Lightening Force - Quest for the Darkstar/06 - Evil Destroyer (Stage 1 Boss).vgz",
+      "source": "https://gifx.co/music/Sega%20Genesis/Lightening%20Force%20-%20Quest%20for%20the%20Darkstar/06%20-%20Evil%20Destroyer%20(Stage%201%20Boss).vgz",
+      "expected_bytes": 43872,
+      "charts": [
+        {
+          "chart": "Most played",
+          "rank": 26
+        }
+      ],
+      "file": "vgz/GEN - Lightening Force - 06 Evil Destroyer - BPM ND.vgz",
+      "page": "https://chiptune.app/?play=3gKnMxk7",
+      "status": "verified",
+      "bytes": 43872,
+      "sha256": "901b12f2ad98830c9202168d412ba02cc6029afbea149502e392197596d94132",
+      "original_file": "vgz/06 - Evil Destroyer (Stage 1 Boss).vgz",
+      "platform": "GEN",
+      "game": "Lightening Force - Quest for the Darkstar",
+      "game_short": "Lightening Force",
+      "tempo": {
+        "source": "unknown"
+      }
+    },
+    {
+      "id": "QNYOcXp3",
+      "name": "13 Beach.spc",
+      "catalog_path": "Nintendo SNES/Plok/13 Beach.spc",
+      "source": "https://gifx.co/music/Nintendo%20SNES/Plok/13%20Beach.spc",
+      "expected_bytes": 66104,
+      "charts": [
+        {
+          "chart": "Most played",
+          "rank": 27
+        },
+        {
+          "chart": "Most favorited",
+          "rank": 12
+        }
+      ],
+      "file": "spc/SNS - Plok - 13 Beach - BPM ND.spc",
+      "page": "https://chiptune.app/?play=QNYOcXp3",
+      "status": "verified",
+      "bytes": 66104,
+      "sha256": "d79b1de964e4d172ae5743984011c7ae1f715ed93a954f308fd90578092b85a6",
+      "original_file": "spc/13 Beach.spc",
+      "platform": "SNS",
+      "game": "Plok",
+      "game_short": "Plok",
+      "tempo": {
+        "source": "unknown"
+      }
+    },
+    {
+      "id": "f2wU7e3S",
+      "name": "Tune # Duke Nukem 3d.mid",
+      "catalog_path": "Theme MIDI/Tune # Duke Nukem 3d.mid",
+      "source": "https://gifx.co/music/Theme%20MIDI/Tune%20%23%20Duke%20Nukem%203d.mid",
+      "expected_bytes": 14287,
+      "charts": [
+        {
+          "chart": "Most played",
+          "rank": 28
+        }
+      ],
+      "file": "mid/DOS - Duke Nukem 3D - Tune # Duke Nukem 3d.mid",
+      "page": "https://chiptune.app/?play=f2wU7e3S",
+      "status": "verified",
+      "bytes": 14287,
+      "sha256": "928e50554b7e6682afb5dbed3551a81ad521dac38b80922bb1afcc390dc442b9",
+      "original_file": "mid/Tune # Duke Nukem 3d.mid",
+      "platform": "DOS",
+      "game": "Duke Nukem 3D",
+      "game_short": "Duke Nukem 3D",
+      "tempo": {
+        "source": "midi-set-tempo"
+      },
+      "bpm": {
+        "min": 86.00005160003096,
+        "max": 86.00005160003096
+      }
+    },
+    {
+      "id": "TGkXDKlr",
+      "name": "07 Aquatic Ambiance.spc",
+      "catalog_path": "Nintendo SNES/Donkey Kong Country/07 Aquatic Ambiance.spc",
+      "source": "https://gifx.co/music/Nintendo%20SNES/Donkey%20Kong%20Country/07%20Aquatic%20Ambiance.spc",
+      "expected_bytes": 66096,
+      "charts": [
+        {
+          "chart": "Most played",
+          "rank": 29
+        },
+        {
+          "chart": "Most favorited",
+          "rank": 1
+        }
+      ],
+      "file": "spc/SNS - DK Country - 07 Aquatic Ambiance - ~75 BPM.spc",
+      "page": "https://chiptune.app/?play=TGkXDKlr",
+      "status": "verified",
+      "bytes": 66096,
+      "sha256": "f41045c93e9b16793a578bad5bcb687e4c4a98c35c76a2fad4926838205216e0",
+      "original_file": "spc/07 Aquatic Ambiance.spc",
+      "platform": "SNS",
+      "game": "Donkey Kong Country",
+      "game_short": "DK Country",
+      "tempo": {
+        "source": "waveform-estimate",
+        "bpm": 75.0,
+        "method": "FFmpeg/libgme onset periodicity with independent same-song tempo reference; estimated",
+        "reference": "https://www.mariowiki.com/Aquatic_Ambiance"
+      }
+    },
+    {
+      "id": "yd8nWJMV",
+      "name": "05 - Venus Fire (Stage 2 - Gorgon).vgz",
+      "catalog_path": "Sega Genesis/Thunder Force III/05 - Venus Fire (Stage 2 - Gorgon).vgz",
+      "source": "https://gifx.co/music/Sega%20Genesis/Thunder%20Force%20III/05%20-%20Venus%20Fire%20(Stage%202%20-%20Gorgon).vgz",
+      "expected_bytes": 24558,
+      "charts": [
+        {
+          "chart": "Most played",
+          "rank": 30
+        }
+      ],
+      "file": "vgz/GEN - ThunderForce III - 05 Venus Fire - BPM ND.vgz",
+      "page": "https://chiptune.app/?play=yd8nWJMV",
+      "status": "verified",
+      "bytes": 24558,
+      "sha256": "6123afaabf58c8525c9b1b898c18b189bf5143c11abe5a4d4298c5dc5d7e1285",
+      "original_file": "vgz/05 - Venus Fire (Stage 2 - Gorgon).vgz",
+      "platform": "GEN",
+      "game": "Thunder Force III",
+      "game_short": "ThunderForce III",
+      "tempo": {
+        "source": "unknown"
+      }
+    },
+    {
+      "id": "7sroxW6m",
+      "name": "Midi1.mid",
+      "catalog_path": "Game MIDI/Backgammon Professional (PC∕DOS, 1995)/Midi1.mid",
+      "source": "https://gifx.co/music/Game%20MIDI/Backgammon%20Professional%20(PC%E2%88%95DOS%2C%201995)/Midi1.mid",
+      "expected_bytes": 36899,
+      "charts": [
+        {
+          "chart": "Most played",
+          "rank": 31
+        }
+      ],
+      "file": "mid/DOS - Backgammon Pro.mid",
+      "page": "https://chiptune.app/?play=7sroxW6m",
+      "status": "verified",
+      "bytes": 36899,
+      "sha256": "080e8edd46bf42be0b4bf966f9fbed5baa657bc21c1ae2fd7b74b449608781b3",
+      "original_file": "mid/Midi1.mid",
+      "platform": "DOS",
+      "game": "Backgammon Professional",
+      "game_short": "Backgammon Pro",
+      "tempo": {
+        "source": "midi-set-tempo"
+      },
+      "bpm": {
+        "min": 102.0000510000255,
+        "max": 102.0000510000255
+      }
+    },
+    {
+      "id": "FQ8VSXws",
+      "name": "27 - The Danger Zone (Stage 10).vgz",
+      "catalog_path": "Sega Genesis/Lightening Force - Quest for the Darkstar/27 - The Danger Zone (Stage 10).vgz",
+      "source": "https://gifx.co/music/Sega%20Genesis/Lightening%20Force%20-%20Quest%20for%20the%20Darkstar/27%20-%20The%20Danger%20Zone%20(Stage%2010).vgz",
+      "expected_bytes": 20137,
+      "charts": [
+        {
+          "chart": "Most played",
+          "rank": 32
+        }
+      ],
+      "file": "vgz/GEN - Lightening Force - 27 The Danger Zone - BPM ND.vgz",
+      "page": "https://chiptune.app/?play=FQ8VSXws",
+      "status": "verified",
+      "bytes": 20137,
+      "sha256": "b8d2a3ce62c7491eddf19ebaf5feade378979e26ac7b15f1ee203dfb09be0d10",
+      "original_file": "vgz/27 - The Danger Zone (Stage 10).vgz",
+      "platform": "GEN",
+      "game": "Lightening Force - Quest for the Darkstar",
+      "game_short": "Lightening Force",
+      "tempo": {
+        "source": "unknown"
+      }
+    },
+    {
+      "id": "pM30-CmU",
+      "name": "46 - Omake 8.vgz",
+      "catalog_path": "Sega Genesis/Lightening Force - Quest for the Darkstar/46 - Omake 8.vgz",
+      "source": "https://gifx.co/music/Sega%20Genesis/Lightening%20Force%20-%20Quest%20for%20the%20Darkstar/46%20-%20Omake%208.vgz",
+      "expected_bytes": 30271,
+      "charts": [
+        {
+          "chart": "Most played",
+          "rank": 33
+        }
+      ],
+      "file": "vgz/GEN - Lightening Force - 46 Omake 8 - BPM ND.vgz",
+      "page": "https://chiptune.app/?play=pM30-CmU",
+      "status": "verified",
+      "bytes": 30271,
+      "sha256": "aa28ddb004b590aa6d73ba7ffc92f5af9f3a22bd91e0e7362665c9f71c6e868c",
+      "original_file": "vgz/46 - Omake 8.vgz",
+      "platform": "GEN",
+      "game": "Lightening Force - Quest for the Darkstar",
+      "game_short": "Lightening Force",
+      "tempo": {
+        "source": "unknown"
+      }
+    },
+    {
+      "id": "NuHBHyMH",
+      "name": "09 - Truth (Stage 4 - Haides).vgz",
+      "catalog_path": "Sega Genesis/Thunder Force III/09 - Truth (Stage 4 - Haides).vgz",
+      "source": "https://gifx.co/music/Sega%20Genesis/Thunder%20Force%20III/09%20-%20Truth%20(Stage%204%20-%20Haides).vgz",
+      "expected_bytes": 22630,
+      "charts": [
+        {
+          "chart": "Most played",
+          "rank": 34
+        }
+      ],
+      "file": "vgz/GEN - ThunderForce III - 09 Truth - BPM ND.vgz",
+      "page": "https://chiptune.app/?play=NuHBHyMH",
+      "status": "verified",
+      "bytes": 22630,
+      "sha256": "51c753ed1efee8a538c2bebc6f883700714d670ee6d6c15f80031f59839f403d",
+      "original_file": "vgz/09 - Truth (Stage 4 - Haides).vgz",
+      "platform": "GEN",
+      "game": "Thunder Force III",
+      "game_short": "ThunderForce III",
+      "tempo": {
+        "source": "unknown"
+      }
+    },
+    {
+      "id": "TIctequs",
+      "name": "11 - Air Raid (Stage 3B).vgz",
+      "catalog_path": "Sega Genesis/Lightening Force - Quest for the Darkstar/11 - Air Raid (Stage 3B).vgz",
+      "source": "https://gifx.co/music/Sega%20Genesis/Lightening%20Force%20-%20Quest%20for%20the%20Darkstar/11%20-%20Air%20Raid%20(Stage%203B).vgz",
+      "expected_bytes": 26344,
+      "charts": [
+        {
+          "chart": "Most played",
+          "rank": 35
+        }
+      ],
+      "file": "vgz/GEN - Lightening Force - 11 Air Raid - BPM ND.vgz",
+      "page": "https://chiptune.app/?play=TIctequs",
+      "status": "verified",
+      "bytes": 26344,
+      "sha256": "9b2362db219ba31ee9713248e8ce789ef0d6edcd1210c52b4160f509a0998202",
+      "original_file": "vgz/11 - Air Raid (Stage 3B).vgz",
+      "platform": "GEN",
+      "game": "Lightening Force - Quest for the Darkstar",
+      "game_short": "Lightening Force",
+      "tempo": {
+        "source": "unknown"
+      }
+    },
+    {
+      "id": "jR6dyZ9i",
+      "name": "42 - Omake 4.vgz",
+      "catalog_path": "Sega Genesis/Lightening Force - Quest for the Darkstar/42 - Omake 4.vgz",
+      "source": "https://gifx.co/music/Sega%20Genesis/Lightening%20Force%20-%20Quest%20for%20the%20Darkstar/42%20-%20Omake%204.vgz",
+      "expected_bytes": 32119,
+      "charts": [
+        {
+          "chart": "Most played",
+          "rank": 36
+        }
+      ],
+      "file": "vgz/GEN - Lightening Force - 42 Omake 4 - BPM ND.vgz",
+      "page": "https://chiptune.app/?play=jR6dyZ9i",
+      "status": "verified",
+      "bytes": 32119,
+      "sha256": "c6932c29d5c58a34a64969965de119d603068e2bcd43b46ff96553a398169f79",
+      "original_file": "vgz/42 - Omake 4.vgz",
+      "platform": "GEN",
+      "game": "Lightening Force - Quest for the Darkstar",
+      "game_short": "Lightening Force",
+      "tempo": {
+        "source": "unknown"
+      }
+    },
+    {
+      "id": "jYpXf911",
+      "name": "43 - Omake 5.vgz",
+      "catalog_path": "Sega Genesis/Lightening Force - Quest for the Darkstar/43 - Omake 5.vgz",
+      "source": "https://gifx.co/music/Sega%20Genesis/Lightening%20Force%20-%20Quest%20for%20the%20Darkstar/43%20-%20Omake%205.vgz",
+      "expected_bytes": 31555,
+      "charts": [
+        {
+          "chart": "Most played",
+          "rank": 37
+        }
+      ],
+      "file": "vgz/GEN - Lightening Force - 43 Omake 5 - BPM ND.vgz",
+      "page": "https://chiptune.app/?play=jYpXf911",
+      "status": "verified",
+      "bytes": 31555,
+      "sha256": "b62db48a7307369920fcf19e01bf912d204a9376f68eb71e379bd281a04e6c47",
+      "original_file": "vgz/43 - Omake 5.vgz",
+      "platform": "GEN",
+      "game": "Lightening Force - Quest for the Darkstar",
+      "game_short": "Lightening Force",
+      "tempo": {
+        "source": "unknown"
+      }
+    },
+    {
+      "id": "m5kA3nZN",
+      "name": "32 - Love Dream (Maniac Ending).vgz",
+      "catalog_path": "Sega Genesis/Lightening Force - Quest for the Darkstar/32 - Love Dream (Maniac Ending).vgz",
+      "source": "https://gifx.co/music/Sega%20Genesis/Lightening%20Force%20-%20Quest%20for%20the%20Darkstar/32%20-%20Love%20Dream%20(Maniac%20Ending).vgz",
+      "expected_bytes": 18028,
+      "charts": [
+        {
+          "chart": "Most played",
+          "rank": 38
+        }
+      ],
+      "file": "vgz/GEN - Lightening Force - 32 Love Dream - BPM ND.vgz",
+      "page": "https://chiptune.app/?play=m5kA3nZN",
+      "status": "verified",
+      "bytes": 18028,
+      "sha256": "ba0bb9de3ed3f2ed7150e9878e26c74f5021b8cdd505bf7e8ab0ab882c298735",
+      "original_file": "vgz/32 - Love Dream (Maniac Ending).vgz",
+      "platform": "GEN",
+      "game": "Lightening Force - Quest for the Darkstar",
+      "game_short": "Lightening Force",
+      "tempo": {
+        "source": "unknown"
+      }
+    },
+    {
+      "id": "GreDVE6g",
+      "name": "28 - War Like Requiem (Stage 10 Boss).vgz",
+      "catalog_path": "Sega Genesis/Lightening Force - Quest for the Darkstar/28 - War Like Requiem (Stage 10 Boss).vgz",
+      "source": "https://gifx.co/music/Sega%20Genesis/Lightening%20Force%20-%20Quest%20for%20the%20Darkstar/28%20-%20War%20Like%20Requiem%20(Stage%2010%20Boss).vgz",
+      "expected_bytes": 25476,
+      "charts": [
+        {
+          "chart": "Most played",
+          "rank": 39
+        }
+      ],
+      "file": "vgz/GEN - Lightening Force - 28 War Like Requiem - BPM ND.vgz",
+      "page": "https://chiptune.app/?play=GreDVE6g",
+      "status": "verified",
+      "bytes": 25476,
+      "sha256": "5d93faf34359cf28fc2d89777a0fd526c28a9f60a463b8f534168b46afa8be08",
+      "original_file": "vgz/28 - War Like Requiem (Stage 10 Boss).vgz",
+      "platform": "GEN",
+      "game": "Lightening Force - Quest for the Darkstar",
+      "game_short": "Lightening Force",
+      "tempo": {
+        "source": "unknown"
+      }
+    },
+    {
+      "id": "EWquvFva",
+      "name": "13 - Death Face's (Stage 4B).vgz",
+      "catalog_path": "Sega Genesis/Thunder Force II/13 - Death Face's (Stage 4B).vgz",
+      "source": "https://gifx.co/music/Sega%20Genesis/Thunder%20Force%20II/13%20-%20Death%20Face's%20(Stage%204B).vgz",
+      "expected_bytes": 63708,
+      "charts": [
+        {
+          "chart": "Most played",
+          "rank": 40
+        }
+      ],
+      "file": "vgz/GEN - Thunder Force II - BPM ND.vgz",
+      "page": "https://chiptune.app/?play=EWquvFva",
+      "status": "verified",
+      "bytes": 63708,
+      "sha256": "ec5d320827f0fa066a005fe08789597a091719cb34be531d00eec8592ddb6531",
+      "original_file": "vgz/13 - Death Face's (Stage 4B).vgz",
+      "platform": "GEN",
+      "game": "Thunder Force II",
+      "game_short": "Thunder Force II",
+      "tempo": {
+        "source": "unknown"
+      }
+    },
+    {
+      "id": "tiwJXAfF",
+      "name": "37 - Remember of ''Knight of Legend'' (Name Entry).vgz",
+      "catalog_path": "Sega Genesis/Lightening Force - Quest for the Darkstar/37 - Remember of ''Knight of Legend'' (Name Entry).vgz",
+      "source": "https://gifx.co/music/Sega%20Genesis/Lightening%20Force%20-%20Quest%20for%20the%20Darkstar/37%20-%20Remember%20of%20''Knight%20of%20Legend''%20(Name%20Entry).vgz",
+      "expected_bytes": 13110,
+      "charts": [
+        {
+          "chart": "Most played",
+          "rank": 41
+        }
+      ],
+      "file": "vgz/GEN - Lightening Force - 37 Remember of - BPM ND.vgz",
+      "page": "https://chiptune.app/?play=tiwJXAfF",
+      "status": "verified",
+      "bytes": 13110,
+      "sha256": "8576a169a22548e48582c00350992402e9302b307a738e40b1d56010430d2b2f",
+      "original_file": "vgz/37 - Remember of ''Knight of Legend'' (Name Entry).vgz",
+      "platform": "GEN",
+      "game": "Lightening Force - Quest for the Darkstar",
+      "game_short": "Lightening Force",
+      "tempo": {
+        "source": "unknown"
+      }
+    },
+    {
+      "id": "lzoGGJin",
+      "name": "03 - 3 Raceways, Wario Stadium.mid",
+      "catalog_path": "Nintendo 64 (SoundFont MIDI)/Mario Kart 64/03 - 3 Raceways, Wario Stadium.mid",
+      "source": "https://gifx.co/music/Nintendo%2064%20(SoundFont%20MIDI)/Mario%20Kart%2064/03%20-%203%20Raceways%2C%20Wario%20Stadium.mid",
+      "expected_bytes": 18281,
+      "charts": [
+        {
+          "chart": "Most played",
+          "rank": 42
+        }
+      ],
+      "file": "mid/N64 - Mario Kart 64 - 03 3 Raceways, Wario.mid",
+      "page": "https://chiptune.app/?play=lzoGGJin",
+      "status": "verified",
+      "bytes": 18281,
+      "sha256": "d32439a820f7ca3e7a0e55904fa0c056e6a8790058f8e65338194fbc965ae6c8",
+      "original_file": "mid/03 - 3 Raceways, Wario Stadium.mid",
+      "platform": "N64",
+      "game": "Mario Kart 64",
+      "game_short": "Mario Kart 64",
+      "tempo": {
+        "source": "midi-set-tempo"
+      },
+      "bpm": {
+        "min": 140.00014000014,
+        "max": 140.00014000014
+      }
+    },
+    {
+      "id": "Isp7C73R",
+      "name": "Mega Man 2.nsfe",
+      "catalog_path": "Nintendo/Mega Man 2/Mega Man 2.nsfe",
+      "source": "https://gifx.co/music/Nintendo/Mega%20Man%202/Mega%20Man%202.nsfe",
+      "expected_bytes": 17052,
+      "charts": [
+        {
+          "chart": "Most played",
+          "rank": 43
+        },
+        {
+          "chart": "Most favorited",
+          "rank": 13
+        }
+      ],
+      "file": "nsfe/NES - Mega Man 2 - BPM ND.nsfe",
+      "page": "https://chiptune.app/?play=Isp7C73R",
+      "status": "verified",
+      "bytes": 17052,
+      "sha256": "621540f909287dce6e70f80a0bf2584ce27574db9ed485412556d638e2f2313f",
+      "original_file": "nsfe/Mega Man 2.nsfe",
+      "platform": "NES",
+      "game": "Mega Man 2",
+      "game_short": "Mega Man 2",
+      "tempo": {
+        "source": "unknown"
+      }
+    },
+    {
+      "id": "rPP2Uc9Z",
+      "name": "20 - Present (Staff Roll).vgz",
+      "catalog_path": "Sega Genesis/Thunder Force III/20 - Present (Staff Roll).vgz",
+      "source": "https://gifx.co/music/Sega%20Genesis/Thunder%20Force%20III/20%20-%20Present%20(Staff%20Roll).vgz",
+      "expected_bytes": 23177,
+      "charts": [
+        {
+          "chart": "Most played",
+          "rank": 44
+        }
+      ],
+      "file": "vgz/GEN - ThunderForce III - 20 Present - BPM ND.vgz",
+      "page": "https://chiptune.app/?play=rPP2Uc9Z",
+      "status": "verified",
+      "bytes": 23177,
+      "sha256": "68ffd87533055de0ec00d6a86175b036d6c1b2af95f22e9dabd66cdceb67a3b2",
+      "original_file": "vgz/20 - Present (Staff Roll).vgz",
+      "platform": "GEN",
+      "game": "Thunder Force III",
+      "game_short": "ThunderForce III",
+      "tempo": {
+        "source": "unknown"
+      }
+    },
+    {
+      "id": "wxKb-8sm",
+      "name": "07 Easy To Go [Stage 1 Manhattan City].vgz",
+      "catalog_path": "VGM Rips/Arcade/Armed Police Batrider (Toaplan 2)/07 Easy To Go [Stage 1 Manhattan City].vgz",
+      "source": "https://gifx.co/music/VGM%20Rips/Arcade/Armed%20Police%20Batrider%20(Toaplan%202)/07%20Easy%20To%20Go%20%5BStage%201%20Manhattan%20City%5D.vgz",
+      "expected_bytes": 265496,
+      "charts": [
+        {
+          "chart": "Most played",
+          "rank": 45
+        }
+      ],
+      "file": "vgz/ARC - AP Batrider - 07 Easy To Go - BPM ND.vgz",
+      "page": "https://chiptune.app/?play=wxKb-8sm",
+      "status": "verified",
+      "bytes": 265496,
+      "sha256": "bfc9f37796dad46c76756b0f1fd6fb49f50d5f5349dcb6fc40ced1ec9881d0bc",
+      "original_file": "vgz/07 Easy To Go [Stage 1 Manhattan City].vgz",
+      "platform": "ARC",
+      "game": "Armed Police Batrider",
+      "game_short": "AP Batrider",
+      "tempo": {
+        "source": "unknown"
+      }
+    },
+    {
+      "id": "JLNf9HAz",
+      "name": "26 - Recalcitrance (Stage 9 Boss).vgz",
+      "catalog_path": "Sega Genesis/Lightening Force - Quest for the Darkstar/26 - Recalcitrance (Stage 9 Boss).vgz",
+      "source": "https://gifx.co/music/Sega%20Genesis/Lightening%20Force%20-%20Quest%20for%20the%20Darkstar/26%20-%20Recalcitrance%20(Stage%209%20Boss).vgz",
+      "expected_bytes": 19617,
+      "charts": [
+        {
+          "chart": "Most played",
+          "rank": 46
+        }
+      ],
+      "file": "vgz/GEN - Lightening Force - 26 Recalcitrance - BPM ND.vgz",
+      "page": "https://chiptune.app/?play=JLNf9HAz",
+      "status": "verified",
+      "bytes": 19617,
+      "sha256": "398070739966cb0f13ef38a83d2ccbef799677250d4353242989f9b19964fde4",
+      "original_file": "vgz/26 - Recalcitrance (Stage 9 Boss).vgz",
+      "platform": "GEN",
+      "game": "Lightening Force - Quest for the Darkstar",
+      "game_short": "Lightening Force",
+      "tempo": {
+        "source": "unknown"
+      }
+    },
+    {
+      "id": "GQ-_ctvT",
+      "name": "04 Let's Go Away.vgz",
+      "catalog_path": "VGM Rips/Arcade/Sega/Daytona USA (Sega Model 2)/04 Let's Go Away.vgz",
+      "source": "https://gifx.co/music/VGM%20Rips/Arcade/Sega/Daytona%20USA%20(Sega%20Model%202)/04%20Let's%20Go%20Away.vgz",
+      "expected_bytes": 1064340,
+      "charts": [
+        {
+          "chart": "Most played",
+          "rank": 47
+        },
+        {
+          "chart": "Most favorited",
+          "rank": 80
+        }
+      ],
+      "file": "vgz/ARC - Daytona USA - 04 Let's Go Away - BPM ND.vgz",
+      "page": "https://chiptune.app/?play=GQ-_ctvT",
+      "status": "verified",
+      "bytes": 1064340,
+      "sha256": "87e0b1bdb168bacfd43f20b2003388b2c1594a5fba5a1d8b9858fe56315733bb",
+      "original_file": "vgz/04 Let's Go Away.vgz",
+      "platform": "ARC",
+      "game": "Daytona USA",
+      "game_short": "Daytona USA",
+      "tempo": {
+        "source": "unknown"
+      }
+    },
+    {
+      "id": "bv-6desA",
+      "name": "02 - Colony Level Starter.mid",
+      "catalog_path": "Game MIDI/3D Ultra Pinball (Windows, 1995)/02 - Colony Level Starter.mid",
+      "source": "https://gifx.co/music/Game%20MIDI/3D%20Ultra%20Pinball%20(Windows%2C%201995)/02%20-%20Colony%20Level%20Starter.mid",
+      "expected_bytes": 35239,
+      "charts": [
+        {
+          "chart": "Most played",
+          "rank": 48
+        }
+      ],
+      "file": "mid/WIN - 3D Ultra Pinball.mid",
+      "page": "https://chiptune.app/?play=bv-6desA",
+      "status": "verified",
+      "bytes": 35239,
+      "sha256": "bae285a508b0bb14df1fce37ccc56bc3e6ee48f10f381041551e986f9e306c52",
+      "original_file": "mid/02 - Colony Level Starter.mid",
+      "platform": "WIN",
+      "game": "3D Ultra Pinball",
+      "game_short": "3D Ultra Pinball",
+      "tempo": {
+        "source": "midi-set-tempo"
+      },
+      "bpm": {
+        "min": 37.36846301020408,
+        "max": 37.36846301020408
+      }
+    },
+    {
+      "id": "u2V5awTG",
+      "name": "01- Star Games (DEMO0001).mid",
+      "catalog_path": "Demo MIDI/Roland SC-55 Demos (1991)/01- Star Games (DEMO0001).mid",
+      "source": "https://gifx.co/music/Demo%20MIDI/Roland%20SC-55%20Demos%20(1991)/01-%20Star%20Games%20(DEMO0001).mid",
+      "expected_bytes": 19119,
+      "charts": [
+        {
+          "chart": "Most played",
+          "rank": 49
+        }
+      ],
+      "file": "mid/MID - Roland SC-55 - 01 Star Games.mid",
+      "page": "https://chiptune.app/?play=u2V5awTG",
+      "status": "verified",
+      "bytes": 19119,
+      "sha256": "17d00894291dcfd85433aa14648cf7c5cd36b2559bcbc47a01dd56fde8c0c61e",
+      "original_file": "mid/01- Star Games (DEMO0001).mid",
+      "platform": "MID",
+      "game": "Roland SC-55 Demos",
+      "game_short": "Roland SC-55",
+      "tempo": {
+        "source": "midi-set-tempo"
+      },
+      "bpm": {
+        "min": 125,
+        "max": 125
+      }
+    },
+    {
+      "id": "aWKGyTb1",
+      "name": "Warsaw Concerto (Dangerous Moonlight theme) (1941).mid",
+      "catalog_path": "Classical MIDI/Addinsell/Warsaw Concerto (Dangerous Moonlight theme) (1941).mid",
+      "source": "https://gifx.co/music/Classical%20MIDI/Addinsell/Warsaw%20Concerto%20(Dangerous%20Moonlight%20theme)%20(1941).mid",
+      "expected_bytes": 64748,
+      "charts": [
+        {
+          "chart": "Most played",
+          "rank": 50
+        }
+      ],
+      "file": "mid/MID - Addinsell.mid",
+      "page": "https://chiptune.app/?play=aWKGyTb1",
+      "status": "verified",
+      "bytes": 64748,
+      "sha256": "68ed9955b187421a9e4f09dbc5b02bfe294ae2db9a734846eb903702f7de8608",
+      "original_file": "mid/Warsaw Concerto (Dangerous Moonlight theme) (1941).mid",
+      "platform": "MID",
+      "game": "Addinsell",
+      "game_short": "Addinsell",
+      "tempo": {
+        "source": "midi-set-tempo"
+      },
+      "bpm": {
+        "min": 5,
+        "max": 347.00133017176563
+      }
+    },
+    {
+      "id": "-Re9SUb8",
+      "name": "02 - Running From Evil (MAP01, MAP15).mid",
+      "catalog_path": "Game MIDI/Doom 2 (PC∕DOS, 1994)/02 - Running From Evil (MAP01, MAP15).mid",
+      "source": "https://gifx.co/music/Game%20MIDI/Doom%202%20(PC%E2%88%95DOS%2C%201994)/02%20-%20Running%20From%20Evil%20(MAP01%2C%20MAP15).mid",
+      "expected_bytes": 30614,
+      "charts": [
+        {
+          "chart": "Most played",
+          "rank": 51
+        }
+      ],
+      "file": "mid/DOS - Doom 2.mid",
+      "page": "https://chiptune.app/?play=-Re9SUb8",
+      "status": "verified",
+      "bytes": 30614,
+      "sha256": "a660f172e286de7c85e61351100dec70037f7123fdcb154503fc15160da5090a",
+      "original_file": "mid/02 - Running From Evil (MAP01, MAP15).mid",
+      "platform": "DOS",
+      "game": "Doom 2",
+      "game_short": "Doom 2",
+      "tempo": {
+        "source": "midi-set-tempo"
+      },
+      "bpm": {
+        "min": 94.99999208333399,
+        "max": 94.99999208333399
+      }
+    },
+    {
+      "id": "Q6WpCByQ",
+      "name": "03 - The Imp's Song (E1M2).mid",
+      "catalog_path": "Game MIDI/Doom (PC∕DOS, 1993)/03 - The Imp's Song (E1M2).mid",
+      "source": "https://gifx.co/music/Game%20MIDI/Doom%20(PC%E2%88%95DOS%2C%201993)/03%20-%20The%20Imp's%20Song%20(E1M2).mid",
+      "expected_bytes": 33211,
+      "charts": [
+        {
+          "chart": "Most played",
+          "rank": 52
+        }
+      ],
+      "file": "mid/DOS - Doom - 03 The Imp's Song.mid",
+      "page": "https://chiptune.app/?play=Q6WpCByQ",
+      "status": "verified",
+      "bytes": 33211,
+      "sha256": "989664917152f56c0f99244176122e0670c0bb20d8d295d72d3cee67e5215485",
+      "original_file": "mid/03 - The Imp's Song (E1M2).mid",
+      "platform": "DOS",
+      "game": "Doom",
+      "game_short": "Doom",
+      "tempo": {
+        "source": "midi-set-tempo"
+      },
+      "bpm": {
+        "min": 94.99999208333399,
+        "max": 94.99999208333399
+      }
+    },
+    {
+      "id": "ZzU3spFr",
+      "name": "02 - Jazz Lagoon (DEMO0002).mid",
+      "catalog_path": "Demo MIDI/Roland SC-55 Demos (1991)/02 - Jazz Lagoon (DEMO0002).mid",
+      "source": "https://gifx.co/music/Demo%20MIDI/Roland%20SC-55%20Demos%20(1991)/02%20-%20Jazz%20Lagoon%20(DEMO0002).mid",
+      "expected_bytes": 18380,
+      "charts": [
+        {
+          "chart": "Most played",
+          "rank": 53
+        }
+      ],
+      "file": "mid/MID - Roland SC-55 - 02 Jazz Lagoon.mid",
+      "page": "https://chiptune.app/?play=ZzU3spFr",
+      "status": "verified",
+      "bytes": 18380,
+      "sha256": "5f08acaee6f97c3afac41dbc18f154d5002783bc480f3e9d5b7bc5253ace10ce",
+      "original_file": "mid/02 - Jazz Lagoon (DEMO0002).mid",
+      "platform": "MID",
+      "game": "Roland SC-55 Demos",
+      "game_short": "Roland SC-55",
+      "tempo": {
+        "source": "midi-set-tempo"
+      },
+      "bpm": {
+        "min": 144.00921658986175,
+        "max": 144.00921658986175
+      }
+    },
+    {
+      "id": "m92YDS9V",
+      "name": "15_coffeezoneb.nsfe",
+      "catalog_path": "Contemporary/fearofdark/The Coffee Zone/15_coffeezoneb.nsfe",
+      "source": "https://gifx.co/music/Contemporary/fearofdark/The%20Coffee%20Zone/15_coffeezoneb.nsfe",
+      "expected_bytes": 24381,
+      "charts": [
+        {
+          "chart": "Most played",
+          "rank": 54
+        }
+      ],
+      "file": "nsfe/NES - The Coffee Zone - BPM ND.nsfe",
+      "page": "https://chiptune.app/?play=m92YDS9V",
+      "status": "verified",
+      "bytes": 24381,
+      "sha256": "103046c98317d32f4c8e233e48b243a25d9baf475a914be1995b4b5fcd26e701",
+      "original_file": "nsfe/15_coffeezoneb.nsfe",
+      "platform": "NES",
+      "game": "The Coffee Zone",
+      "game_short": "The Coffee Zone",
+      "tempo": {
+        "source": "unknown"
+      }
+    },
+    {
+      "id": "U8Rmw0mQ",
+      "name": "unreal superhero.xm",
+      "catalog_path": "Modland/coma's favorite Fasttracker 2/Radix/unreal superhero.xm",
+      "source": "https://gifx.co/music/Modland/coma's%20favorite%20Fasttracker%202/Radix/unreal%20superhero.xm",
+      "expected_bytes": 28841,
+      "charts": [
+        {
+          "chart": "Most played",
+          "rank": 55
+        }
+      ],
+      "file": "xm/TRK - unreal superhero.xm",
+      "page": "https://chiptune.app/?play=U8Rmw0mQ",
+      "status": "verified",
+      "bytes": 28841,
+      "sha256": "2464528df0bf9f0c35edf2ed5fb1bb02b7e9f055b9d06ec300e03da0a4b04f6c",
+      "original_file": "xm/unreal superhero.xm",
+      "platform": "TRK",
+      "game": "unreal superhero",
+      "game_short": "unreal superhero",
+      "tempo": {
+        "source": "libxmp-live"
+      }
+    },
+    {
+      "id": "xHYkOVS1",
+      "name": "4brosrvg.mid",
+      "catalog_path": "Jazz MIDI/4brosrvg.mid",
+      "source": "https://gifx.co/music/Jazz%20MIDI/4brosrvg.mid",
+      "expected_bytes": 98186,
+      "charts": [
+        {
+          "chart": "Most played",
+          "rank": 56
+        }
+      ],
+      "file": "mid/MID - Jazz - 4brosrvg.mid",
+      "page": "https://chiptune.app/?play=xHYkOVS1",
+      "status": "verified",
+      "bytes": 98186,
+      "sha256": "d340af289b26a71a974c75c210293ad7a2ae61bab5d5ccd9eadceee59b966fb3",
+      "original_file": "mid/4brosrvg.mid",
+      "platform": "MID",
+      "game": "Jazz",
+      "game_short": "Jazz",
+      "tempo": {
+        "source": "midi-set-tempo"
+      },
+      "bpm": {
+        "min": 150,
+        "max": 210.00021000021
+      }
+    },
+    {
+      "id": "dVdcx_hr",
+      "name": "ccshadow.mid",
+      "catalog_path": "Game MIDI/- Arranged -/Chrono Cross (Playstation, 1999)/ccshadow.mid",
+      "source": "https://gifx.co/music/Game%20MIDI/-%20Arranged%20-/Chrono%20Cross%20(Playstation%2C%201999)/ccshadow.mid",
+      "expected_bytes": 29241,
+      "charts": [
+        {
+          "chart": "Most played",
+          "rank": 57
+        }
+      ],
+      "file": "mid/PSX - Chrono Cross.mid",
+      "page": "https://chiptune.app/?play=dVdcx_hr",
+      "status": "verified",
+      "bytes": 29241,
+      "sha256": "da50f330d3258d358795d27ddbed24cdeaf40876c330083bd9eda4c5440c544f",
+      "original_file": "mid/ccshadow.mid",
+      "platform": "PSX",
+      "game": "Chrono Cross",
+      "game_short": "Chrono Cross",
+      "tempo": {
+        "source": "midi-set-tempo"
+      },
+      "bpm": {
+        "min": 91.99998773333498,
+        "max": 91.99998773333498
+      }
+    },
+    {
+      "id": "aS4CNYNQ",
+      "name": "02 - Setup and Kart Select.mid",
+      "catalog_path": "Nintendo 64 (SoundFont MIDI)/Mario Kart 64/02 - Setup and Kart Select.mid",
+      "source": "https://gifx.co/music/Nintendo%2064%20(SoundFont%20MIDI)/Mario%20Kart%2064/02%20-%20Setup%20and%20Kart%20Select.mid",
+      "expected_bytes": 7435,
+      "charts": [
+        {
+          "chart": "Most played",
+          "rank": 58
+        }
+      ],
+      "file": "mid/N64 - Mario Kart 64 - 02 Setup and Kart.mid",
+      "page": "https://chiptune.app/?play=aS4CNYNQ",
+      "status": "verified",
+      "bytes": 7435,
+      "sha256": "eb810f59d9cd999286baeeab9d9ec68db54c17a1bfed5c118a5a59c42633978e",
+      "original_file": "mid/02 - Setup and Kart Select.mid",
+      "platform": "N64",
+      "game": "Mario Kart 64",
+      "game_short": "Mario Kart 64",
+      "tempo": {
+        "source": "midi-set-tempo"
+      },
+      "bpm": {
+        "min": 132.000132000132,
+        "max": 132.000132000132
+      }
+    },
+    {
+      "id": "mfkpsZ3H",
+      "name": "PASSPORT.MID",
+      "catalog_path": "Demo MIDI/Microsoft Windows/Windows 3.11/PASSPORT.MID",
+      "source": "https://gifx.co/music/Demo%20MIDI/Microsoft%20Windows/Windows%203.11/PASSPORT.MID",
+      "expected_bytes": 40287,
+      "charts": [
+        {
+          "chart": "Most played",
+          "rank": 59
+        }
+      ],
+      "file": "mid/WIN - Windows 3.11 - PASSPORT.mid",
+      "page": "https://chiptune.app/?play=mfkpsZ3H",
+      "status": "verified",
+      "bytes": 40287,
+      "sha256": "f7b1b01ff82cc98214fc8266a0a6aab5ea1736154305f35fdadbfe609962d1aa",
+      "original_file": "mid/PASSPORT.MID",
+      "platform": "WIN",
+      "game": "Windows 3.11",
+      "game_short": "Windows 3.11",
+      "tempo": {
+        "source": "midi-set-tempo"
+      },
+      "bpm": {
+        "min": 175.00007291669704,
+        "max": 175.00007291669704
+      }
+    },
+    {
+      "id": "3CK5lpCt",
+      "name": "02 - Go Straight.vgz",
+      "catalog_path": "Sega Genesis/Streets of Rage 2/02 - Go Straight.vgz",
+      "source": "https://gifx.co/music/Sega%20Genesis/Streets%20of%20Rage%202/02%20-%20Go%20Straight.vgz",
+      "expected_bytes": 138915,
+      "charts": [
+        {
+          "chart": "Most played",
+          "rank": 60
+        },
+        {
+          "chart": "Most favorited",
+          "rank": 4
+        }
+      ],
+      "file": "vgz/GEN - Streets Rage 2 - 02 Go Straight - ~128 BPM.vgz",
+      "page": "https://chiptune.app/?play=3CK5lpCt",
+      "status": "verified",
+      "bytes": 138915,
+      "sha256": "7fe971b6356b743cda6463fdf18f6534e3360693d7279716fd6bf8abde477531",
+      "original_file": "vgz/02 - Go Straight.vgz",
+      "platform": "GEN",
+      "game": "Streets of Rage 2",
+      "game_short": "Streets Rage 2",
+      "tempo": {
+        "source": "waveform-estimate",
+        "bpm": 128.5,
+        "method": "FFmpeg/libgme onset periodicity with independent same-song tempo reference; estimated",
+        "reference": "https://www.vgleadsheets.com/assets/sheets/C/Streets%20of%20Rage%202%20-%20Go%20Straight.pdf"
+      }
+    },
+    {
+      "id": "ToEXf1mu",
+      "name": "02 Zero Cop [Opening].vgz",
+      "catalog_path": "VGM Rips/Arcade/Armed Police Batrider (Toaplan 2)/02 Zero Cop [Opening].vgz",
+      "source": "https://gifx.co/music/VGM%20Rips/Arcade/Armed%20Police%20Batrider%20(Toaplan%202)/02%20Zero%20Cop%20%5BOpening%5D.vgz",
+      "expected_bytes": 39507,
+      "charts": [
+        {
+          "chart": "Most played",
+          "rank": 61
+        }
+      ],
+      "file": "vgz/ARC - AP Batrider - 02 Zero Cop - BPM ND.vgz",
+      "page": "https://chiptune.app/?play=ToEXf1mu",
+      "status": "verified",
+      "bytes": 39507,
+      "sha256": "09bd127f21a8ab79864ae555e15c14c4cc2eb7d985c132d9328cba6acb64438e",
+      "original_file": "vgz/02 Zero Cop [Opening].vgz",
+      "platform": "ARC",
+      "game": "Armed Police Batrider",
+      "game_short": "AP Batrider",
+      "tempo": {
+        "source": "unknown"
+      }
+    },
+    {
+      "id": "Ul2IdMBS",
+      "name": "Atlantis.mid",
+      "catalog_path": "Game MIDI/Theme Hospital (PC∕DOS, 1997)/Atlantis.mid",
+      "source": "https://gifx.co/music/Game%20MIDI/Theme%20Hospital%20(PC%E2%88%95DOS%2C%201997)/Atlantis.mid",
+      "expected_bytes": 46600,
+      "charts": [
+        {
+          "chart": "Most played",
+          "rank": 62
+        }
+      ],
+      "file": "mid/DOS - Theme Hospital.mid",
+      "page": "https://chiptune.app/?play=Ul2IdMBS",
+      "status": "verified",
+      "bytes": 46600,
+      "sha256": "ff0012eca0bd77a047e8bc3b73f46a1ab803635201255ce2ca7230ff755d0c5b",
+      "original_file": "mid/Atlantis.mid",
+      "platform": "DOS",
+      "game": "Theme Hospital",
+      "game_short": "Theme Hospital",
+      "tempo": {
+        "source": "midi-set-tempo"
+      },
+      "bpm": {
+        "min": 100,
+        "max": 100
+      }
+    },
+    {
+      "id": "qC4xOlFh",
+      "name": "DMG-MLA.gbs",
+      "catalog_path": "Nintendo Game Boy/Super Mario Land/DMG-MLA.gbs",
+      "source": "https://gifx.co/music/Nintendo%20Game%20Boy/Super%20Mario%20Land/DMG-MLA.gbs",
+      "expected_bytes": 6547,
+      "charts": [
+        {
+          "chart": "Most played",
+          "rank": 63
+        }
+      ],
+      "file": "gbs/GBY - Super Mario Land - BPM ND.gbs",
+      "page": "https://chiptune.app/?play=qC4xOlFh",
+      "status": "verified",
+      "bytes": 6547,
+      "sha256": "7f869f57ccd6c9c39f776df324853d8880c5b71f145826926046f883f259a4cf",
+      "original_file": "gbs/DMG-MLA.gbs",
+      "platform": "GBY",
+      "game": "Super Mario Land",
+      "game_short": "Super Mario Land",
+      "tempo": {
+        "source": "unknown"
+      }
+    },
+    {
+      "id": "aYBg59DI",
+      "name": "blues1.mid",
+      "catalog_path": "Demo MIDI/MidiSoft Recording Session/blues1.mid",
+      "source": "https://gifx.co/music/Demo%20MIDI/MidiSoft%20Recording%20Session/blues1.mid",
+      "expected_bytes": 17628,
+      "charts": [
+        {
+          "chart": "Most played",
+          "rank": 64
+        }
+      ],
+      "file": "mid/MID - MidiSoft Session - blues1.mid",
+      "page": "https://chiptune.app/?play=aYBg59DI",
+      "status": "verified",
+      "bytes": 17628,
+      "sha256": "7c48f0cc6df96ff5d8b00926898b758642e7113552b63de09ceda77d620d4488",
+      "original_file": "mid/blues1.mid",
+      "platform": "MID",
+      "game": "MidiSoft Recording Session",
+      "game_short": "MidiSoft Session",
+      "tempo": {
+        "source": "midi-set-tempo"
+      },
+      "bpm": {
+        "min": 120,
+        "max": 120
+      }
+    },
+    {
+      "id": "e_hTgeqM",
+      "name": "01 Main Theme.spc",
+      "catalog_path": "Nintendo SNES/Plok/01 Main Theme.spc",
+      "source": "https://gifx.co/music/Nintendo%20SNES/Plok/01%20Main%20Theme.spc",
+      "expected_bytes": 66100,
+      "charts": [
+        {
+          "chart": "Most played",
+          "rank": 65
+        },
+        {
+          "chart": "Most favorited",
+          "rank": 100
+        }
+      ],
+      "file": "spc/SNS - Plok - 01 Main Theme - BPM ND.spc",
+      "page": "https://chiptune.app/?play=e_hTgeqM",
+      "status": "verified",
+      "bytes": 66100,
+      "sha256": "e0f8d85a3ba26761df8b8489d53bbdc2942a311d0e9234d46ece09b0bb43558d",
+      "original_file": "spc/01 Main Theme.spc",
+      "platform": "SNS",
+      "game": "Plok",
+      "game_short": "Plok",
+      "tempo": {
+        "source": "unknown"
+      }
+    },
+    {
+      "id": "VE3iw4Zw",
+      "name": "03 - Emerald Hill Zone.vgz",
+      "catalog_path": "Sega Genesis/Sonic the Hedgehog 2/03 - Emerald Hill Zone.vgz",
+      "source": "https://gifx.co/music/Sega%20Genesis/Sonic%20the%20Hedgehog%202/03%20-%20Emerald%20Hill%20Zone.vgz",
+      "expected_bytes": 35173,
+      "charts": [
+        {
+          "chart": "Most played",
+          "rank": 66
+        },
+        {
+          "chart": "Most favorited",
+          "rank": 20
+        }
+      ],
+      "file": "vgz/GEN - Sonic 2 - 03 Emerald Hill Zone - ~138 BPM.vgz",
+      "page": "https://chiptune.app/?play=VE3iw4Zw",
+      "status": "verified",
+      "bytes": 35173,
+      "sha256": "52c3f13f5efd2244827a8b5947a33307d6947c4ccbef63c68a3f70404919e531",
+      "original_file": "vgz/03 - Emerald Hill Zone.vgz",
+      "platform": "GEN",
+      "game": "Sonic the Hedgehog 2",
+      "game_short": "Sonic 2",
+      "tempo": {
+        "source": "waveform-estimate",
+        "bpm": 138.0,
+        "method": "FFmpeg/libgme onset periodicity with independent same-song tempo reference; estimated",
+        "reference": "https://www.vgleadsheets.com/assets/sheets/Bb/Sonic%20the%20Hedgehog%202%20-%20Emerald%20Hill%20Zone.pdf"
+      }
+    },
+    {
+      "id": "PE5_0iT7",
+      "name": "04 - Spring Yard Zone.vgz",
+      "catalog_path": "Sega Genesis/Sonic the Hedgehog/04 - Spring Yard Zone.vgz",
+      "source": "https://gifx.co/music/Sega%20Genesis/Sonic%20the%20Hedgehog/04%20-%20Spring%20Yard%20Zone.vgz",
+      "expected_bytes": 26672,
+      "charts": [
+        {
+          "chart": "Most played",
+          "rank": 67
+        },
+        {
+          "chart": "Most favorited",
+          "rank": 6
+        }
+      ],
+      "file": "vgz/GEN - Sonic 1 - 04 Spring Yard Zone - ~100 BPM.vgz",
+      "page": "https://chiptune.app/?play=PE5_0iT7",
+      "status": "verified",
+      "bytes": 26672,
+      "sha256": "08e06097f0686b59974a2b0ce7f7ca3045954c642ef26efb095306dbefb1bdde",
+      "original_file": "vgz/04 - Spring Yard Zone.vgz",
+      "platform": "GEN",
+      "game": "Sonic the Hedgehog",
+      "game_short": "Sonic 1",
+      "tempo": {
+        "source": "waveform-estimate",
+        "bpm": 100.0,
+        "method": "FFmpeg/libgme onset periodicity with independent same-song tempo reference; estimated",
+        "reference": "https://www.ninsheetmusic.org/download/pdf/2709"
+      }
+    },
+    {
+      "id": "wpkc4jlp",
+      "name": "12 Boss.spc",
+      "catalog_path": "Nintendo SNES/Plok/12 Boss.spc",
+      "source": "https://gifx.co/music/Nintendo%20SNES/Plok/12%20Boss.spc",
+      "expected_bytes": 66104,
+      "charts": [
+        {
+          "chart": "Most played",
+          "rank": 68
+        },
+        {
+          "chart": "Most favorited",
+          "rank": 19
+        }
+      ],
+      "file": "spc/SNS - Plok - 12 Boss - BPM ND.spc",
+      "page": "https://chiptune.app/?play=wpkc4jlp",
+      "status": "verified",
+      "bytes": 66104,
+      "sha256": "f061f343386f8787ce2c4b301273fa91e44a49286b7daf0fca39a9ca6190d98f",
+      "original_file": "spc/12 Boss.spc",
+      "platform": "SNS",
+      "game": "Plok",
+      "game_short": "Plok",
+      "tempo": {
+        "source": "unknown"
+      }
+    },
+    {
+      "id": "H1Gb8_tq",
+      "name": "17 Stickerbrush Symphony.spc",
+      "catalog_path": "Nintendo SNES/Donkey Kong Country 2 - Diddy's Kong Quest/17 Stickerbrush Symphony.spc",
+      "source": "https://gifx.co/music/Nintendo%20SNES/Donkey%20Kong%20Country%202%20-%20Diddy's%20Kong%20Quest/17%20Stickerbrush%20Symphony.spc",
+      "expected_bytes": 66096,
+      "charts": [
+        {
+          "chart": "Most played",
+          "rank": 69
+        },
+        {
+          "chart": "Most favorited",
+          "rank": 2
+        }
+      ],
+      "file": "spc/SNS - DK Country 2 - 17 Stickerbrush - ~98 BPM.spc",
+      "page": "https://chiptune.app/?play=H1Gb8_tq",
+      "status": "verified",
+      "bytes": 66096,
+      "sha256": "0f0d7d16834cd4a081bb8dd5c1b26ebdb181801a3266ceb193108af9a5ada379",
+      "original_file": "spc/17 Stickerbrush Symphony.spc",
+      "platform": "SNS",
+      "game": "Donkey Kong Country 2 - Diddy's Kong Quest",
+      "game_short": "DK Country 2",
+      "tempo": {
+        "source": "waveform-estimate",
+        "bpm": 98.5,
+        "method": "FFmpeg/libgme onset periodicity with independent same-song tempo reference; estimated",
+        "reference": "https://www.vgleadsheets.com/assets/sheets/C/Donkey%20Kong%20Country%202%20-%20Stickerbush%20Symphony.pdf"
+      }
+    },
+    {
+      "id": "TnHv6tzS",
+      "name": "Super Mario Bros. 3 (1988-10-23)(Nintendo EAD)(Nintendo).nsf",
+      "catalog_path": "Nintendo/Super Mario Bros. 3/Super Mario Bros. 3 (1988-10-23)(Nintendo EAD)(Nintendo).nsf",
+      "source": "https://gifx.co/music/Nintendo/Super%20Mario%20Bros.%203/Super%20Mario%20Bros.%203%20(1988-10-23)(Nintendo%20EAD)(Nintendo).nsf",
+      "expected_bytes": 36992,
+      "charts": [
+        {
+          "chart": "Most played",
+          "rank": 70
+        },
+        {
+          "chart": "Most favorited",
+          "rank": 44
+        }
+      ],
+      "file": "nsf/NES - Mario Bros 3 - Super Mario Bros. 3 - BPM ND.nsf",
+      "page": "https://chiptune.app/?play=TnHv6tzS",
+      "status": "verified",
+      "bytes": 36992,
+      "sha256": "1b23c78c1f62514fed3e482d493452651ea4a20ff0e99a283040dbeeda11ccf0",
+      "original_file": "nsf/Super Mario Bros. 3 (1988-10-23)(Nintendo EAD)(Nintendo).nsf",
+      "platform": "NES",
+      "game": "Super Mario Bros. 3",
+      "game_short": "Mario Bros 3",
+      "tempo": {
+        "source": "unknown"
+      }
+    },
+    {
+      "id": "UP-rFRcC",
+      "name": "06 - Star Light Zone.vgz",
+      "catalog_path": "Sega Genesis/Sonic the Hedgehog/06 - Star Light Zone.vgz",
+      "source": "https://gifx.co/music/Sega%20Genesis/Sonic%20the%20Hedgehog/06%20-%20Star%20Light%20Zone.vgz",
+      "expected_bytes": 13356,
+      "charts": [
+        {
+          "chart": "Most played",
+          "rank": 71
+        },
+        {
+          "chart": "Most favorited",
+          "rank": 7
+        }
+      ],
+      "file": "vgz/GEN - Sonic 1 - 06 Star Light Zone - ~124 BPM.vgz",
+      "page": "https://chiptune.app/?play=UP-rFRcC",
+      "status": "verified",
+      "bytes": 13356,
+      "sha256": "6a48e450baab3e53f1de2b27e56dc360ce0791c34be96b13ba8cb1e96fbb3af7",
+      "original_file": "vgz/06 - Star Light Zone.vgz",
+      "platform": "GEN",
+      "game": "Sonic the Hedgehog",
+      "game_short": "Sonic 1",
+      "tempo": {
+        "source": "waveform-estimate",
+        "bpm": 123.75,
+        "method": "FFmpeg/libgme onset periodicity with independent same-song tempo reference; estimated",
+        "reference": "https://songdata.io/album/1jUGmnsp1VAmqeYWgpHtK1/12-by-Masato-Nakamura"
+      }
+    },
+    {
+      "id": "QZA_WUag",
+      "name": "2ndtime.mid",
+      "catalog_path": "Jazz MIDI/2ndtime.mid",
+      "source": "https://gifx.co/music/Jazz%20MIDI/2ndtime.mid",
+      "expected_bytes": 12134,
+      "charts": [
+        {
+          "chart": "Most played",
+          "rank": 72
+        }
+      ],
+      "file": "mid/MID - Jazz - 2ndtime.mid",
+      "page": "https://chiptune.app/?play=QZA_WUag",
+      "status": "verified",
+      "bytes": 12134,
+      "sha256": "93eb55e19473e96cdd71ac8a6bc3b6c39fbe3000343174652f3623892d967569",
+      "original_file": "mid/2ndtime.mid",
+      "platform": "MID",
+      "game": "Jazz",
+      "game_short": "Jazz",
+      "tempo": {
+        "source": "midi-set-tempo"
+      },
+      "bpm": {
+        "min": 149.00020860029204,
+        "max": 240
+      }
+    },
+    {
+      "id": "JmKUTeuN",
+      "name": "03 - Angel Island Zone Act 1.vgz",
+      "catalog_path": "Sega Genesis/Sonic the Hedgehog 3/03 - Angel Island Zone Act 1.vgz",
+      "source": "https://gifx.co/music/Sega%20Genesis/Sonic%20the%20Hedgehog%203/03%20-%20Angel%20Island%20Zone%20Act%201.vgz",
+      "expected_bytes": 77647,
+      "charts": [
+        {
+          "chart": "Most played",
+          "rank": 73
+        },
+        {
+          "chart": "Most favorited",
+          "rank": 30
+        }
+      ],
+      "file": "vgz/GEN - Sonic 3 - 03 Angel Island 1 - BPM ND.vgz",
+      "page": "https://chiptune.app/?play=JmKUTeuN",
+      "status": "verified",
+      "bytes": 77647,
+      "sha256": "b5e7f50957f7956ffa949d75757e88146fedd3c658a7eec7f4288fcd3c2d77f6",
+      "original_file": "vgz/03 - Angel Island Zone Act 1.vgz",
+      "platform": "GEN",
+      "game": "Sonic the Hedgehog 3",
+      "game_short": "Sonic 3",
+      "tempo": {
+        "source": "unknown"
+      }
+    },
+    {
+      "id": "zkBlc08G",
+      "name": "14 Akrillic.spc",
+      "catalog_path": "Nintendo SNES/Plok/14 Akrillic.spc",
+      "source": "https://gifx.co/music/Nintendo%20SNES/Plok/14%20Akrillic.spc",
+      "expected_bytes": 66104,
+      "charts": [
+        {
+          "chart": "Most played",
+          "rank": 74
+        },
+        {
+          "chart": "Most favorited",
+          "rank": 42
+        }
+      ],
+      "file": "spc/SNS - Plok - 14 Akrillic - BPM ND.spc",
+      "page": "https://chiptune.app/?play=zkBlc08G",
+      "status": "verified",
+      "bytes": 66104,
+      "sha256": "00a0349dfa307032c618669928208d562bc1fddcc00dafcbe18c8445f495cdd5",
+      "original_file": "spc/14 Akrillic.spc",
+      "platform": "SNS",
+      "game": "Plok",
+      "game_short": "Plok",
+      "tempo": {
+        "source": "unknown"
+      }
+    },
+    {
+      "id": "ptO6dYji",
+      "name": "03 - Sorcery (DEMO0003).mid",
+      "catalog_path": "Demo MIDI/Roland SC-55 Demos (1991)/03 - Sorcery (DEMO0003).mid",
+      "source": "https://gifx.co/music/Demo%20MIDI/Roland%20SC-55%20Demos%20(1991)/03%20-%20Sorcery%20(DEMO0003).mid",
+      "expected_bytes": 13490,
+      "charts": [
+        {
+          "chart": "Most played",
+          "rank": 75
+        }
+      ],
+      "file": "mid/MID - Roland SC-55 - 03 Sorcery.mid",
+      "page": "https://chiptune.app/?play=ptO6dYji",
+      "status": "verified",
+      "bytes": 13490,
+      "sha256": "22e33533bd340e18a973300b2ca15dbdcc7ba2f3101a3f6794fd0d5c78cafc55",
+      "original_file": "mid/03 - Sorcery (DEMO0003).mid",
+      "platform": "MID",
+      "game": "Roland SC-55 Demos",
+      "game_short": "Roland SC-55",
+      "tempo": {
+        "source": "midi-set-tempo"
+      },
+      "bpm": {
+        "min": 78.99393326592518,
+        "max": 78.99393326592518
+      }
+    },
+    {
+      "id": "BcRRV2ye",
+      "name": "02 Chrono Trigger.spc",
+      "catalog_path": "Nintendo SNES/Chrono Trigger/02 Chrono Trigger.spc",
+      "source": "https://gifx.co/music/Nintendo%20SNES/Chrono%20Trigger/02%20Chrono%20Trigger.spc",
+      "expected_bytes": 66080,
+      "charts": [
+        {
+          "chart": "Most played",
+          "rank": 76
+        },
+        {
+          "chart": "Most favorited",
+          "rank": 62
+        }
+      ],
+      "file": "spc/SNS - Chrono Trigger - 02 Chrono Trigger - ~130 BPM.spc",
+      "page": "https://chiptune.app/?play=BcRRV2ye",
+      "status": "verified",
+      "bytes": 66080,
+      "sha256": "87a2382c2a17b9f70242b1fc827a67a8be14df776477fa261fac29ac0a712429",
+      "original_file": "spc/02 Chrono Trigger.spc",
+      "platform": "SNS",
+      "game": "Chrono Trigger",
+      "game_short": "Chrono Trigger",
+      "tempo": {
+        "source": "waveform-estimate",
+        "bpm": 130.25,
+        "method": "FFmpeg/libgme onset periodicity with independent same-song tempo reference; estimated",
+        "reference": "https://repositorio.unesp.br/server/api/core/bitstreams/84227956-0abf-4b00-9ca5-b890b509a6ac/content#page=28"
+      }
+    },
+    {
+      "id": "GQZpyDxX",
+      "name": "02 - Episode 1 - Stalker [Lee Jackson].mid",
+      "catalog_path": "Game MIDI/Duke Nukem 3D (PC∕DOS, 1995)/02 - Episode 1 - Stalker [Lee Jackson].mid",
+      "source": "https://gifx.co/music/Game%20MIDI/Duke%20Nukem%203D%20(PC%E2%88%95DOS%2C%201995)/02%20-%20Episode%201%20-%20Stalker%20%5BLee%20Jackson%5D.mid",
+      "expected_bytes": 32226,
+      "charts": [
+        {
+          "chart": "Most played",
+          "rank": 77
+        }
+      ],
+      "file": "mid/DOS - Duke Nukem 3D - 02 Episode 1 - Stalke.mid",
+      "page": "https://chiptune.app/?play=GQZpyDxX",
+      "status": "verified",
+      "bytes": 32226,
+      "sha256": "2218fa3e33120da49f824a8001f76461963c8e9a0032237fc0c369d1a64d6ee3",
+      "original_file": "mid/02 - Episode 1 - Stalker [Lee Jackson].mid",
+      "platform": "DOS",
+      "game": "Duke Nukem 3D",
+      "game_short": "Duke Nukem 3D",
+      "tempo": {
+        "source": "midi-set-tempo"
+      },
+      "bpm": {
+        "min": 112.00005973336519,
+        "max": 112.00005973336519
+      }
+    },
+    {
+      "id": "UU81z1Sl",
+      "name": "03 - Marble Zone.vgz",
+      "catalog_path": "Sega Genesis/Sonic the Hedgehog/03 - Marble Zone.vgz",
+      "source": "https://gifx.co/music/Sega%20Genesis/Sonic%20the%20Hedgehog/03%20-%20Marble%20Zone.vgz",
+      "expected_bytes": 15295,
+      "charts": [
+        {
+          "chart": "Most played",
+          "rank": 78
+        },
+        {
+          "chart": "Most favorited",
+          "rank": 17
+        }
+      ],
+      "file": "vgz/GEN - Sonic 1 - 03 Marble Zone - ~133 BPM.vgz",
+      "page": "https://chiptune.app/?play=UU81z1Sl",
+      "status": "verified",
+      "bytes": 15295,
+      "sha256": "e995019a99eb49b6425e1d262f5cc980fe94a29dacd2599f5b5c2ba7e715de26",
+      "original_file": "vgz/03 - Marble Zone.vgz",
+      "platform": "GEN",
+      "game": "Sonic the Hedgehog",
+      "game_short": "Sonic 1",
+      "tempo": {
+        "source": "waveform-estimate",
+        "bpm": 133.25,
+        "method": "FFmpeg/libgme onset periodicity with independent same-song tempo reference; estimated",
+        "reference": "https://songdata.io/album/1jUGmnsp1VAmqeYWgpHtK1/12-by-Masato-Nakamura"
+      }
+    },
+    {
+      "id": "eFmdRFXP",
+      "name": "CSSAMP1.MID",
+      "catalog_path": "Demo MIDI/MidiSoft Recording Session/CSSAMP1.MID",
+      "source": "https://gifx.co/music/Demo%20MIDI/MidiSoft%20Recording%20Session/CSSAMP1.MID",
+      "expected_bytes": 31081,
+      "charts": [
+        {
+          "chart": "Most played",
+          "rank": 79
+        }
+      ],
+      "file": "mid/MID - MidiSoft Session - CSSAMP1.mid",
+      "page": "https://chiptune.app/?play=eFmdRFXP",
+      "status": "verified",
+      "bytes": 31081,
+      "sha256": "aa53f3e3703ed9308bd38505624916e2078328c58d0100259c56a8329db6821a",
+      "original_file": "mid/CSSAMP1.MID",
+      "platform": "MID",
+      "game": "MidiSoft Recording Session",
+      "game_short": "MidiSoft Session",
+      "tempo": {
+        "source": "midi-set-tempo"
+      },
+      "bpm": {
+        "min": 110.00011000011,
+        "max": 110.00011000011
+      }
+    },
+    {
+      "id": "cNtoxXeZ",
+      "name": "mwv_blues.mid",
+      "catalog_path": "Jazz MIDI/mwv_blues.mid",
+      "source": "https://gifx.co/music/Jazz%20MIDI/mwv_blues.mid",
+      "expected_bytes": 9090,
+      "charts": [
+        {
+          "chart": "Most played",
+          "rank": 80
+        }
+      ],
+      "file": "mid/MID - Jazz - mwv_blues.mid",
+      "page": "https://chiptune.app/?play=cNtoxXeZ",
+      "status": "verified",
+      "bytes": 9090,
+      "sha256": "206b491d2b92a9e3511764a1e5f99035e91a042e2384b1ff8e200881ac66c8db",
+      "original_file": "mid/mwv_blues.mid",
+      "platform": "MID",
+      "game": "Jazz",
+      "game_short": "Jazz",
+      "tempo": {
+        "source": "midi-set-tempo"
+      },
+      "bpm": {
+        "min": 154.99990958338608,
+        "max": 154.99990958338608
+      }
+    },
+    {
+      "id": "LEmE5ill",
+      "name": "fnkngrvn.mid",
+      "catalog_path": "Demo MIDI/MidiSoft Recording Session/fnkngrvn.mid",
+      "source": "https://gifx.co/music/Demo%20MIDI/MidiSoft%20Recording%20Session/fnkngrvn.mid",
+      "expected_bytes": 12883,
+      "charts": [
+        {
+          "chart": "Most played",
+          "rank": 81
+        }
+      ],
+      "file": "mid/MID - MidiSoft Session - fnkngrvn.mid",
+      "page": "https://chiptune.app/?play=LEmE5ill",
+      "status": "verified",
+      "bytes": 12883,
+      "sha256": "c0104ff129c4d289dd76e6aa99ad6b81a50dea5a7a00e4b77051b9b20cd96e71",
+      "original_file": "mid/fnkngrvn.mid",
+      "platform": "MID",
+      "game": "MidiSoft Recording Session",
+      "game_short": "MidiSoft Session",
+      "tempo": {
+        "source": "midi-set-tempo"
+      },
+      "bpm": {
+        "min": 97.9999836666694,
+        "max": 97.9999836666694
+      }
+    },
+    {
+      "id": "W8TT2eXd",
+      "name": "Super Mario Bros 3 (SFX).nsfe",
+      "catalog_path": "Nintendo (NSFE)/Super Mario Bros 3 (SFX).nsfe",
+      "source": "https://gifx.co/music/Nintendo%20(NSFE)/Super%20Mario%20Bros%203%20(SFX).nsfe",
+      "expected_bytes": 38687,
+      "charts": [
+        {
+          "chart": "Most played",
+          "rank": 82
+        },
+        {
+          "chart": "Most favorited",
+          "rank": 90
+        }
+      ],
+      "file": "nsfe/NES - Mario Bros 3 - Super Mario Bros 3 - BPM ND.nsfe",
+      "page": "https://chiptune.app/?play=W8TT2eXd",
+      "status": "verified",
+      "bytes": 38687,
+      "sha256": "193c4af86e2dd77e1fb44b4b046860a566e24a68d16edd4eee62b478cf559ac9",
+      "original_file": "nsfe/Super Mario Bros 3 (SFX).nsfe",
+      "platform": "NES",
+      "game": "Super Mario Bros 3",
+      "game_short": "Mario Bros 3",
+      "tempo": {
+        "source": "unknown"
+      }
+    },
+    {
+      "id": "PpTsx2j9",
+      "name": "Amish Paradise.mid",
+      "catalog_path": "MIDI/\"Weird Al\" Yankovic/Amish Paradise.mid",
+      "source": "https://gifx.co/music/MIDI/%22Weird%20Al%22%20Yankovic/Amish%20Paradise.mid",
+      "expected_bytes": 24799,
+      "charts": [
+        {
+          "chart": "Most played",
+          "rank": 83
+        }
+      ],
+      "file": "mid/MID - Weird Al.mid",
+      "page": "https://chiptune.app/?play=PpTsx2j9",
+      "status": "verified",
+      "bytes": 24799,
+      "sha256": "6e4f5e2bdd49851697b56b7f623f3850bb1a673120bd53cf2699fe0dacc484c5",
+      "original_file": "mid/Amish Paradise.mid",
+      "platform": "MID",
+      "game": "Weird Al",
+      "game_short": "Weird Al",
+      "tempo": {
+        "source": "midi-set-tempo"
+      },
+      "bpm": {
+        "min": 80.77000740391735,
+        "max": 80.77000740391735
+      }
+    },
+    {
+      "id": "3YskxEV_",
+      "name": "05 - Hydrocity Zone Act 1.vgz",
+      "catalog_path": "Sega Genesis/Sonic the Hedgehog 3/05 - Hydrocity Zone Act 1.vgz",
+      "source": "https://gifx.co/music/Sega%20Genesis/Sonic%20the%20Hedgehog%203/05%20-%20Hydrocity%20Zone%20Act%201.vgz",
+      "expected_bytes": 52645,
+      "charts": [
+        {
+          "chart": "Most played",
+          "rank": 84
+        },
+        {
+          "chart": "Most favorited",
+          "rank": 10
+        }
+      ],
+      "file": "vgz/GEN - Sonic 3 - 05 Hydrocity 1 - BPM ND.vgz",
+      "page": "https://chiptune.app/?play=3YskxEV_",
+      "status": "verified",
+      "bytes": 52645,
+      "sha256": "ad31e61b7d04c47e1339f48b49fc8b2ac252833bcc55f3a8afdbd822529f0b1d",
+      "original_file": "vgz/05 - Hydrocity Zone Act 1.vgz",
+      "platform": "GEN",
+      "game": "Sonic the Hedgehog 3",
+      "game_short": "Sonic 3",
+      "tempo": {
+        "source": "unknown"
+      }
+    },
+    {
+      "id": "3S54CrN-",
+      "name": "01 - HaruMKT - Stellar (hru_stlr).mid",
+      "catalog_path": "Contemporary/POWER! SC-55/01 - HaruMKT - Stellar (hru_stlr).mid",
+      "source": "https://gifx.co/music/Contemporary/POWER!%20SC-55/01%20-%20HaruMKT%20-%20Stellar%20(hru_stlr).mid",
+      "expected_bytes": 81531,
+      "charts": [
+        {
+          "chart": "Most played",
+          "rank": 85
+        }
+      ],
+      "file": "mid/MID - POWER! SC-55.mid",
+      "page": "https://chiptune.app/?play=3S54CrN-",
+      "status": "verified",
+      "bytes": 81531,
+      "sha256": "de6955a53568a22857c138bc231d1259c1189185012405ffe12d65e4d861edbe",
+      "original_file": "mid/01 - HaruMKT - Stellar (hru_stlr).mid",
+      "platform": "MID",
+      "game": "POWER! SC-55",
+      "game_short": "POWER! SC-55",
+      "tempo": {
+        "source": "midi-set-tempo"
+      },
+      "bpm": {
+        "min": 122.0000691333725,
+        "max": 122.0000691333725
+      }
+    },
+    {
+      "id": "Z1_z4YmG",
+      "name": "01 Let's Go Away (Advertisement).vgz",
+      "catalog_path": "VGM Rips/Arcade/Sega/Daytona USA (Sega Model 2)/01 Let's Go Away (Advertisement).vgz",
+      "source": "https://gifx.co/music/VGM%20Rips/Arcade/Sega/Daytona%20USA%20(Sega%20Model%202)/01%20Let's%20Go%20Away%20(Advertisement).vgz",
+      "expected_bytes": 696601,
+      "charts": [
+        {
+          "chart": "Most played",
+          "rank": 86
+        }
+      ],
+      "file": "vgz/ARC - Daytona USA - 01 Let's Go Away - BPM ND.vgz",
+      "page": "https://chiptune.app/?play=Z1_z4YmG",
+      "status": "verified",
+      "bytes": 696601,
+      "sha256": "7425efd806ae04a45c003b744a84f09f0c5ed49718523bc0bc12038b3cb21367",
+      "original_file": "vgz/01 Let's Go Away (Advertisement).vgz",
+      "platform": "ARC",
+      "game": "Daytona USA",
+      "game_short": "Daytona USA",
+      "tempo": {
+        "source": "unknown"
+      }
+    },
+    {
+      "id": "o75GxnAE",
+      "name": "11 - IceCap Zone Act 1.vgz",
+      "catalog_path": "Sega Genesis/Sonic the Hedgehog 3/11 - IceCap Zone Act 1.vgz",
+      "source": "https://gifx.co/music/Sega%20Genesis/Sonic%20the%20Hedgehog%203/11%20-%20IceCap%20Zone%20Act%201.vgz",
+      "expected_bytes": 73597,
+      "charts": [
+        {
+          "chart": "Most played",
+          "rank": 87
+        },
+        {
+          "chart": "Most favorited",
+          "rank": 8
+        }
+      ],
+      "file": "vgz/GEN - Sonic 3 - 11 IceCap 1 - ~138 BPM.vgz",
+      "page": "https://chiptune.app/?play=o75GxnAE",
+      "status": "verified",
+      "bytes": 73597,
+      "sha256": "631c3f1544187611ff6dc3bb3cb5a94f3fcb7f55e0d9cd307a6ea80e19f232fb",
+      "original_file": "vgz/11 - IceCap Zone Act 1.vgz",
+      "platform": "GEN",
+      "game": "Sonic the Hedgehog 3",
+      "game_short": "Sonic 3",
+      "tempo": {
+        "source": "waveform-estimate",
+        "bpm": 138.0,
+        "method": "FFmpeg/libgme onset periodicity with independent same-song tempo reference; estimated",
+        "reference": "https://www.ninsheetmusic.org/download/pdf/3009"
+      }
+    },
+    {
+      "id": "REt82fdR",
+      "name": "ALMONDS.MID",
+      "catalog_path": "Demo MIDI/Microsoft Windows/Windows 3.11/ALMONDS.MID",
+      "source": "https://gifx.co/music/Demo%20MIDI/Microsoft%20Windows/Windows%203.11/ALMONDS.MID",
+      "expected_bytes": 49889,
+      "charts": [
+        {
+          "chart": "Most played",
+          "rank": 88
+        }
+      ],
+      "file": "mid/WIN - Windows 3.11 - ALMONDS.mid",
+      "page": "https://chiptune.app/?play=REt82fdR",
+      "status": "verified",
+      "bytes": 49889,
+      "sha256": "5326fe480594f857cff276ffb84db19a97e75113fc7c3ada42593f3ef30997ff",
+      "original_file": "mid/ALMONDS.MID",
+      "platform": "WIN",
+      "game": "Windows 3.11",
+      "game_short": "Windows 3.11",
+      "tempo": {
+        "source": "midi-set-tempo"
+      },
+      "bpm": {
+        "min": 123.99999173333389,
+        "max": 123.99999173333389
+      }
+    },
+    {
+      "id": "6vZBy8LB",
+      "name": "002 - File Menu.mid",
+      "catalog_path": "Nintendo 64 (SoundFont MIDI)/The Legend of Zelda - Ocarina of Time/002 - File Menu.mid",
+      "source": "https://gifx.co/music/Nintendo%2064%20(SoundFont%20MIDI)/The%20Legend%20of%20Zelda%20-%20Ocarina%20of%20Time/002%20-%20File%20Menu.mid",
+      "expected_bytes": 6479,
+      "charts": [
+        {
+          "chart": "Most played",
+          "rank": 89
+        }
+      ],
+      "file": "mid/N64 - Zelda Ocarina - 002 File Menu.mid",
+      "page": "https://chiptune.app/?play=6vZBy8LB",
+      "status": "verified",
+      "bytes": 6479,
+      "sha256": "81b358b613e8794cac09d494c30b11fa8a4dc5f31d2c4882e290cf7de68dcec5",
+      "original_file": "mid/002 - File Menu.mid",
+      "platform": "N64",
+      "game": "The Legend of Zelda - Ocarina of Time",
+      "game_short": "Zelda Ocarina",
+      "tempo": {
+        "source": "midi-set-tempo"
+      },
+      "bpm": {
+        "min": 50,
+        "max": 120
+      }
+    },
+    {
+      "id": "DrSv1ozh",
+      "name": "11 - I Sawed The Demons (E2M1).mid",
+      "catalog_path": "Game MIDI/Doom (PC∕DOS, 1993)/11 - I Sawed The Demons (E2M1).mid",
+      "source": "https://gifx.co/music/Game%20MIDI/Doom%20(PC%E2%88%95DOS%2C%201993)/11%20-%20I%20Sawed%20The%20Demons%20(E2M1).mid",
+      "expected_bytes": 28151,
+      "charts": [
+        {
+          "chart": "Most played",
+          "rank": 90
+        },
+        {
+          "chart": "Most favorited",
+          "rank": 92
+        }
+      ],
+      "file": "mid/DOS - Doom - 11 I Sawed The Demons.mid",
+      "page": "https://chiptune.app/?play=DrSv1ozh",
+      "status": "verified",
+      "bytes": 28151,
+      "sha256": "400cafebf48281f1140b6b1e201bc7e46373890cb56a65d9c0f8ee6788807afb",
+      "original_file": "mid/11 - I Sawed The Demons (E2M1).mid",
+      "platform": "DOS",
+      "game": "Doom",
+      "game_short": "Doom",
+      "tempo": {
+        "source": "midi-set-tempo"
+      },
+      "bpm": {
+        "min": 94.99999208333399,
+        "max": 94.99999208333399
+      }
+    },
+    {
+      "id": "gMF01W84",
+      "name": "09a - Dire, Dire Docks.miniusf",
+      "catalog_path": "Nintendo 64/Super Mario 64 (1996)(Nintendo EAD)(Nintendo)/09a - Dire, Dire Docks.miniusf",
+      "source": "https://gifx.co/music/Nintendo%2064/Super%20Mario%2064%20(1996)(Nintendo%20EAD)(Nintendo)/09a%20-%20Dire%2C%20Dire%20Docks.miniusf",
+      "expected_bytes": 352,
+      "charts": [
+        {
+          "chart": "Most played",
+          "rank": 91
+        },
+        {
+          "chart": "Most favorited",
+          "rank": 23
+        }
+      ],
+      "file": "miniusf/N64 - Super Mario 64 - 09a Dire, Dire Docks - BPM ND.miniusf",
+      "page": "https://chiptune.app/?play=gMF01W84",
+      "status": "verified",
+      "bytes": 352,
+      "sha256": "81fbd054081305f62900e898f037e4c711f1977efdd2c62f0e7885c1af755596",
+      "dependencies": [
+        "miniusf/NUS-NSME-USA.usflib"
+      ],
+      "original_file": "miniusf/09a - Dire, Dire Docks.miniusf",
+      "platform": "N64",
+      "game": "Super Mario 64",
+      "game_short": "Super Mario 64",
+      "tempo": {
+        "source": "unknown"
+      }
+    },
+    {
+      "id": "JssRXe7c",
+      "name": "L1001_01 - Moanin'.MID",
+      "catalog_path": "Roland SMF MIDI Disks/RJL-1001J - Standard Jazz Collection - Volume 1 (1991) (Masashi & Kazuko Hirashita)/L1001_01 - Moanin'.MID",
+      "source": "https://gifx.co/music/Roland%20SMF%20MIDI%20Disks/RJL-1001J%20-%20Standard%20Jazz%20Collection%20-%20Volume%201%20(1991)%20(Masashi%20%26%20Kazuko%20Hirashita)/L1001_01%20-%20Moanin'.MID",
+      "expected_bytes": 28985,
+      "charts": [
+        {
+          "chart": "Most played",
+          "rank": 92
+        }
+      ],
+      "file": "mid/MID - Roland Jazz.mid",
+      "page": "https://chiptune.app/?play=JssRXe7c",
+      "status": "verified",
+      "bytes": 28985,
+      "sha256": "41dded932a09c525bc6d2592316420f7a7f255b5f91147c076c19a3844b9b3df",
+      "original_file": "mid/L1001_01 - Moanin'.MID",
+      "platform": "MID",
+      "game": "Roland Jazz",
+      "game_short": "Roland Jazz",
+      "tempo": {
+        "source": "midi-set-tempo"
+      },
+      "bpm": {
+        "min": 122.0000691333725,
+        "max": 122.0000691333725
+      }
+    },
+    {
+      "id": "VD5OK1jh",
+      "name": "01 - Title Theme.vgz",
+      "catalog_path": "Sega Genesis/Sonic the Hedgehog/01 - Title Theme.vgz",
+      "source": "https://gifx.co/music/Sega%20Genesis/Sonic%20the%20Hedgehog/01%20-%20Title%20Theme.vgz",
+      "expected_bytes": 8765,
+      "charts": [
+        {
+          "chart": "Most played",
+          "rank": 93
+        }
+      ],
+      "file": "vgz/GEN - Sonic 1 - 01 Title Theme - BPM ND.vgz",
+      "page": "https://chiptune.app/?play=VD5OK1jh",
+      "status": "verified",
+      "bytes": 8765,
+      "sha256": "72c345dd77c9d2e7c9285fea9444412f3f9f5581571f624babadf835e5f3b325",
+      "original_file": "vgz/01 - Title Theme.vgz",
+      "platform": "GEN",
+      "game": "Sonic the Hedgehog",
+      "game_short": "Sonic 1",
+      "tempo": {
+        "source": "unknown"
+      }
+    },
+    {
+      "id": "N_8KXGdB",
+      "name": "Never Gonna Give You Up.2.mid",
+      "catalog_path": "MIDI/Rick Astley/Never Gonna Give You Up.2.mid",
+      "source": "https://gifx.co/music/MIDI/Rick%20Astley/Never%20Gonna%20Give%20You%20Up.2.mid",
+      "expected_bytes": 68721,
+      "charts": [
+        {
+          "chart": "Most played",
+          "rank": 94
+        }
+      ],
+      "file": "mid/MID - Rick Astley - Never Gonna v2.mid",
+      "page": "https://chiptune.app/?play=N_8KXGdB",
+      "status": "verified",
+      "bytes": 68721,
+      "sha256": "5bd00ffa4df84bf6ea04513949bc02b273fd551c79ae48709657b8b43dcd418a",
+      "original_file": "mid/Never Gonna Give You Up.2.mid",
+      "platform": "MID",
+      "game": "Rick Astley",
+      "game_short": "Rick Astley",
+      "tempo": {
+        "source": "midi-set-tempo"
+      },
+      "bpm": {
+        "min": 114.00125401379415,
+        "max": 114.00125401379415
+      }
+    },
+    {
+      "id": "Ex6Hi39p",
+      "name": "CANYON.MID",
+      "catalog_path": "Demo MIDI/Microsoft Windows/Windows 3.11/CANYON.MID",
+      "source": "https://gifx.co/music/Demo%20MIDI/Microsoft%20Windows/Windows%203.11/CANYON.MID",
+      "expected_bytes": 33876,
+      "charts": [
+        {
+          "chart": "Most played",
+          "rank": 95
+        }
+      ],
+      "file": "mid/WIN - Windows 3.11 - CANYON.mid",
+      "page": "https://chiptune.app/?play=Ex6Hi39p",
+      "status": "verified",
+      "bytes": 33876,
+      "sha256": "39ad41b8310bd7ce7e00accc017bb9cdb23e3d3d581478f295f215495931005c",
+      "original_file": "mid/CANYON [Ex6Hi39p].MID",
+      "platform": "WIN",
+      "game": "Windows 3.11",
+      "game_short": "Windows 3.11",
+      "tempo": {
+        "source": "midi-set-tempo"
+      },
+      "bpm": {
+        "min": 170.0000850000425,
+        "max": 170.0000850000425
+      }
+    },
+    {
+      "id": "cAbLtMTu",
+      "name": "128 Beware the Forest's Mushrooms.spc",
+      "catalog_path": "Nintendo SNES/Super Mario RPG - The Legend of the Seven Stars/128 Beware the Forest's Mushrooms.spc",
+      "source": "https://gifx.co/music/Nintendo%20SNES/Super%20Mario%20RPG%20-%20The%20Legend%20of%20the%20Seven%20Stars/128%20Beware%20the%20Forest's%20Mushrooms.spc",
+      "expected_bytes": 66164,
+      "charts": [
+        {
+          "chart": "Most played",
+          "rank": 96
+        },
+        {
+          "chart": "Most favorited",
+          "rank": 51
+        }
+      ],
+      "file": "spc/SNS - Super Mario RPG - ~94 BPM.spc",
+      "page": "https://chiptune.app/?play=cAbLtMTu",
+      "status": "verified",
+      "bytes": 66164,
+      "sha256": "3762e347a342321b95538ed0064d25b1b954a2b6fbee7bb4f063c127ffec3903",
+      "original_file": "spc/128 Beware the Forest's Mushrooms.spc",
+      "platform": "SNS",
+      "game": "Super Mario RPG - The Legend of the Seven Stars",
+      "game_short": "Super Mario RPG",
+      "tempo": {
+        "source": "waveform-estimate",
+        "bpm": 94.5,
+        "method": "FFmpeg/libgme onset periodicity with independent same-song tempo reference; estimated",
+        "reference": "https://www.vgleadsheets.com/assets/sheets/C/Super%20Mario%20RPG%20-%20Beware%20the%20Forest%27s%20Mushrooms.pdf"
+      }
+    },
+    {
+      "id": "FEFMtL3r",
+      "name": "109 Corneria.spc",
+      "catalog_path": "Nintendo SNES/Star Fox/109 Corneria.spc",
+      "source": "https://gifx.co/music/Nintendo%20SNES/Star%20Fox/109%20Corneria.spc",
+      "expected_bytes": 66136,
+      "charts": [
+        {
+          "chart": "Most played",
+          "rank": 97
+        },
+        {
+          "chart": "Most favorited",
+          "rank": 32
+        }
+      ],
+      "file": "spc/SNS - Star Fox - BPM ND.spc",
+      "page": "https://chiptune.app/?play=FEFMtL3r",
+      "status": "verified",
+      "bytes": 66136,
+      "sha256": "790467b90b1ae45196801951eab537f60579a2119fc04ad14ad015a69fa0e567",
+      "original_file": "spc/109 Corneria.spc",
+      "platform": "SNS",
+      "game": "Star Fox",
+      "game_short": "Star Fox",
+      "tempo": {
+        "source": "unknown"
+      }
+    },
+    {
+      "id": "PxPevrGP",
+      "name": "01 - Intro.mid",
+      "catalog_path": "Game MIDI/Doom (PC∕DOS, 1993)/01 - Intro.mid",
+      "source": "https://gifx.co/music/Game%20MIDI/Doom%20(PC%E2%88%95DOS%2C%201993)/01%20-%20Intro.mid",
+      "expected_bytes": 2026,
+      "charts": [
+        {
+          "chart": "Most played",
+          "rank": 98
+        }
+      ],
+      "file": "mid/DOS - Doom - 01 Intro.mid",
+      "page": "https://chiptune.app/?play=PxPevrGP",
+      "status": "verified",
+      "bytes": 2026,
+      "sha256": "04fada36d83d10d569cb65a71f5929178622ee8da77bc336709d9a515dea0307",
+      "original_file": "mid/01 - Intro.mid",
+      "platform": "DOS",
+      "game": "Doom",
+      "game_short": "Doom",
+      "tempo": {
+        "source": "midi-set-tempo"
+      },
+      "bpm": {
+        "min": 94.99999208333399,
+        "max": 94.99999208333399
+      }
+    },
+    {
+      "id": "AMmB0k-9",
+      "name": "Castlevania 3 - Dracula's Curse JP [Akumajou Densetsu] (1989-12-22)(Konami).nsf",
+      "catalog_path": "Nintendo/Castlevania 3 - Dracula's Curse JP/Castlevania 3 - Dracula's Curse JP [Akumajou Densetsu] (1989-12-22)(Konami).nsf",
+      "source": "https://gifx.co/music/Nintendo/Castlevania%203%20-%20Dracula's%20Curse%20JP/Castlevania%203%20-%20Dracula's%20Curse%20JP%20%5BAkumajou%20Densetsu%5D%20(1989-12-22)(Konami).nsf",
+      "expected_bytes": 53376,
+      "charts": [
+        {
+          "chart": "Most played",
+          "rank": 99
+        },
+        {
+          "chart": "Most favorited",
+          "rank": 63
+        }
+      ],
+      "file": "nsf/NES - Castlevania III - BPM ND.nsf",
+      "page": "https://chiptune.app/?play=AMmB0k-9",
+      "status": "verified",
+      "bytes": 53376,
+      "sha256": "302b79d8b2df9cb7fe94936feca6582cc35294844a93325c9bbfbb37d8e98008",
+      "original_file": "nsf/Castlevania 3 - Dracula's Curse JP [Akumajou Densetsu] (1989-12-22)(Konami).nsf",
+      "platform": "NES",
+      "game": "Castlevania 3 - Dracula's Curse JP",
+      "game_short": "Castlevania III",
+      "tempo": {
+        "source": "unknown"
+      }
+    },
+    {
+      "id": "GJKK5QYE",
+      "name": "02 - Title Theme.miniusf",
+      "catalog_path": "Nintendo 64/Super Mario 64 (1996)(Nintendo EAD)(Nintendo)/02 - Title Theme.miniusf",
+      "source": "https://gifx.co/music/Nintendo%2064/Super%20Mario%2064%20(1996)(Nintendo%20EAD)(Nintendo)/02%20-%20Title%20Theme.miniusf",
+      "expected_bytes": 216,
+      "charts": [
+        {
+          "chart": "Most played",
+          "rank": 100
+        }
+      ],
+      "file": "miniusf/N64 - Super Mario 64 - 02 Title Theme - BPM ND.miniusf",
+      "page": "https://chiptune.app/?play=GJKK5QYE",
+      "status": "verified",
+      "bytes": 216,
+      "sha256": "22c8e322629c6dd876a14c1761b36cdbc8a7c85da6b1518f994d36959900c674",
+      "dependencies": [
+        "miniusf/NUS-NSME-USA.usflib"
+      ],
+      "original_file": "miniusf/02 - Title Theme.miniusf",
+      "platform": "N64",
+      "game": "Super Mario 64",
+      "game_short": "Super Mario 64",
+      "tempo": {
+        "source": "unknown"
+      }
+    },
+    {
+      "id": "QbTXV9Bp",
+      "name": "07 - Dreamer.vgz",
+      "catalog_path": "Sega Genesis/Streets of Rage 2/07 - Dreamer.vgz",
+      "source": "https://gifx.co/music/Sega%20Genesis/Streets%20of%20Rage%202/07%20-%20Dreamer.vgz",
+      "expected_bytes": 115089,
+      "charts": [
+        {
+          "chart": "Most favorited",
+          "rank": 9
+        }
+      ],
+      "file": "vgz/GEN - Streets Rage 2 - 07 Dreamer - BPM ND.vgz",
+      "page": "https://chiptune.app/?play=QbTXV9Bp",
+      "status": "verified",
+      "bytes": 115089,
+      "sha256": "11c2b85edb9264bd3f412dff451ce51d9680643b97586e2ac51578171f3e8ab8",
+      "original_file": "vgz/07 - Dreamer.vgz",
+      "platform": "GEN",
+      "game": "Streets of Rage 2",
+      "game_short": "Streets Rage 2",
+      "tempo": {
+        "source": "unknown"
+      }
+    },
+    {
+      "id": "Ko3tIiv2",
+      "name": "06 - Hydrocity Zone Act 2.vgz",
+      "catalog_path": "Sega Genesis/Sonic the Hedgehog 3/06 - Hydrocity Zone Act 2.vgz",
+      "source": "https://gifx.co/music/Sega%20Genesis/Sonic%20the%20Hedgehog%203/06%20-%20Hydrocity%20Zone%20Act%202.vgz",
+      "expected_bytes": 46190,
+      "charts": [
+        {
+          "chart": "Most favorited",
+          "rank": 14
+        }
+      ],
+      "file": "vgz/GEN - Sonic 3 - 06 Hydrocity 2 - BPM ND.vgz",
+      "page": "https://chiptune.app/?play=Ko3tIiv2",
+      "status": "verified",
+      "bytes": 46190,
+      "sha256": "1a72bcbf2a126eeb68587741baeecb935de96c356d92ee6b1ecc7815d3b28f20",
+      "original_file": "vgz/06 - Hydrocity Zone Act 2.vgz",
+      "platform": "GEN",
+      "game": "Sonic the Hedgehog 3",
+      "game_short": "Sonic 3",
+      "tempo": {
+        "source": "unknown"
+      }
+    },
+    {
+      "id": "akzvESk2",
+      "name": "10 Forest Interlude.spc",
+      "catalog_path": "Nintendo SNES/Donkey Kong Country 2 - Diddy's Kong Quest/10 Forest Interlude.spc",
+      "source": "https://gifx.co/music/Nintendo%20SNES/Donkey%20Kong%20Country%202%20-%20Diddy's%20Kong%20Quest/10%20Forest%20Interlude.spc",
+      "expected_bytes": 66096,
+      "charts": [
+        {
+          "chart": "Most favorited",
+          "rank": 15
+        }
+      ],
+      "file": "spc/SNS - DK Country 2 - 10 Forest Interlude - BPM ND.spc",
+      "page": "https://chiptune.app/?play=akzvESk2",
+      "status": "verified",
+      "bytes": 66096,
+      "sha256": "959055b3c931ab85990b6a94e44f67053a5241b9f535d371a1432f72cebdb2dc",
+      "original_file": "spc/10 Forest Interlude.spc",
+      "platform": "SNS",
+      "game": "Donkey Kong Country 2 - Diddy's Kong Quest",
+      "game_short": "DK Country 2",
+      "tempo": {
+        "source": "unknown"
+      }
+    },
+    {
+      "id": "eWhw65k0",
+      "name": "05 - Flying Battery Zone Act 1.vgz",
+      "catalog_path": "Sega Genesis/Sonic & Knuckles/05 - Flying Battery Zone Act 1.vgz",
+      "source": "https://gifx.co/music/Sega%20Genesis/Sonic%20%26%20Knuckles/05%20-%20Flying%20Battery%20Zone%20Act%201.vgz",
+      "expected_bytes": 38839,
+      "charts": [
+        {
+          "chart": "Most favorited",
+          "rank": 16
+        }
+      ],
+      "file": "vgz/GEN - Sonic & Knuckles - 05 Flying Battery 1 - BPM ND.vgz",
+      "page": "https://chiptune.app/?play=eWhw65k0",
+      "status": "verified",
+      "bytes": 38839,
+      "sha256": "3485fb8a6e5ffeb58f07077bea8ca3f15d41ddb4a21cab14774c39bbc8da5838",
+      "original_file": "vgz/05 - Flying Battery Zone Act 1.vgz",
+      "platform": "GEN",
+      "game": "Sonic & Knuckles",
+      "game_short": "Sonic & Knuckles",
+      "tempo": {
+        "source": "unknown"
+      }
+    },
+    {
+      "id": "9Q_IEr8m",
+      "name": "03 - Fighting in the Street.vgz",
+      "catalog_path": "Sega Genesis/Streets of Rage/03 - Fighting in the Street.vgz",
+      "source": "https://gifx.co/music/Sega%20Genesis/Streets%20of%20Rage/03%20-%20Fighting%20in%20the%20Street.vgz",
+      "expected_bytes": 138958,
+      "charts": [
+        {
+          "chart": "Most favorited",
+          "rank": 18
+        }
+      ],
+      "file": "vgz/GEN - Streets of Rage - 03 Fighting in the - BPM ND.vgz",
+      "page": "https://chiptune.app/?play=9Q_IEr8m",
+      "status": "verified",
+      "bytes": 138958,
+      "sha256": "e3ba84ff111dc37403e13001b0bedd2ed44b295de1ec98cbe9d4efbd89627f11",
+      "original_file": "vgz/03 - Fighting in the Street.vgz",
+      "platform": "GEN",
+      "game": "Streets of Rage",
+      "game_short": "Streets of Rage",
+      "tempo": {
+        "source": "unknown"
+      }
+    },
+    {
+      "id": "_zAfMvOk",
+      "name": "07 - Marble Garden Zone Act 1.vgz",
+      "catalog_path": "Sega Genesis/Sonic the Hedgehog 3/07 - Marble Garden Zone Act 1.vgz",
+      "source": "https://gifx.co/music/Sega%20Genesis/Sonic%20the%20Hedgehog%203/07%20-%20Marble%20Garden%20Zone%20Act%201.vgz",
+      "expected_bytes": 52515,
+      "charts": [
+        {
+          "chart": "Most favorited",
+          "rank": 24
+        }
+      ],
+      "file": "vgz/GEN - Sonic 3 - 07 Marble Garden 1 - BPM ND.vgz",
+      "page": "https://chiptune.app/?play=_zAfMvOk",
+      "status": "verified",
+      "bytes": 52515,
+      "sha256": "dad1658e38e4417e53b86e1469c2b3ce5b9c30499c89c7f406eb938e0a6409d1",
+      "original_file": "vgz/07 - Marble Garden Zone Act 1.vgz",
+      "platform": "GEN",
+      "game": "Sonic the Hedgehog 3",
+      "game_short": "Sonic 3",
+      "tempo": {
+        "source": "unknown"
+      }
+    },
+    {
+      "id": "g2lw8x3W",
+      "name": "01 - The Street of Rage.vgz",
+      "catalog_path": "Sega Genesis/Streets of Rage/01 - The Street of Rage.vgz",
+      "source": "https://gifx.co/music/Sega%20Genesis/Streets%20of%20Rage/01%20-%20The%20Street%20of%20Rage.vgz",
+      "expected_bytes": 38937,
+      "charts": [
+        {
+          "chart": "Most favorited",
+          "rank": 25
+        }
+      ],
+      "file": "vgz/GEN - Streets of Rage - 01 The Street of Rage - BPM ND.vgz",
+      "page": "https://chiptune.app/?play=g2lw8x3W",
+      "status": "verified",
+      "bytes": 38937,
+      "sha256": "d2517ac77c68c38c752401e44a5cca9fe7dc4493f2658d907c27c3d2492657b2",
+      "original_file": "vgz/01 - The Street of Rage.vgz",
+      "platform": "GEN",
+      "game": "Streets of Rage",
+      "game_short": "Streets of Rage",
+      "tempo": {
+        "source": "unknown"
+      }
+    },
+    {
+      "id": "5-Jci2OE",
+      "name": "unreeeal superhero 3.xm",
+      "catalog_path": "Modland/coma's favorite Fasttracker 2/Rez/coop-Kenet/unreeeal superhero 3.xm",
+      "source": "https://gifx.co/music/Modland/coma's%20favorite%20Fasttracker%202/Rez/coop-Kenet/unreeeal%20superhero%203.xm",
+      "expected_bytes": 35045,
+      "charts": [
+        {
+          "chart": "Most favorited",
+          "rank": 26
+        }
+      ],
+      "file": "xm/TRK - Unreeeal Hero 3.xm",
+      "page": "https://chiptune.app/?play=5-Jci2OE",
+      "status": "verified",
+      "bytes": 35045,
+      "sha256": "170c1a4f945c2730980da5b373177b857e0826313cd60fc16a11c8f62fd1d33e",
+      "original_file": "xm/unreeeal superhero 3.xm",
+      "platform": "TRK",
+      "game": "unreeeal superhero 3",
+      "game_short": "Unreeeal Hero 3",
+      "tempo": {
+        "source": "libxmp-live"
+      }
+    },
+    {
+      "id": "aBCqUxQd",
+      "name": "10 - Mystic Cave Zone.vgz",
+      "catalog_path": "Sega Genesis/Sonic the Hedgehog 2/10 - Mystic Cave Zone.vgz",
+      "source": "https://gifx.co/music/Sega%20Genesis/Sonic%20the%20Hedgehog%202/10%20-%20Mystic%20Cave%20Zone.vgz",
+      "expected_bytes": 44658,
+      "charts": [
+        {
+          "chart": "Most favorited",
+          "rank": 27
+        }
+      ],
+      "file": "vgz/GEN - Sonic 2 - 10 Mystic Cave Zone - BPM ND.vgz",
+      "page": "https://chiptune.app/?play=aBCqUxQd",
+      "status": "verified",
+      "bytes": 44658,
+      "sha256": "75be019f7644f4c9da78e105ef8df36a9df5e1b156d824d108cd81adf665649d",
+      "original_file": "vgz/10 - Mystic Cave Zone.vgz",
+      "platform": "GEN",
+      "game": "Sonic the Hedgehog 2",
+      "game_short": "Sonic 2",
+      "tempo": {
+        "source": "unknown"
+      }
+    },
+    {
+      "id": "lgQq43TD",
+      "name": "05 - Labyrinth Zone.vgz",
+      "catalog_path": "Sega Genesis/Sonic the Hedgehog/05 - Labyrinth Zone.vgz",
+      "source": "https://gifx.co/music/Sega%20Genesis/Sonic%20the%20Hedgehog/05%20-%20Labyrinth%20Zone.vgz",
+      "expected_bytes": 25397,
+      "charts": [
+        {
+          "chart": "Most favorited",
+          "rank": 28
+        }
+      ],
+      "file": "vgz/GEN - Sonic 1 - 05 Labyrinth Zone - BPM ND.vgz",
+      "page": "https://chiptune.app/?play=lgQq43TD",
+      "status": "verified",
+      "bytes": 25397,
+      "sha256": "fa649d42300955fd434663e394c34e790de178fd16b805256c88047491c4321d",
+      "original_file": "vgz/05 - Labyrinth Zone.vgz",
+      "platform": "GEN",
+      "game": "Sonic the Hedgehog",
+      "game_short": "Sonic 1",
+      "tempo": {
+        "source": "unknown"
+      }
+    },
+    {
+      "id": "ihmizr8O",
+      "name": "2ND_PM.S3M",
+      "catalog_path": "The Module Collection/MOD--/2ND_PM.S3M",
+      "source": "https://gifx.co/music/The%20Module%20Collection/MOD--/2ND_PM.S3M",
+      "expected_bytes": 600860,
+      "charts": [
+        {
+          "chart": "Most favorited",
+          "rank": 29
+        }
+      ],
+      "file": "s3m/TRK - 2ND_PM.s3m",
+      "page": "https://chiptune.app/?play=ihmizr8O",
+      "status": "verified",
+      "bytes": 600860,
+      "sha256": "f80735b77123cc7e02c4dad6ce8197bfefcb8748b164a66ffecd206cc4b63d97",
+      "original_file": "s3m/2ND_PM.S3M",
+      "platform": "TRK",
+      "game": "2ND_PM",
+      "game_short": "2ND_PM",
+      "tempo": {
+        "source": "libxmp-live"
+      }
+    },
+    {
+      "id": "G0tvsxLh",
+      "name": "107 Flower Garden.spc",
+      "catalog_path": "Nintendo SNES/Super Mario World 2 - Yoshi's Island/107 Flower Garden.spc",
+      "source": "https://gifx.co/music/Nintendo%20SNES/Super%20Mario%20World%202%20-%20Yoshi's%20Island/107%20Flower%20Garden.spc",
+      "expected_bytes": 66164,
+      "charts": [
+        {
+          "chart": "Most favorited",
+          "rank": 31
+        }
+      ],
+      "file": "spc/SNS - Yoshi's Island - 107 Flower Garden - BPM ND.spc",
+      "page": "https://chiptune.app/?play=G0tvsxLh",
+      "status": "verified",
+      "bytes": 66164,
+      "sha256": "c7ac798616644977aff4f0a18625a21ed08c7c3a88fb68610d5a07e269899f21",
+      "original_file": "spc/107 Flower Garden.spc",
+      "platform": "SNS",
+      "game": "Super Mario World 2 - Yoshi's Island",
+      "game_short": "Yoshi's Island",
+      "tempo": {
+        "source": "unknown"
+      }
+    },
+    {
+      "id": "8YmbSggJ",
+      "name": "08 - Casino Night Zone.vgz",
+      "catalog_path": "Sega Genesis/Sonic the Hedgehog 2/08 - Casino Night Zone.vgz",
+      "source": "https://gifx.co/music/Sega%20Genesis/Sonic%20the%20Hedgehog%202/08%20-%20Casino%20Night%20Zone.vgz",
+      "expected_bytes": 31585,
+      "charts": [
+        {
+          "chart": "Most favorited",
+          "rank": 33
+        }
+      ],
+      "file": "vgz/GEN - Sonic 2 - 08 Casino Night Zone - ~168 BPM.vgz",
+      "page": "https://chiptune.app/?play=8YmbSggJ",
+      "status": "verified",
+      "bytes": 31585,
+      "sha256": "4265f257d718562a5c28d8127fb239fa1c6ea6901f8e997758e365726814e6ea",
+      "original_file": "vgz/08 - Casino Night Zone.vgz",
+      "platform": "GEN",
+      "game": "Sonic the Hedgehog 2",
+      "game_short": "Sonic 2",
+      "tempo": {
+        "source": "waveform-estimate",
+        "bpm": 168.0,
+        "method": "FFmpeg/libgme onset periodicity with independent same-song tempo reference; estimated",
+        "reference": "https://www.ninsheetmusic.org/download/pdf/2854"
+      }
+    },
+    {
+      "id": "1f-eXrPE",
+      "name": "03 - In the Bar.vgz",
+      "catalog_path": "Sega Genesis/Streets of Rage 2/03 - In the Bar.vgz",
+      "source": "https://gifx.co/music/Sega%20Genesis/Streets%20of%20Rage%202/03%20-%20In%20the%20Bar.vgz",
+      "expected_bytes": 90032,
+      "charts": [
+        {
+          "chart": "Most favorited",
+          "rank": 35
+        }
+      ],
+      "file": "vgz/GEN - Streets Rage 2 - 03 In the Bar - BPM ND.vgz",
+      "page": "https://chiptune.app/?play=1f-eXrPE",
+      "status": "verified",
+      "bytes": 90032,
+      "sha256": "98d8e8d626faed47db9235dc17c84fb73b15edc6aac4c9253128d8a619397eeb",
+      "original_file": "vgz/03 - In the Bar.vgz",
+      "platform": "GEN",
+      "game": "Streets of Rage 2",
+      "game_short": "Streets Rage 2",
+      "tempo": {
+        "source": "unknown"
+      }
+    },
+    {
+      "id": "ASXG0HDz",
+      "name": "27 - Final Boss (Big Arms).vgz",
+      "catalog_path": "Sega Genesis/Sonic the Hedgehog 3/27 - Final Boss (Big Arms).vgz",
+      "source": "https://gifx.co/music/Sega%20Genesis/Sonic%20the%20Hedgehog%203/27%20-%20Final%20Boss%20(Big%20Arms).vgz",
+      "expected_bytes": 42211,
+      "charts": [
+        {
+          "chart": "Most favorited",
+          "rank": 36
+        }
+      ],
+      "file": "vgz/GEN - Sonic 3 - 27 Final Boss - BPM ND.vgz",
+      "page": "https://chiptune.app/?play=ASXG0HDz",
+      "status": "verified",
+      "bytes": 42211,
+      "sha256": "81e066e173ca3cd9f7dc0c7fb17d0f2cddbee96996ad1d2be6b99c947d100036",
+      "original_file": "vgz/27 - Final Boss (Big Arms).vgz",
+      "platform": "GEN",
+      "game": "Sonic the Hedgehog 3",
+      "game_short": "Sonic 3",
+      "tempo": {
+        "source": "unknown"
+      }
+    },
+    {
+      "id": "m5hA60G7",
+      "name": "rollingdownthestreet.xm",
+      "catalog_path": "Contemporary/fearofdark/rollingdownthestreet.xm",
+      "source": "https://gifx.co/music/Contemporary/fearofdark/rollingdownthestreet.xm",
+      "expected_bytes": 392942,
+      "charts": [
+        {
+          "chart": "Most favorited",
+          "rank": 37
+        }
+      ],
+      "file": "xm/TRK - Down the Street.xm",
+      "page": "https://chiptune.app/?play=m5hA60G7",
+      "status": "verified",
+      "bytes": 392942,
+      "sha256": "d9893d564f84262a8aa51cd4046d8f6beaeefb56f533962cdaa42e8bfeef7ce4",
+      "original_file": "xm/rollingdownthestreet.xm",
+      "platform": "TRK",
+      "game": "rollingdownthestreet",
+      "game_short": "Down the Street",
+      "tempo": {
+        "source": "libxmp-live"
+      }
+    },
+    {
+      "id": "cqRc4bgv",
+      "name": "11 - Slow Moon.vgz",
+      "catalog_path": "Sega Genesis/Streets of Rage 2/11 - Slow Moon.vgz",
+      "source": "https://gifx.co/music/Sega%20Genesis/Streets%20of%20Rage%202/11%20-%20Slow%20Moon.vgz",
+      "expected_bytes": 101729,
+      "charts": [
+        {
+          "chart": "Most favorited",
+          "rank": 38
+        }
+      ],
+      "file": "vgz/GEN - Streets Rage 2 - 11 Slow Moon - BPM ND.vgz",
+      "page": "https://chiptune.app/?play=cqRc4bgv",
+      "status": "verified",
+      "bytes": 101729,
+      "sha256": "0e2dfc4b63e5ff0f31445a7a521d0fabf535e3b87269524a27e7046700b56f81",
+      "original_file": "vgz/11 - Slow Moon.vgz",
+      "platform": "GEN",
+      "game": "Streets of Rage 2",
+      "game_short": "Streets Rage 2",
+      "tempo": {
+        "source": "unknown"
+      }
+    },
+    {
+      "id": "YnnDBzTL",
+      "name": "113 Athletic.spc",
+      "catalog_path": "Nintendo SNES/Super Mario World 2 - Yoshi's Island/113 Athletic.spc",
+      "source": "https://gifx.co/music/Nintendo%20SNES/Super%20Mario%20World%202%20-%20Yoshi's%20Island/113%20Athletic.spc",
+      "expected_bytes": 66164,
+      "charts": [
+        {
+          "chart": "Most favorited",
+          "rank": 39
+        }
+      ],
+      "file": "spc/SNS - Yoshi's Island - 113 Athletic - BPM ND.spc",
+      "page": "https://chiptune.app/?play=YnnDBzTL",
+      "status": "verified",
+      "bytes": 66164,
+      "sha256": "f61ab6f8d1655d6628161ab4adbbcc68452e82b70f44de4b59fd1c1f10877d8e",
+      "original_file": "spc/113 Athletic.spc",
+      "platform": "SNS",
+      "game": "Super Mario World 2 - Yoshi's Island",
+      "game_short": "Yoshi's Island",
+      "tempo": {
+        "source": "unknown"
+      }
+    },
+    {
+      "id": "TZw-bDkS",
+      "name": "06 - Flying Battery Zone Act 2.vgz",
+      "catalog_path": "Sega Genesis/Sonic & Knuckles/06 - Flying Battery Zone Act 2.vgz",
+      "source": "https://gifx.co/music/Sega%20Genesis/Sonic%20%26%20Knuckles/06%20-%20Flying%20Battery%20Zone%20Act%202.vgz",
+      "expected_bytes": 39916,
+      "charts": [
+        {
+          "chart": "Most favorited",
+          "rank": 40
+        }
+      ],
+      "file": "vgz/GEN - Sonic & Knuckles - 06 Flying Battery 2 - BPM ND.vgz",
+      "page": "https://chiptune.app/?play=TZw-bDkS",
+      "status": "verified",
+      "bytes": 39916,
+      "sha256": "12b8ba9dfe58e3d0c03950678ef364c63844dbff0ed5c654110d05a01eb94492",
+      "original_file": "vgz/06 - Flying Battery Zone Act 2.vgz",
+      "platform": "GEN",
+      "game": "Sonic & Knuckles",
+      "game_short": "Sonic & Knuckles",
+      "tempo": {
+        "source": "unknown"
+      }
+    },
+    {
+      "id": "VneYTV5d",
+      "name": "042 Sanctuary Guardian.spc",
+      "catalog_path": "Nintendo SNES/EarthBound/042 Sanctuary Guardian.spc",
+      "source": "https://gifx.co/music/Nintendo%20SNES/EarthBound/042%20Sanctuary%20Guardian.spc",
+      "expected_bytes": 66252,
+      "charts": [
+        {
+          "chart": "Most favorited",
+          "rank": 43
+        }
+      ],
+      "file": "spc/SNS - EarthBound - 042 Sanctuary Guardia - BPM ND.spc",
+      "page": "https://chiptune.app/?play=VneYTV5d",
+      "status": "verified",
+      "bytes": 66252,
+      "sha256": "4cb0654a1d7beb1abb9393d742a9e1519db5df8cf9ab4ca9da3e627e9b6898bd",
+      "original_file": "spc/042 Sanctuary Guardian.spc",
+      "platform": "SNS",
+      "game": "EarthBound",
+      "game_short": "EarthBound",
+      "tempo": {
+        "source": "unknown"
+      }
+    },
+    {
+      "id": "KJDaUVTT",
+      "name": "09 - Carnival Night Zone Act 1.vgz",
+      "catalog_path": "Sega Genesis/Sonic the Hedgehog 3/09 - Carnival Night Zone Act 1.vgz",
+      "source": "https://gifx.co/music/Sega%20Genesis/Sonic%20the%20Hedgehog%203/09%20-%20Carnival%20Night%20Zone%20Act%201.vgz",
+      "expected_bytes": 67982,
+      "charts": [
+        {
+          "chart": "Most favorited",
+          "rank": 45
+        }
+      ],
+      "file": "vgz/GEN - Sonic 3 - 09 Carnival Night 1 - BPM ND.vgz",
+      "page": "https://chiptune.app/?play=KJDaUVTT",
+      "status": "verified",
+      "bytes": 67982,
+      "sha256": "7d7d61994552531538e9621aaf33c51976fd3f1c5034fc96ef26f5ac0893f84a",
+      "original_file": "vgz/09 - Carnival Night Zone Act 1.vgz",
+      "platform": "GEN",
+      "game": "Sonic the Hedgehog 3",
+      "game_short": "Sonic 3",
+      "tempo": {
+        "source": "unknown"
+      }
+    },
+    {
+      "id": "GkafdInU",
+      "name": "09 - Under Logic.vgz",
+      "catalog_path": "Sega Genesis/Streets of Rage 2/09 - Under Logic.vgz",
+      "source": "https://gifx.co/music/Sega%20Genesis/Streets%20of%20Rage%202/09%20-%20Under%20Logic.vgz",
+      "expected_bytes": 119449,
+      "charts": [
+        {
+          "chart": "Most favorited",
+          "rank": 46
+        }
+      ],
+      "file": "vgz/GEN - Streets Rage 2 - 09 Under Logic - BPM ND.vgz",
+      "page": "https://chiptune.app/?play=GkafdInU",
+      "status": "verified",
+      "bytes": 119449,
+      "sha256": "325f246b76fb6c67be0bcf07629e287d063a88ce1aceccc1360527307c4bcb6e",
+      "original_file": "vgz/09 - Under Logic.vgz",
+      "platform": "GEN",
+      "game": "Streets of Rage 2",
+      "game_short": "Streets Rage 2",
+      "tempo": {
+        "source": "unknown"
+      }
+    },
+    {
+      "id": "06eZVuWX",
+      "name": "01 Theme.spc",
+      "catalog_path": "Nintendo SNES/Donkey Kong Country/01 Theme.spc",
+      "source": "https://gifx.co/music/Nintendo%20SNES/Donkey%20Kong%20Country/01%20Theme.spc",
+      "expected_bytes": 66096,
+      "charts": [
+        {
+          "chart": "Most favorited",
+          "rank": 47
+        }
+      ],
+      "file": "spc/SNS - DK Country - 01 Theme - BPM ND.spc",
+      "page": "https://chiptune.app/?play=06eZVuWX",
+      "status": "verified",
+      "bytes": 66096,
+      "sha256": "fc984b5524a322a4c50897b3361a3431bb1cedcabd989c022c06ed0e434459d6",
+      "original_file": "spc/01 Theme.spc",
+      "platform": "SNS",
+      "game": "Donkey Kong Country",
+      "game_short": "DK Country",
+      "tempo": {
+        "source": "unknown"
+      }
+    },
+    {
+      "id": "wXiQbS-O",
+      "name": "03 Bloodlines.spc",
+      "catalog_path": "Nintendo SNES/Castlevania - Dracula X  [Castlevania - Vampire's Kiss]/03 Bloodlines.spc",
+      "source": "https://gifx.co/music/Nintendo%20SNES/Castlevania%20-%20Dracula%20X%20%20%5BCastlevania%20-%20Vampire's%20Kiss%5D/03%20Bloodlines.spc",
+      "expected_bytes": 66152,
+      "charts": [
+        {
+          "chart": "Most favorited",
+          "rank": 48
+        }
+      ],
+      "file": "spc/SNS - Dracula X - BPM ND.spc",
+      "page": "https://chiptune.app/?play=wXiQbS-O",
+      "status": "verified",
+      "bytes": 66152,
+      "sha256": "2969d28a2b0ca8f4ce5abc88e910db8d366e39584d9c7e19607360c1039a2520",
+      "original_file": "spc/03 Bloodlines.spc",
+      "platform": "SNS",
+      "game": "Castlevania - Dracula X  [Castlevania - Vampire's Kiss]",
+      "game_short": "Dracula X",
+      "tempo": {
+        "source": "unknown"
+      }
+    },
+    {
+      "id": "m7JDGrHS",
+      "name": "09 Creative Exercise.spc",
+      "catalog_path": "Nintendo SNES/Mario Paint/09 Creative Exercise.spc",
+      "source": "https://gifx.co/music/Nintendo%20SNES/Mario%20Paint/09%20Creative%20Exercise.spc",
+      "expected_bytes": 66144,
+      "charts": [
+        {
+          "chart": "Most favorited",
+          "rank": 49
+        }
+      ],
+      "file": "spc/SNS - Mario Paint - BPM ND.spc",
+      "page": "https://chiptune.app/?play=m7JDGrHS",
+      "status": "verified",
+      "bytes": 66144,
+      "sha256": "599c5396d17a77e5fd072500141f327fa578595e990d6c0c127296a3969a76d2",
+      "original_file": "spc/09 Creative Exercise.spc",
+      "platform": "SNS",
+      "game": "Mario Paint",
+      "game_short": "Mario Paint",
+      "tempo": {
+        "source": "unknown"
+      }
+    },
+    {
+      "id": "fuYbEIDf",
+      "name": "03 DK Island Swing.spc",
+      "catalog_path": "Nintendo SNES/Donkey Kong Country/03 DK Island Swing.spc",
+      "source": "https://gifx.co/music/Nintendo%20SNES/Donkey%20Kong%20Country/03%20DK%20Island%20Swing.spc",
+      "expected_bytes": 66096,
+      "charts": [
+        {
+          "chart": "Most favorited",
+          "rank": 50
+        }
+      ],
+      "file": "spc/SNS - DK Country - 03 DK Island Swing - BPM ND.spc",
+      "page": "https://chiptune.app/?play=fuYbEIDf",
+      "status": "verified",
+      "bytes": 66096,
+      "sha256": "a72c318741880260a58cc4ecbc00651a4366987697eaa243f753141f1b327c64",
+      "original_file": "spc/03 DK Island Swing.spc",
+      "platform": "SNS",
+      "game": "Donkey Kong Country",
+      "game_short": "DK Country",
+      "tempo": {
+        "source": "unknown"
+      }
+    },
+    {
+      "id": "bvq4ex6i",
+      "name": "04 Fillmoa.spc",
+      "catalog_path": "Nintendo SNES/ActRaiser/04 Fillmoa.spc",
+      "source": "https://gifx.co/music/Nintendo%20SNES/ActRaiser/04%20Fillmoa.spc",
+      "expected_bytes": 66148,
+      "charts": [
+        {
+          "chart": "Most favorited",
+          "rank": 52
+        }
+      ],
+      "file": "spc/SNS - ActRaiser - BPM ND.spc",
+      "page": "https://chiptune.app/?play=bvq4ex6i",
+      "status": "verified",
+      "bytes": 66148,
+      "sha256": "b815b0c4e4febea9aafc3335e0f8e8df38f80108bd2bc41d302d97f3fb8c8457",
+      "original_file": "spc/04 Fillmoa.spc",
+      "platform": "SNS",
+      "game": "ActRaiser",
+      "game_short": "ActRaiser",
+      "tempo": {
+        "source": "unknown"
+      }
+    },
+    {
+      "id": "NBUJArm7",
+      "name": "12 Secret of the Forest.spc",
+      "catalog_path": "Nintendo SNES/Chrono Trigger/12 Secret of the Forest.spc",
+      "source": "https://gifx.co/music/Nintendo%20SNES/Chrono%20Trigger/12%20Secret%20of%20the%20Forest.spc",
+      "expected_bytes": 66088,
+      "charts": [
+        {
+          "chart": "Most favorited",
+          "rank": 53
+        }
+      ],
+      "file": "spc/SNS - Chrono Trigger - 12 Secret of the - BPM ND.spc",
+      "page": "https://chiptune.app/?play=NBUJArm7",
+      "status": "verified",
+      "bytes": 66088,
+      "sha256": "db01617cf6e6492231199cf24efafc3a376114e49bc27d8952291a01872b875d",
+      "original_file": "spc/12 Secret of the Forest.spc",
+      "platform": "SNS",
+      "game": "Chrono Trigger",
+      "game_short": "Chrono Trigger",
+      "tempo": {
+        "source": "unknown"
+      }
+    },
+    {
+      "id": "J3iu3HvP",
+      "name": "05 - Toxic Caves.vgz",
+      "catalog_path": "Sega Genesis/Sonic the Hedgehog Spinball/05 - Toxic Caves.vgz",
+      "source": "https://gifx.co/music/Sega%20Genesis/Sonic%20the%20Hedgehog%20Spinball/05%20-%20Toxic%20Caves.vgz",
+      "expected_bytes": 86294,
+      "charts": [
+        {
+          "chart": "Most favorited",
+          "rank": 54
+        }
+      ],
+      "file": "vgz/GEN - Sonic Spinball - BPM ND.vgz",
+      "page": "https://chiptune.app/?play=J3iu3HvP",
+      "status": "verified",
+      "bytes": 86294,
+      "sha256": "4e24b4025128fd2d913f154f1876cef1ee00618eaf75f7b6e9c5bdcd5e33df76",
+      "original_file": "vgz/05 - Toxic Caves.vgz",
+      "platform": "GEN",
+      "game": "Sonic the Hedgehog Spinball",
+      "game_short": "Sonic Spinball",
+      "tempo": {
+        "source": "unknown"
+      }
+    },
+    {
+      "id": "CWFGcMT_",
+      "name": "09 - Lava Reef Zone Act 1.vgz",
+      "catalog_path": "Sega Genesis/Sonic & Knuckles/09 - Lava Reef Zone Act 1.vgz",
+      "source": "https://gifx.co/music/Sega%20Genesis/Sonic%20%26%20Knuckles/09%20-%20Lava%20Reef%20Zone%20Act%201.vgz",
+      "expected_bytes": 42263,
+      "charts": [
+        {
+          "chart": "Most favorited",
+          "rank": 55
+        }
+      ],
+      "file": "vgz/GEN - Sonic & Knuckles - 09 Lava Reef 1 - BPM ND.vgz",
+      "page": "https://chiptune.app/?play=CWFGcMT_",
+      "status": "verified",
+      "bytes": 42263,
+      "sha256": "eba77284cbe09f8d5f671a7eb31b0f4d1b603ba2a986ee868a67de0d5a12f4ee",
+      "original_file": "vgz/09 - Lava Reef Zone Act 1.vgz",
+      "platform": "GEN",
+      "game": "Sonic & Knuckles",
+      "game_short": "Sonic & Knuckles",
+      "tempo": {
+        "source": "unknown"
+      }
+    },
+    {
+      "id": "9cH8O5HI",
+      "name": "07 - Aquatic Ruin Zone.vgz",
+      "catalog_path": "Sega Genesis/Sonic the Hedgehog 2/07 - Aquatic Ruin Zone.vgz",
+      "source": "https://gifx.co/music/Sega%20Genesis/Sonic%20the%20Hedgehog%202/07%20-%20Aquatic%20Ruin%20Zone.vgz",
+      "expected_bytes": 43159,
+      "charts": [
+        {
+          "chart": "Most favorited",
+          "rank": 56
+        }
+      ],
+      "file": "vgz/GEN - Sonic 2 - 07 Aquatic Ruin Zone - BPM ND.vgz",
+      "page": "https://chiptune.app/?play=9cH8O5HI",
+      "status": "verified",
+      "bytes": 43159,
+      "sha256": "cdce362a3d0e2c2aca988b138880ba53958f3e49070cdedb098d24ddf11e3457",
+      "original_file": "vgz/07 - Aquatic Ruin Zone.vgz",
+      "platform": "GEN",
+      "game": "Sonic the Hedgehog 2",
+      "game_short": "Sonic 2",
+      "tempo": {
+        "source": "unknown"
+      }
+    },
+    {
+      "id": "e8VQJf2r",
+      "name": "25 - Miniboss.vgz",
+      "catalog_path": "Sega Genesis/Sonic the Hedgehog 3/25 - Miniboss.vgz",
+      "source": "https://gifx.co/music/Sega%20Genesis/Sonic%20the%20Hedgehog%203/25%20-%20Miniboss.vgz",
+      "expected_bytes": 65644,
+      "charts": [
+        {
+          "chart": "Most favorited",
+          "rank": 57
+        }
+      ],
+      "file": "vgz/GEN - Sonic 3 - 25 Miniboss - BPM ND.vgz",
+      "page": "https://chiptune.app/?play=e8VQJf2r",
+      "status": "verified",
+      "bytes": 65644,
+      "sha256": "af26989c280e3d2de31646bcf36fd9d271be362274533f4b7d746484e90612db",
+      "original_file": "vgz/25 - Miniboss.vgz",
+      "platform": "GEN",
+      "game": "Sonic the Hedgehog 3",
+      "game_short": "Sonic 3",
+      "tempo": {
+        "source": "unknown"
+      }
+    },
+    {
+      "id": "aaH9OGrx",
+      "name": "16 - Special Stage (Blue Spheres).vgz",
+      "catalog_path": "Sega Genesis/Sonic the Hedgehog 3/16 - Special Stage (Blue Spheres).vgz",
+      "source": "https://gifx.co/music/Sega%20Genesis/Sonic%20the%20Hedgehog%203/16%20-%20Special%20Stage%20(Blue%20Spheres).vgz",
+      "expected_bytes": 46491,
+      "charts": [
+        {
+          "chart": "Most favorited",
+          "rank": 58
+        }
+      ],
+      "file": "vgz/GEN - Sonic 3 - 16 Special Stage - BPM ND.vgz",
+      "page": "https://chiptune.app/?play=aaH9OGrx",
+      "status": "verified",
+      "bytes": 46491,
+      "sha256": "feaa93adc324ab4a7aa801bcbd60b9f4c994dd7f789f47df3bfc349ac4d0ace1",
+      "original_file": "vgz/16 - Special Stage (Blue Spheres).vgz",
+      "platform": "GEN",
+      "game": "Sonic the Hedgehog 3",
+      "game_short": "Sonic 3",
+      "tempo": {
+        "source": "unknown"
+      }
+    },
+    {
+      "id": "MNqT_AZm",
+      "name": "02 - Data Select.vgz",
+      "catalog_path": "Sega Genesis/Sonic the Hedgehog 3/02 - Data Select.vgz",
+      "source": "https://gifx.co/music/Sega%20Genesis/Sonic%20the%20Hedgehog%203/02%20-%20Data%20Select.vgz",
+      "expected_bytes": 55280,
+      "charts": [
+        {
+          "chart": "Most favorited",
+          "rank": 59
+        }
+      ],
+      "file": "vgz/GEN - Sonic 3 - 02 Data Select - BPM ND.vgz",
+      "page": "https://chiptune.app/?play=MNqT_AZm",
+      "status": "verified",
+      "bytes": 55280,
+      "sha256": "234c2008c0d1922b5dff5303e1fe7f498baa2a0d9752e61718f7cc693b035226",
+      "original_file": "vgz/02 - Data Select.vgz",
+      "platform": "GEN",
+      "game": "Sonic the Hedgehog 3",
+      "game_short": "Sonic 3",
+      "tempo": {
+        "source": "unknown"
+      }
+    },
+    {
+      "id": "GDA7Bmra",
+      "name": "05 Brinstar Overgrown with Vegetation Area.spc",
+      "catalog_path": "Nintendo SNES/Super Metroid/05 Brinstar Overgrown with Vegetation Area.spc",
+      "source": "https://gifx.co/music/Nintendo%20SNES/Super%20Metroid/05%20Brinstar%20Overgrown%20with%20Vegetation%20Area.spc",
+      "expected_bytes": 66192,
+      "charts": [
+        {
+          "chart": "Most favorited",
+          "rank": 60
+        }
+      ],
+      "file": "spc/SNS - Super Metroid - BPM ND.spc",
+      "page": "https://chiptune.app/?play=GDA7Bmra",
+      "status": "verified",
+      "bytes": 66192,
+      "sha256": "102db9fa7d563eedd14ec5c98dcacdcc03901131fa890f8bffe7ddbc4a0570db",
+      "original_file": "spc/05 Brinstar Overgrown with Vegetation Area.spc",
+      "platform": "SNS",
+      "game": "Super Metroid",
+      "game_short": "Super Metroid",
+      "tempo": {
+        "source": "unknown"
+      }
+    },
+    {
+      "id": "DJ0GFB70",
+      "name": "04 - Angel Island Zone Act 2.vgz",
+      "catalog_path": "Sega Genesis/Sonic the Hedgehog 3/04 - Angel Island Zone Act 2.vgz",
+      "source": "https://gifx.co/music/Sega%20Genesis/Sonic%20the%20Hedgehog%203/04%20-%20Angel%20Island%20Zone%20Act%202.vgz",
+      "expected_bytes": 81995,
+      "charts": [
+        {
+          "chart": "Most favorited",
+          "rank": 61
+        }
+      ],
+      "file": "vgz/GEN - Sonic 3 - 04 Angel Island 2 - BPM ND.vgz",
+      "page": "https://chiptune.app/?play=DJ0GFB70",
+      "status": "verified",
+      "bytes": 81995,
+      "sha256": "957c1f5f245cd95b3f8fcfe1118cbc184487a174b6a045c711687ce4c7014ab7",
+      "original_file": "vgz/04 - Angel Island Zone Act 2.vgz",
+      "platform": "GEN",
+      "game": "Sonic the Hedgehog 3",
+      "game_short": "Sonic 3",
+      "tempo": {
+        "source": "unknown"
+      }
+    },
+    {
+      "id": "97X4Niyf",
+      "name": "21 Rainbow Road.spc",
+      "catalog_path": "Nintendo SNES/Super Mario Kart/21 Rainbow Road.spc",
+      "source": "https://gifx.co/music/Nintendo%20SNES/Super%20Mario%20Kart/21%20Rainbow%20Road.spc",
+      "expected_bytes": 66323,
+      "charts": [
+        {
+          "chart": "Most favorited",
+          "rank": 64
+        }
+      ],
+      "file": "spc/SNS - Super Mario Kart - 21 Rainbow Road - ~146 BPM.spc",
+      "page": "https://chiptune.app/?play=97X4Niyf",
+      "status": "verified",
+      "bytes": 66323,
+      "sha256": "18107a208f7e35fbd199d77420d11d4419bb2cece396187e4582d67272de834d",
+      "original_file": "spc/21 Rainbow Road.spc",
+      "platform": "SNS",
+      "game": "Super Mario Kart",
+      "game_short": "Super Mario Kart",
+      "tempo": {
+        "source": "waveform-estimate",
+        "bpm": 146.5,
+        "method": "FFmpeg/libgme onset periodicity with independent same-song tempo reference; estimated",
+        "reference": "https://www.youtube.com/watch?v=XEccSll-tM8"
+      }
+    },
+    {
+      "id": "2CBJ91I5",
+      "name": "07 - Scrap Brain Zone.vgz",
+      "catalog_path": "Sega Genesis/Sonic the Hedgehog/07 - Scrap Brain Zone.vgz",
+      "source": "https://gifx.co/music/Sega%20Genesis/Sonic%20the%20Hedgehog/07%20-%20Scrap%20Brain%20Zone.vgz",
+      "expected_bytes": 53948,
+      "charts": [
+        {
+          "chart": "Most favorited",
+          "rank": 65
+        }
+      ],
+      "file": "vgz/GEN - Sonic 1 - 07 Scrap Brain Zone - BPM ND.vgz",
+      "page": "https://chiptune.app/?play=2CBJ91I5",
+      "status": "verified",
+      "bytes": 53948,
+      "sha256": "4d9e263145b1802210085f7c11d2cf0478b186d0c31f1c72a235f9c691b49034",
+      "original_file": "vgz/07 - Scrap Brain Zone.vgz",
+      "platform": "GEN",
+      "game": "Sonic the Hedgehog",
+      "game_short": "Sonic 1",
+      "tempo": {
+        "source": "unknown"
+      }
+    },
+    {
+      "id": "1uSLts3a",
+      "name": "031 Battle Against a Weird Opponent.spc",
+      "catalog_path": "Nintendo SNES/EarthBound/031 Battle Against a Weird Opponent.spc",
+      "source": "https://gifx.co/music/Nintendo%20SNES/EarthBound/031%20Battle%20Against%20a%20Weird%20Opponent.spc",
+      "expected_bytes": 66196,
+      "charts": [
+        {
+          "chart": "Most favorited",
+          "rank": 66
+        }
+      ],
+      "file": "spc/SNS - EarthBound - 031 Battle Against a - BPM ND.spc",
+      "page": "https://chiptune.app/?play=1uSLts3a",
+      "status": "verified",
+      "bytes": 66196,
+      "sha256": "22297aad4bc60a08d4193a71f2f9751a39b28aeedace561e57aaffc40023cae5",
+      "original_file": "spc/031 Battle Against a Weird Opponent.spc",
+      "platform": "SNS",
+      "game": "EarthBound",
+      "game_short": "EarthBound",
+      "tempo": {
+        "source": "unknown"
+      }
+    },
+    {
+      "id": "rQkTLq5p",
+      "name": "04 - Never Return Alive.vgz",
+      "catalog_path": "Sega Genesis/Streets of Rage 2/04 - Never Return Alive.vgz",
+      "source": "https://gifx.co/music/Sega%20Genesis/Streets%20of%20Rage%202/04%20-%20Never%20Return%20Alive.vgz",
+      "expected_bytes": 184552,
+      "charts": [
+        {
+          "chart": "Most favorited",
+          "rank": 67
+        }
+      ],
+      "file": "vgz/GEN - Streets Rage 2 - 04 Never Return Alive - BPM ND.vgz",
+      "page": "https://chiptune.app/?play=rQkTLq5p",
+      "status": "verified",
+      "bytes": 184552,
+      "sha256": "90f844580699ace00014d60701cead5b8e1f3cde38ae986cf1677a115dd1d989",
+      "original_file": "vgz/04 - Never Return Alive.vgz",
+      "platform": "GEN",
+      "game": "Streets of Rage 2",
+      "game_short": "Streets Rage 2",
+      "tempo": {
+        "source": "unknown"
+      }
+    },
+    {
+      "id": "bkHB-zAj",
+      "name": "12 - IceCap Zone Act 2.vgz",
+      "catalog_path": "Sega Genesis/Sonic the Hedgehog 3/12 - IceCap Zone Act 2.vgz",
+      "source": "https://gifx.co/music/Sega%20Genesis/Sonic%20the%20Hedgehog%203/12%20-%20IceCap%20Zone%20Act%202.vgz",
+      "expected_bytes": 79023,
+      "charts": [
+        {
+          "chart": "Most favorited",
+          "rank": 68
+        }
+      ],
+      "file": "vgz/GEN - Sonic 3 - 12 IceCap 2 - BPM ND.vgz",
+      "page": "https://chiptune.app/?play=bkHB-zAj",
+      "status": "verified",
+      "bytes": 79023,
+      "sha256": "a2d55877824293620fcbe60183bb6bf193444617a2fc3470b72fcb798e022496",
+      "original_file": "vgz/12 - IceCap Zone Act 2.vgz",
+      "platform": "GEN",
+      "game": "Sonic the Hedgehog 3",
+      "game_short": "Sonic 3",
+      "tempo": {
+        "source": "unknown"
+      }
+    },
+    {
+      "id": "_TrRu0cZ",
+      "name": "08 - Marble Garden Zone Act 2.vgz",
+      "catalog_path": "Sega Genesis/Sonic the Hedgehog 3/08 - Marble Garden Zone Act 2.vgz",
+      "source": "https://gifx.co/music/Sega%20Genesis/Sonic%20the%20Hedgehog%203/08%20-%20Marble%20Garden%20Zone%20Act%202.vgz",
+      "expected_bytes": 40498,
+      "charts": [
+        {
+          "chart": "Most favorited",
+          "rank": 69
+        }
+      ],
+      "file": "vgz/GEN - Sonic 3 - 08 Marble Garden 2 - BPM ND.vgz",
+      "page": "https://chiptune.app/?play=_TrRu0cZ",
+      "status": "verified",
+      "bytes": 40498,
+      "sha256": "a8a4a261cd62053bb3d4098066f69b012e1b84b5041f4da6646bff9f931219ee",
+      "original_file": "vgz/08 - Marble Garden Zone Act 2.vgz",
+      "platform": "GEN",
+      "game": "Sonic the Hedgehog 3",
+      "game_short": "Sonic 3",
+      "tempo": {
+        "source": "unknown"
+      }
+    },
+    {
+      "id": "VnF4B_M7",
+      "name": "42 Corridors of Time.spc",
+      "catalog_path": "Nintendo SNES/Chrono Trigger/42 Corridors of Time.spc",
+      "source": "https://gifx.co/music/Nintendo%20SNES/Chrono%20Trigger/42%20Corridors%20of%20Time.spc",
+      "expected_bytes": 66088,
+      "charts": [
+        {
+          "chart": "Most favorited",
+          "rank": 70
+        }
+      ],
+      "file": "spc/SNS - Chrono Trigger - 42 Corridors of Time - BPM ND.spc",
+      "page": "https://chiptune.app/?play=VnF4B_M7",
+      "status": "verified",
+      "bytes": 66088,
+      "sha256": "884a79a92dae9847dc9246f4c2c4f16bb324ffa073ab4a3dfe94c659b9128f47",
+      "original_file": "spc/42 Corridors of Time.spc",
+      "platform": "SNS",
+      "game": "Chrono Trigger",
+      "game_short": "Chrono Trigger",
+      "tempo": {
+        "source": "unknown"
+      }
+    },
+    {
+      "id": "QjqMJHwV",
+      "name": "16 - SOR Super Mix.vgz",
+      "catalog_path": "Sega Genesis/Streets of Rage 2/16 - SOR Super Mix.vgz",
+      "source": "https://gifx.co/music/Sega%20Genesis/Streets%20of%20Rage%202/16%20-%20SOR%20Super%20Mix.vgz",
+      "expected_bytes": 179215,
+      "charts": [
+        {
+          "chart": "Most favorited",
+          "rank": 71
+        }
+      ],
+      "file": "vgz/GEN - Streets Rage 2 - 16 SOR Super Mix - BPM ND.vgz",
+      "page": "https://chiptune.app/?play=QjqMJHwV",
+      "status": "verified",
+      "bytes": 179215,
+      "sha256": "14ce26d8783dd34824f8c83b7cd9c7573128e410c4cecf548612ee9937abe000",
+      "original_file": "vgz/16 - SOR Super Mix.vgz",
+      "platform": "GEN",
+      "game": "Streets of Rage 2",
+      "game_short": "Streets Rage 2",
+      "tempo": {
+        "source": "unknown"
+      }
+    },
+    {
+      "id": "5yQ5WCf9",
+      "name": "23 - Endless Mine.vgz",
+      "catalog_path": "Sega Genesis/Sonic the Hedgehog 3/23 - Endless Mine.vgz",
+      "source": "https://gifx.co/music/Sega%20Genesis/Sonic%20the%20Hedgehog%203/23%20-%20Endless%20Mine.vgz",
+      "expected_bytes": 39872,
+      "charts": [
+        {
+          "chart": "Most favorited",
+          "rank": 72
+        }
+      ],
+      "file": "vgz/GEN - Sonic 3 - 23 Endless Mine - BPM ND.vgz",
+      "page": "https://chiptune.app/?play=5yQ5WCf9",
+      "status": "verified",
+      "bytes": 39872,
+      "sha256": "227371da37720725cc710ce72e5e400226638e0c9668f08b31903adaf83f36c4",
+      "original_file": "vgz/23 - Endless Mine.vgz",
+      "platform": "GEN",
+      "game": "Sonic the Hedgehog 3",
+      "game_short": "Sonic 3",
+      "tempo": {
+        "source": "unknown"
+      }
+    },
+    {
+      "id": "zJyqiRkt",
+      "name": "05 - Main Theme.miniusf",
+      "catalog_path": "Nintendo 64/Super Mario 64 (1996)(Nintendo EAD)(Nintendo)/05 - Main Theme.miniusf",
+      "source": "https://gifx.co/music/Nintendo%2064/Super%20Mario%2064%20(1996)(Nintendo%20EAD)(Nintendo)/05%20-%20Main%20Theme.miniusf",
+      "expected_bytes": 215,
+      "charts": [
+        {
+          "chart": "Most favorited",
+          "rank": 73
+        }
+      ],
+      "file": "miniusf/N64 - Super Mario 64 - 05 Main Theme - BPM ND.miniusf",
+      "page": "https://chiptune.app/?play=zJyqiRkt",
+      "status": "verified",
+      "bytes": 215,
+      "sha256": "a659839df55b00d1a922066e6d3039839b92a6fc006ec13c79ada7f399c45c0d",
+      "dependencies": [
+        "miniusf/NUS-NSME-USA.usflib"
+      ],
+      "original_file": "miniusf/05 - Main Theme.miniusf",
+      "platform": "N64",
+      "game": "Super Mario 64",
+      "game_short": "Super Mario 64",
+      "tempo": {
+        "source": "unknown"
+      }
+    },
+    {
+      "id": "yRpOerEQ",
+      "name": "Duck Tales.nsfe",
+      "catalog_path": "Nintendo/Duck Tales/Duck Tales.nsfe",
+      "source": "https://gifx.co/music/Nintendo/Duck%20Tales/Duck%20Tales.nsfe",
+      "expected_bytes": 16735,
+      "charts": [
+        {
+          "chart": "Most favorited",
+          "rank": 74
+        }
+      ],
+      "file": "nsfe/NES - Duck Tales - BPM ND.nsfe",
+      "page": "https://chiptune.app/?play=yRpOerEQ",
+      "status": "verified",
+      "bytes": 16735,
+      "sha256": "90d912988b22242167aaea000f1865be673383c72e52690ede76ee9868f50c7f",
+      "original_file": "nsfe/Duck Tales.nsfe",
+      "platform": "NES",
+      "game": "Duck Tales",
+      "game_short": "Duck Tales",
+      "tempo": {
+        "source": "unknown"
+      }
+    },
+    {
+      "id": "lBJdQ83l",
+      "name": "07 Mario Circuit.spc",
+      "catalog_path": "Nintendo SNES/Super Mario Kart/07 Mario Circuit.spc",
+      "source": "https://gifx.co/music/Nintendo%20SNES/Super%20Mario%20Kart/07%20Mario%20Circuit.spc",
+      "expected_bytes": 66323,
+      "charts": [
+        {
+          "chart": "Most favorited",
+          "rank": 75
+        }
+      ],
+      "file": "spc/SNS - Super Mario Kart - 07 Mario Circuit - ~132 BPM.spc",
+      "page": "https://chiptune.app/?play=lBJdQ83l",
+      "status": "verified",
+      "bytes": 66323,
+      "sha256": "8e4d5d9686333115d34257ced00a87f4d8b46e2b378afa3b58bd94dcc81bd659",
+      "original_file": "spc/07 Mario Circuit.spc",
+      "platform": "SNS",
+      "game": "Super Mario Kart",
+      "game_short": "Super Mario Kart",
+      "tempo": {
+        "source": "waveform-estimate",
+        "bpm": 132.0,
+        "method": "FFmpeg/libgme onset periodicity with independent same-song tempo reference; estimated",
+        "reference": "https://noteblock.world/song/1Z9j7tkDNL"
+      }
+    },
+    {
+      "id": "jiN45tkz",
+      "name": "14 Spark Mandrill.spc",
+      "catalog_path": "Nintendo SNES/Mega Man X/14 Spark Mandrill.spc",
+      "source": "https://gifx.co/music/Nintendo%20SNES/Mega%20Man%20X/14%20Spark%20Mandrill.spc",
+      "expected_bytes": 66128,
+      "charts": [
+        {
+          "chart": "Most favorited",
+          "rank": 76
+        }
+      ],
+      "file": "spc/SNS - Mega Man X - BPM ND.spc",
+      "page": "https://chiptune.app/?play=jiN45tkz",
+      "status": "verified",
+      "bytes": 66128,
+      "sha256": "16ede7ad346fb3c7b25827d1ff6dbd4b36af177e75ff34576f86aa8198f29851",
+      "original_file": "spc/14 Spark Mandrill.spc",
+      "platform": "SNS",
+      "game": "Mega Man X",
+      "game_short": "Mega Man X",
+      "tempo": {
+        "source": "unknown"
+      }
+    },
+    {
+      "id": "iltb3QcC",
+      "name": "21 - Chrome Gadget.vgz",
+      "catalog_path": "Sega Genesis/Sonic the Hedgehog 3/21 - Chrome Gadget.vgz",
+      "source": "https://gifx.co/music/Sega%20Genesis/Sonic%20the%20Hedgehog%203/21%20-%20Chrome%20Gadget.vgz",
+      "expected_bytes": 59632,
+      "charts": [
+        {
+          "chart": "Most favorited",
+          "rank": 77
+        }
+      ],
+      "file": "vgz/GEN - Sonic 3 - 21 Chrome Gadget - BPM ND.vgz",
+      "page": "https://chiptune.app/?play=iltb3QcC",
+      "status": "verified",
+      "bytes": 59632,
+      "sha256": "abf270f5a73a3d3db5869f64c46fa3cc6294c7569eda3c14bf7a09f586f5a452",
+      "original_file": "vgz/21 - Chrome Gadget.vgz",
+      "platform": "GEN",
+      "game": "Sonic the Hedgehog 3",
+      "game_short": "Sonic 3",
+      "tempo": {
+        "source": "unknown"
+      }
+    },
+    {
+      "id": "fAoCSxsc",
+      "name": "28 - Foregone Destruction [Michiel van den Bos].it",
+      "catalog_path": "Game Mods/Unreal Tournament (PC∕DOS, 1999)/28 - Foregone Destruction [Michiel van den Bos].it",
+      "source": "https://gifx.co/music/Game%20Mods/Unreal%20Tournament%20(PC%E2%88%95DOS%2C%201999)/28%20-%20Foregone%20Destruction%20%5BMichiel%20van%20den%20Bos%5D.it",
+      "expected_bytes": 1992594,
+      "charts": [
+        {
+          "chart": "Most favorited",
+          "rank": 78
+        }
+      ],
+      "file": "it/DOS - Unreal Tourn.it",
+      "page": "https://chiptune.app/?play=fAoCSxsc",
+      "status": "verified",
+      "bytes": 1992594,
+      "sha256": "820e250cc9409c44144847c0f65a0d272586eda10639bc1b90d3c318b9c06b84",
+      "original_file": "it/28 - Foregone Destruction [Michiel van den Bos].it",
+      "platform": "DOS",
+      "game": "Unreal Tournament",
+      "game_short": "Unreal Tourn",
+      "tempo": {
+        "source": "libxmp-live"
+      }
+    },
+    {
+      "id": "O5B38MS3",
+      "name": "Castlevania [Akumajou Dracula] (1987-05)(Konami).nsf",
+      "catalog_path": "Nintendo/Castlevania/Castlevania [Akumajou Dracula] (1987-05)(Konami).nsf",
+      "source": "https://gifx.co/music/Nintendo/Castlevania/Castlevania%20%5BAkumajou%20Dracula%5D%20(1987-05)(Konami).nsf",
+      "expected_bytes": 15286,
+      "charts": [
+        {
+          "chart": "Most favorited",
+          "rank": 79
+        }
+      ],
+      "file": "nsf/NES - Castlevania - BPM ND.nsf",
+      "page": "https://chiptune.app/?play=O5B38MS3",
+      "status": "verified",
+      "bytes": 15286,
+      "sha256": "8c19627b789071c2d5142a3cf5162f9e5a34d8ee5ea93113bbc25231ea53b350",
+      "original_file": "nsf/Castlevania [Akumajou Dracula] (1987-05)(Konami).nsf",
+      "platform": "NES",
+      "game": "Castlevania",
+      "game_short": "Castlevania",
+      "tempo": {
+        "source": "unknown"
+      }
+    },
+    {
+      "id": "FWX0PuzN",
+      "name": "13 - Launch Base Zone Act 1.vgz",
+      "catalog_path": "Sega Genesis/Sonic the Hedgehog 3/13 - Launch Base Zone Act 1.vgz",
+      "source": "https://gifx.co/music/Sega%20Genesis/Sonic%20the%20Hedgehog%203/13%20-%20Launch%20Base%20Zone%20Act%201.vgz",
+      "expected_bytes": 74173,
+      "charts": [
+        {
+          "chart": "Most favorited",
+          "rank": 81
+        }
+      ],
+      "file": "vgz/GEN - Sonic 3 - 13 Launch Base 1 - BPM ND.vgz",
+      "page": "https://chiptune.app/?play=FWX0PuzN",
+      "status": "verified",
+      "bytes": 74173,
+      "sha256": "302641c0b4361726918348518729b7a2464020e4c9322fad5a54c5000c798b98",
+      "original_file": "vgz/13 - Launch Base Zone Act 1.vgz",
+      "platform": "GEN",
+      "game": "Sonic the Hedgehog 3",
+      "game_short": "Sonic 3",
+      "tempo": {
+        "source": "unknown"
+      }
+    },
+    {
+      "id": "E35gWCHv",
+      "name": "03 - Smooth Criminal.vgz",
+      "catalog_path": "Sega Genesis/Michael Jackson's Moonwalker/03 - Smooth Criminal.vgz",
+      "source": "https://gifx.co/music/Sega%20Genesis/Michael%20Jackson's%20Moonwalker/03%20-%20Smooth%20Criminal.vgz",
+      "expected_bytes": 47612,
+      "charts": [
+        {
+          "chart": "Most favorited",
+          "rank": 82
+        }
+      ],
+      "file": "vgz/GEN - Moonwalker - BPM ND.vgz",
+      "page": "https://chiptune.app/?play=E35gWCHv",
+      "status": "verified",
+      "bytes": 47612,
+      "sha256": "19b0204ab7917cdd911e686daa1e1a9d0e88562cdd9992c044348bc30194dd9d",
+      "original_file": "vgz/03 - Smooth Criminal.vgz",
+      "platform": "GEN",
+      "game": "Michael Jackson's Moonwalker",
+      "game_short": "Moonwalker",
+      "tempo": {
+        "source": "unknown"
+      }
+    },
+    {
+      "id": "5AdMGYzv",
+      "name": "11a Overworld.spc",
+      "catalog_path": "Nintendo SNES/Super Mario World/11a Overworld.spc",
+      "source": "https://gifx.co/music/Nintendo%20SNES/Super%20Mario%20World/11a%20Overworld.spc",
+      "expected_bytes": 66092,
+      "charts": [
+        {
+          "chart": "Most favorited",
+          "rank": 83
+        }
+      ],
+      "file": "spc/SNS - Mario World - BPM ND.spc",
+      "page": "https://chiptune.app/?play=5AdMGYzv",
+      "status": "verified",
+      "bytes": 66092,
+      "sha256": "a5c6ce4c8646ad8fea05d3dfa0afa832e46ac380f8696e1e924d374deeb33140",
+      "original_file": "spc/11a Overworld.spc",
+      "platform": "SNS",
+      "game": "Super Mario World",
+      "game_short": "Mario World",
+      "tempo": {
+        "source": "unknown"
+      }
+    },
+    {
+      "id": "2_qYFuHx",
+      "name": "17 Koopa Beach.spc",
+      "catalog_path": "Nintendo SNES/Super Mario Kart/17 Koopa Beach.spc",
+      "source": "https://gifx.co/music/Nintendo%20SNES/Super%20Mario%20Kart/17%20Koopa%20Beach.spc",
+      "expected_bytes": 66321,
+      "charts": [
+        {
+          "chart": "Most favorited",
+          "rank": 84
+        }
+      ],
+      "file": "spc/SNS - Super Mario Kart - 17 Koopa Beach - BPM ND.spc",
+      "page": "https://chiptune.app/?play=2_qYFuHx",
+      "status": "verified",
+      "bytes": 66321,
+      "sha256": "03f02c8bc7d0d7bf714b89658c087d3fe675ce1b1facba70d08ea89c32255dc7",
+      "original_file": "spc/17 Koopa Beach.spc",
+      "platform": "SNS",
+      "game": "Super Mario Kart",
+      "game_short": "Super Mario Kart",
+      "tempo": {
+        "source": "unknown"
+      }
+    },
+    {
+      "id": "wDzOL8ug",
+      "name": "05 - Kitchen Ace (And Taking Names) (E1M4).mid",
+      "catalog_path": "Game MIDI/Doom (PC∕DOS, 1993)/05 - Kitchen Ace (And Taking Names) (E1M4).mid",
+      "source": "https://gifx.co/music/Game%20MIDI/Doom%20(PC%E2%88%95DOS%2C%201993)/05%20-%20Kitchen%20Ace%20(And%20Taking%20Names)%20(E1M4).mid",
+      "expected_bytes": 19331,
+      "charts": [
+        {
+          "chart": "Most favorited",
+          "rank": 85
+        }
+      ],
+      "file": "mid/DOS - Doom - 05 Kitchen Ace.mid",
+      "page": "https://chiptune.app/?play=wDzOL8ug",
+      "status": "verified",
+      "bytes": 19331,
+      "sha256": "63fbc034839dbd249bb2f0e05c037bf4895b834916e79cfb11af8afdac1ad1c2",
+      "original_file": "mid/05 - Kitchen Ace (And Taking Names) (E1M4).mid",
+      "platform": "DOS",
+      "game": "Doom",
+      "game_short": "Doom",
+      "tempo": {
+        "source": "midi-set-tempo"
+      },
+      "bpm": {
+        "min": 94.99999208333399,
+        "max": 94.99999208333399
+      }
+    },
+    {
+      "id": "nLceJqmM",
+      "name": "09 - Violent Breathing.vgz",
+      "catalog_path": "Sega Genesis/Streets of Rage/09 - Violent Breathing.vgz",
+      "source": "https://gifx.co/music/Sega%20Genesis/Streets%20of%20Rage/09%20-%20Violent%20Breathing.vgz",
+      "expected_bytes": 51923,
+      "charts": [
+        {
+          "chart": "Most favorited",
+          "rank": 86
+        }
+      ],
+      "file": "vgz/GEN - Streets of Rage - 09 Violent Breathing - BPM ND.vgz",
+      "page": "https://chiptune.app/?play=nLceJqmM",
+      "status": "verified",
+      "bytes": 51923,
+      "sha256": "55d48b320ebbf3523fccf0248bb9d0323b01058e5c0371f27b7d5b3b3b2916b6",
+      "original_file": "vgz/09 - Violent Breathing.vgz",
+      "platform": "GEN",
+      "game": "Streets of Rage",
+      "game_short": "Streets of Rage",
+      "tempo": {
+        "source": "unknown"
+      }
+    },
+    {
+      "id": "mbI7PXfs",
+      "name": "06 Theme of Simon.spc",
+      "catalog_path": "Nintendo SNES/Super Castlevania IV/06 Theme of Simon.spc",
+      "source": "https://gifx.co/music/Nintendo%20SNES/Super%20Castlevania%20IV/06%20Theme%20of%20Simon.spc",
+      "expected_bytes": 66148,
+      "charts": [
+        {
+          "chart": "Most favorited",
+          "rank": 87
+        }
+      ],
+      "file": "spc/SNS - Castlevania IV - BPM ND.spc",
+      "page": "https://chiptune.app/?play=mbI7PXfs",
+      "status": "verified",
+      "bytes": 66148,
+      "sha256": "7033d6b7df926d5ab37ccd105311528063572bcec45a3f2b5b55693685f60e4b",
+      "original_file": "spc/06 Theme of Simon.spc",
+      "platform": "SNS",
+      "game": "Super Castlevania IV",
+      "game_short": "Castlevania IV",
+      "tempo": {
+        "source": "unknown"
+      }
+    },
+    {
+      "id": "bwNN6w1m",
+      "name": "11 - Sky Sanctuary Zone.vgz",
+      "catalog_path": "Sega Genesis/Sonic & Knuckles/11 - Sky Sanctuary Zone.vgz",
+      "source": "https://gifx.co/music/Sega%20Genesis/Sonic%20%26%20Knuckles/11%20-%20Sky%20Sanctuary%20Zone.vgz",
+      "expected_bytes": 46915,
+      "charts": [
+        {
+          "chart": "Most favorited",
+          "rank": 89
+        }
+      ],
+      "file": "vgz/GEN - Sonic & Knuckles - 11 Sky Sanctuary Zone - BPM ND.vgz",
+      "page": "https://chiptune.app/?play=bwNN6w1m",
+      "status": "verified",
+      "bytes": 46915,
+      "sha256": "bf64950e0b72680c5a61227b71cc14b70af482c6ef56f64b9b60ad65be9b7e39",
+      "original_file": "vgz/11 - Sky Sanctuary Zone.vgz",
+      "platform": "GEN",
+      "game": "Sonic & Knuckles",
+      "game_short": "Sonic & Knuckles",
+      "tempo": {
+        "source": "unknown"
+      }
+    },
+    {
+      "id": "RnxYtec-",
+      "name": "124 The Decisive Battle.spc",
+      "catalog_path": "Nintendo SNES/Final Fantasy VI/124 The Decisive Battle.spc",
+      "source": "https://gifx.co/music/Nintendo%20SNES/Final%20Fantasy%20VI/124%20The%20Decisive%20Battle.spc",
+      "expected_bytes": 66156,
+      "charts": [
+        {
+          "chart": "Most favorited",
+          "rank": 91
+        }
+      ],
+      "file": "spc/SNS - Final Fantasy VI - BPM ND.spc",
+      "page": "https://chiptune.app/?play=RnxYtec-",
+      "status": "verified",
+      "bytes": 66156,
+      "sha256": "e0313188a9cf3ffd98341b8ae62c3ff9a7dfff588eb18bb285b175920adbfd70",
+      "original_file": "spc/124 The Decisive Battle.spc",
+      "platform": "SNS",
+      "game": "Final Fantasy VI",
+      "game_short": "Final Fantasy VI",
+      "tempo": {
+        "source": "unknown"
+      }
+    },
+    {
+      "id": "7sBqOHSn",
+      "name": "Mega Man 3.nsfe",
+      "catalog_path": "Nintendo/Mega Man 3/Mega Man 3.nsfe",
+      "source": "https://gifx.co/music/Nintendo/Mega%20Man%203/Mega%20Man%203.nsfe",
+      "expected_bytes": 21470,
+      "charts": [
+        {
+          "chart": "Most favorited",
+          "rank": 93
+        }
+      ],
+      "file": "nsfe/NES - Mega Man 3 - BPM ND.nsfe",
+      "page": "https://chiptune.app/?play=7sBqOHSn",
+      "status": "verified",
+      "bytes": 21470,
+      "sha256": "c5b7f491b6a9227bd1b1d5f4da46f5a5dee19b7a9fb09f81384715011cc26656",
+      "original_file": "nsfe/Mega Man 3.nsfe",
+      "platform": "NES",
+      "game": "Mega Man 3",
+      "game_short": "Mega Man 3",
+      "tempo": {
+        "source": "unknown"
+      }
+    },
+    {
+      "id": "6xntASjL",
+      "name": "04 - Dilapidated Town.vgz",
+      "catalog_path": "Sega Genesis/Streets of Rage/04 - Dilapidated Town.vgz",
+      "source": "https://gifx.co/music/Sega%20Genesis/Streets%20of%20Rage/04%20-%20Dilapidated%20Town.vgz",
+      "expected_bytes": 67975,
+      "charts": [
+        {
+          "chart": "Most favorited",
+          "rank": 94
+        }
+      ],
+      "file": "vgz/GEN - Streets of Rage - 04 Dilapidated Town - BPM ND.vgz",
+      "page": "https://chiptune.app/?play=6xntASjL",
+      "status": "verified",
+      "bytes": 67975,
+      "sha256": "8ceb969c3bb8bfba63049398b61875990a845282b918324796ca050893d111c1",
+      "original_file": "vgz/04 - Dilapidated Town.vgz",
+      "platform": "GEN",
+      "game": "Streets of Rage",
+      "game_short": "Streets of Rage",
+      "tempo": {
+        "source": "unknown"
+      }
+    },
+    {
+      "id": "s_tensrh",
+      "name": "18 - Revenge of Mr. X.vgz",
+      "catalog_path": "Sega Genesis/Streets of Rage 2/18 - Revenge of Mr. X.vgz",
+      "source": "https://gifx.co/music/Sega%20Genesis/Streets%20of%20Rage%202/18%20-%20Revenge%20of%20Mr.%20X.vgz",
+      "expected_bytes": 89321,
+      "charts": [
+        {
+          "chart": "Most favorited",
+          "rank": 95
+        }
+      ],
+      "file": "vgz/GEN - Streets Rage 2 - 18 Revenge of Mr. X - BPM ND.vgz",
+      "page": "https://chiptune.app/?play=s_tensrh",
+      "status": "verified",
+      "bytes": 89321,
+      "sha256": "b3520cebad2087dfec7deb21e4ec0f3396ac23388a704e81c0c831415cde6b24",
+      "original_file": "vgz/18 - Revenge of Mr. X.vgz",
+      "platform": "GEN",
+      "game": "Streets of Rage 2",
+      "game_short": "Streets Rage 2",
+      "tempo": {
+        "source": "unknown"
+      }
+    },
+    {
+      "id": "Smztj2xO",
+      "name": "12 - Attack the Barbarian.vgz",
+      "catalog_path": "Sega Genesis/Streets of Rage/12 - Attack the Barbarian.vgz",
+      "source": "https://gifx.co/music/Sega%20Genesis/Streets%20of%20Rage/12%20-%20Attack%20the%20Barbarian.vgz",
+      "expected_bytes": 113649,
+      "charts": [
+        {
+          "chart": "Most favorited",
+          "rank": 96
+        }
+      ],
+      "file": "vgz/GEN - Streets of Rage - 12 Attack the Barbari - BPM ND.vgz",
+      "page": "https://chiptune.app/?play=Smztj2xO",
+      "status": "verified",
+      "bytes": 113649,
+      "sha256": "4414cd2eefeac2406dda2b73ddd64fbe974b1bbb5d247e1d19b9ebccd6dc921e",
+      "original_file": "vgz/12 - Attack the Barbarian.vgz",
+      "platform": "GEN",
+      "game": "Streets of Rage",
+      "game_short": "Streets of Rage",
+      "tempo": {
+        "source": "unknown"
+      }
+    },
+    {
+      "id": "J_8MY6op",
+      "name": "12 - Wave 131.vgz",
+      "catalog_path": "Sega Genesis/Streets of Rage 2/12 - Wave 131.vgz",
+      "source": "https://gifx.co/music/Sega%20Genesis/Streets%20of%20Rage%202/12%20-%20Wave%20131.vgz",
+      "expected_bytes": 215525,
+      "charts": [
+        {
+          "chart": "Most favorited",
+          "rank": 97
+        }
+      ],
+      "file": "vgz/GEN - Streets Rage 2 - 12 Wave 131 - BPM ND.vgz",
+      "page": "https://chiptune.app/?play=J_8MY6op",
+      "status": "verified",
+      "bytes": 215525,
+      "sha256": "876a33d6bf6119500ff33236b4248d82b17f23f0e8e3dd978219e215a1a1d172",
+      "original_file": "vgz/12 - Wave 131.vgz",
+      "platform": "GEN",
+      "game": "Streets of Rage 2",
+      "game_short": "Streets Rage 2",
+      "tempo": {
+        "source": "unknown"
+      }
+    },
+    {
+      "id": "GwoGUrbx",
+      "name": "Batman (1989-12-22)(Sunsoft).nsf",
+      "catalog_path": "Nintendo/Batman/Batman (1989-12-22)(Sunsoft).nsf",
+      "source": "https://gifx.co/music/Nintendo/Batman/Batman%20(1989-12-22)(Sunsoft).nsf",
+      "expected_bytes": 17792,
+      "charts": [
+        {
+          "chart": "Most favorited",
+          "rank": 98
+        }
+      ],
+      "file": "nsf/NES - Batman - BPM ND.nsf",
+      "page": "https://chiptune.app/?play=GwoGUrbx",
+      "status": "verified",
+      "bytes": 17792,
+      "sha256": "64a76d814b0546b9242fd866788f551b3f9f6645dae942168b0df6e08a11aaf2",
+      "original_file": "nsf/Batman (1989-12-22)(Sunsoft).nsf",
+      "platform": "NES",
+      "game": "Batman",
+      "game_short": "Batman",
+      "tempo": {
+        "source": "unknown"
+      }
+    },
+    {
+      "id": "mY0AJzXR",
+      "name": "19 - Azure Lake.vgz",
+      "catalog_path": "Sega Genesis/Sonic the Hedgehog 3/19 - Azure Lake.vgz",
+      "source": "https://gifx.co/music/Sega%20Genesis/Sonic%20the%20Hedgehog%203/19%20-%20Azure%20Lake.vgz",
+      "expected_bytes": 39656,
+      "charts": [
+        {
+          "chart": "Most favorited",
+          "rank": 99
+        }
+      ],
+      "file": "vgz/GEN - Sonic 3 - 19 Azure Lake - BPM ND.vgz",
+      "page": "https://chiptune.app/?play=mY0AJzXR",
+      "status": "verified",
+      "bytes": 39656,
+      "sha256": "7b73650098474b46372e242d2df72a4648b281bec628da17662c6d734333755d",
+      "original_file": "vgz/19 - Azure Lake.vgz",
+      "platform": "GEN",
+      "game": "Sonic the Hedgehog 3",
+      "game_short": "Sonic 3",
+      "tempo": {
+        "source": "unknown"
+      }
+    }
+  ],
+  "dependencies": [
+    {
+      "file": "miniusf/NUS-NSME-USA.usflib",
+      "source": "https://gifx.co/music/Nintendo%2064/Super%20Mario%2064%20(1996)(Nintendo%20EAD)(Nintendo)/NUS-NSME-USA.usflib",
+      "required_by": [
+        "gMF01W84",
+        "GJKK5QYE",
+        "zJyqiRkt"
+      ],
+      "bytes": 1228676,
+      "sha256": "e0504b90288e6afbe3109f6a14310ccd3d5d3f473301c3a9bff96b07d95cf95f",
+      "status": "verified"
+    }
+  ]
+}

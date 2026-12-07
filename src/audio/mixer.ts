@@ -59,6 +59,17 @@ export class Mixer {
         this.onEvent(e.data);
       };
     });
+    await this.loadSoundFont(`${import.meta.env.BASE_URL}soundfont/GXSCC_gm_033.sf2`);
+  }
+
+  /** Sends a SoundFont to the worklet; MIDI files loaded afterwards use it. */
+  async loadSoundFont(url: string): Promise<void> {
+    try {
+      const data = await (await fetch(url)).arrayBuffer();
+      this.node!.port.postMessage({ type: 'soundfont', deck: 0, data }, [data]);
+    } catch (err) {
+      console.warn('SoundFont not loaded', err);
+    }
   }
 
   /** Must be called from a user gesture on mobile browsers. */

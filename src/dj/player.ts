@@ -1,5 +1,6 @@
 import type { DeckId, DeckState, MixerCommand, MixerEvent, Quantize } from '../audio/protocol';
 import type { ModuleMeta } from '../audio/xmp-engine';
+import type { TempoRange } from '../library/midi-tempo';
 import { exitOrder, matchTempo, rowsPerSecond, secondsForRows, type TempoMatch } from './tempo';
 
 /** What the player needs from the audio side (the real Mixer, or a fake in tests). */
@@ -20,6 +21,7 @@ export interface Track {
   source: 'set' | 'local';
   /** File extension shown as a tag (MOD, XM, IT...). */
   ext: string;
+  bpm?: TempoRange;
   getData(): Promise<ArrayBuffer>;
 }
 

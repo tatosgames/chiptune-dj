@@ -1,0 +1,31 @@
+/**
+ * Icons from Tabler Icons 3.55.0 (https://tabler.io/icons), MIT License, Copyright (c) 2020-2026 Paweł Kuna.
+ * Only the icons the UI uses are vendored here; licence text in public/licenses/tabler-icons.txt.
+ */
+
+const OUTLINE = 'fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"';
+const FILLED = 'fill="currentColor"';
+
+const ICONS = {
+  play: [FILLED, '<path d="M6 4v16a1 1 0 0 0 1.524 .852l13 -8a1 1 0 0 0 0 -1.704l-13 -8a1 1 0 0 0 -1.524 .852z"/>'],  // filled/player-play
+  pause: [FILLED, '<path d="M9 4h-2a2 2 0 0 0 -2 2v12a2 2 0 0 0 2 2h2a2 2 0 0 0 2 -2v-12a2 2 0 0 0 -2 -2z"/><path d="M17 4h-2a2 2 0 0 0 -2 2v12a2 2 0 0 0 2 2h2a2 2 0 0 0 2 -2v-12a2 2 0 0 0 -2 -2z"/>'],  // filled/player-pause
+  prev: [FILLED, '<path d="M19.496 4.136l-12 7a1 1 0 0 0 0 1.728l12 7a1 1 0 0 0 1.504 -.864v-14a1 1 0 0 0 -1.504 -.864z"/><path d="M4 4a1 1 0 0 1 .993 .883l.007 .117v14a1 1 0 0 1 -1.993 .117l-.007 -.117v-14a1 1 0 0 1 1 -1z"/>'],  // filled/player-skip-back
+  next: [FILLED, '<path d="M3 5v14a1 1 0 0 0 1.504 .864l12 -7a1 1 0 0 0 0 -1.728l-12 -7a1 1 0 0 0 -1.504 .864z"/><path d="M20 4a1 1 0 0 1 .993 .883l.007 .117v14a1 1 0 0 1 -1.993 .117l-.007 -.117v-14a1 1 0 0 1 1 -1z"/>'],  // filled/player-skip-forward
+  patternBack: [OUTLINE, '<path d="M15 6l-6 6l6 6"/>'],  // outline/chevron-left
+  patternForward: [OUTLINE, '<path d="M9 6l6 6l-6 6"/>'],  // outline/chevron-right
+  loop: [OUTLINE, '<path d="M4 12v-3a3 3 0 0 1 3 -3h13m-3 -3l3 3l-3 3"/><path d="M20 12v3a3 3 0 0 1 -3 3h-13m3 3l-3 -3l3 -3"/>'],  // outline/repeat
+  solo: [OUTLINE, '<path d="M4 15a2 2 0 0 1 2 -2h1a2 2 0 0 1 2 2v3a2 2 0 0 1 -2 2h-1a2 2 0 0 1 -2 -2l0 -3"/><path d="M15 15a2 2 0 0 1 2 -2h1a2 2 0 0 1 2 2v3a2 2 0 0 1 -2 2h-1a2 2 0 0 1 -2 -2l0 -3"/><path d="M4 15v-3a8 8 0 0 1 16 0v3"/>'],  // outline/headphones
+  remove: [OUTLINE, '<path d="M18 6l-12 12"/><path d="M6 6l12 12"/>'],  // outline/x
+  add: [OUTLINE, '<path d="M12 5l0 14"/><path d="M5 12l14 0"/>'],  // outline/plus
+  autoDj: [OUTLINE, '<path d="M16 3.937a9 9 0 1 0 5 8.063"/><path d="M11 12a1 1 0 1 0 2 0a1 1 0 1 0 -2 0"/><path d="M19 4a1 1 0 1 0 2 0a1 1 0 1 0 -2 0"/><path d="M20 4l-3.5 10l-2.5 2"/>'],  // outline/vinyl
+} as const;
+
+export type IconName = keyof typeof ICONS;
+
+/** Returns an inline SVG icon (24x24 viewBox, sized by CSS, colour from currentColor), hidden from screen readers. */
+export function icon(name: IconName): SVGSVGElement {
+  const [attrs, body] = ICONS[name];
+  const t = document.createElement('template');
+  t.innerHTML = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" class="icon" aria-hidden="true" focusable="false" ${attrs}>${body}</svg>`;
+  return t.content.firstElementChild as SVGSVGElement;
+}

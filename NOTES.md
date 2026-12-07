@@ -24,6 +24,22 @@
 - Bundled set contains placeholder modules from the libxmp test suite; replace with Lucatronico's tracks.
 - Library stores whole files in IndexedDB; no size limit or storage-pressure handling yet.
 
+### Update 17:10 · visualizer replaces technical text
+- Removed format, channel count, BPM, order/pattern/row and time lines and the progress bar; the same data now drives the visualizer (see README). "Scream Tracker M.K." was the format detected by libxmp, not the artist.
+- Engine change: `xmp_glue.c` exports per-channel row events (note and instrument written in the row); the worklet emits a `row` event per deck, which the visualizer plays back at the audio output time.
+- Tested: 19/19 unit tests; headless Chrome mobile emulation run of play, mute/solo, jump, Auto DJ mix, screenshots checked. Not tested on a real phone.
+
+### Update 17:20 · MIDI support
+- MIDI files failed with "Formato non riconosciuto (libxmp -3)" because only the tracker engine existed. Added `MidiEngine` (spessasynth_core 4.4.15 + GXSCC SoundFont) behind a common `DeckEngine` interface; the worklet picks the engine from the file header (MThd or RIFF RMID).
+- Mapping: bars = orders, 16ths = rows, used MIDI channels = lanes. Jumps and loops apply right after the bar boundary (the MIDI sequencer jumps instantly). Mute also stops sounding notes; the SoundFont reverb tail fades in about 1.5 s.
+- Tests: 27/27 (8 new MIDI tests on a generated 3-channel file with a tempo change). Headless Chrome: a .mid added from disk plays (3 lanes, 120 BPM, square lead audible in the scope), mute, bar jump, Auto DJ mix from a MOD into the MIDI with tempo change to 150 BPM. Luca's own files (Quake II Rage, Scattle Knock Knock) were not available here: retry them on the device.
+- Worklet bundle grows to about 860 KB because spessasynth_core is included.
+
+### Update 17:30 · Icon pack
+- Replaced the Unicode glyphs (play, pause, prev/next, pattern jumps, loop, solo, remove, add, start gate, Auto DJ) with Tabler Icons 3.55.0 (MIT): 11 icons vendored as inline SVG in `src/ui/icons.ts`, licence in `public/licenses/tabler-icons.txt`. Icon-only buttons keep an Italian `aria-label`.
+- Pixel-style packs (pixelarticons, HackerNoon pixel icons) were checked first: neither has previous/next track icons.
+- Tested: tsc, 34/34 tests, headless Chrome 390x844 with two MIDI files and an IT file from `public/song/`, screenshots checked.
+
 ### Next
 1. Test on Luca's Android (Chrome), including screen lock and Media Session controls.
 2. MIDI engine (spessasynth_lib, GXSCC-FM GM 0.33 as default SoundFont) behind the same deck interface.

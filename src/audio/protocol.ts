@@ -12,6 +12,8 @@ export type Quantize = 'now' | 'row' | 'beat' | 'pattern';
 
 export type MixerCommand =
   | { type: 'load'; deck: DeckId; id: number; data: ArrayBuffer }
+  /** SoundFont (SF2/SF3/DLS) used by every MIDI deck loaded afterwards. */
+  | { type: 'soundfont'; deck: DeckId; data: ArrayBuffer }
   /** Starts the deck. With `syncTo`, it starts exactly when that deck crosses the next `quantize` boundary. */
   | { type: 'play'; deck: DeckId; syncTo?: DeckId; quantize?: Quantize }
   | { type: 'pause'; deck: DeckId }
@@ -38,6 +40,26 @@ export type MixerEvent =
   | { type: 'state'; deck: DeckId; state: DeckState }
   /** A deck started an order position at row 0. `contextTime` is when that row became audible. */
   | { type: 'pattern'; deck: DeckId; pos: number; contextTime: number }
+  /**
+   * A new row started on a deck. `notes` is a flat list of [channel, note, instrument, volume] for every note written
+   * in that row (note 1..120). Used by the visualizer; `contextTime` is when the row is rendered.
+   */
+  | {
+      type: 'row';
+      deck: DeckId;
+      pos: number;
+      row: number;
+      numRows: number;
+      length: number;
+      bpm: number;
+      speed: number;
+      tempoFactor: number;
+      channels: number;
+      /** true on a row boundary; false when the event only carries notes played between rows (MIDI). */
+      newRow: boolean;
+      notes: number[];
+      contextTime: number;
+    }
   /** A deck that waited for a sync boundary actually started. */
   | { type: 'started'; deck: DeckId; contextTime: number }
   /** The song reached its end and wrapped to its restart position. */

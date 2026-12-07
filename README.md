@@ -4,6 +4,8 @@ Mobile-first web player for 8/16-bit tracker music, with DJ controls: per-channe
 
 PRD and stack: Claude Doc "Lucatronico Chiptune DJ: PRD e stack tecnologico".
 
+[Song collection and reusable download prompt](doc/SONG-COLLECTION.md)
+
 ## Run
 
 ```bash
@@ -32,6 +34,23 @@ GitHub Actions runs the tests, builds the PWA and deploys `dist/` on pushes to `
 | Auto DJ | Preloads the next track and mixes it in near the end of the current one |
 | + File | Adds files from the phone; they stay in the app (IndexedDB) |
 
+## Visualizer
+
+No technical text on screen: the tracker data is drawn instead (`src/ui/visualizer.ts`).
+
+| What you see | Data behind it |
+|---|---|
+| One vertical lane per channel, same order as the strips | Channel count |
+| Note glyphs (C#5) falling in their lane, with a faint hex trail | Notes written in each row, instrument and volume (hex), timed to the audio output latency |
+| Glyph colour | Instrument number |
+| Horizontal position inside the lane | Pitch |
+| Fall speed (two beats top to bottom) | Song tempo: BPM, speed and current tempo factor |
+| Background pulse, stronger with a new hue on row 0 | Beats (every 4 rows) and pattern starts |
+| Grey lane, grey glyphs | Muted channel (or not soloed) |
+| Amber glyphs over the live ones | Incoming track during an Auto DJ mix |
+| Bottom strip of segments, white playhead, amber tick | Order list, position inside the pattern, Auto DJ exit point |
+| Line behind the glyphs | Master output waveform |
+
 ## How it works
 
 ```
@@ -43,7 +62,8 @@ Mixer: gains, crossfade, limiter
   output 1 ─▶ gain B ─┴▶ master ─▶ limiter ─▶ analyser (scope) ─▶ speakers
 ```
 
-- **Engine:** [libxmp](https://github.com/libxmp/libxmp) 4.7.4 compiled to WebAssembly with wasi-sdk 25 (`native/build.sh`, wrapper in `native/xmp_glue.c`). Plays MOD, XM, S3M, IT and about 90 other tracker formats; ProWizard-packed Amiga formats included, archive depackers disabled.
+- **MIDI engine:** [spessasynth_core](https://github.com/spessasus/spessasynth_core) 4.4.15 running inside the same worklet, with the GXSCC-FM GM 0.33 SoundFont (`public/soundfont/`). A MIDI file is shown like a module: bars are orders, 16th notes are rows (16 per bar, 4/4 assumed), used MIDI channels are lanes and strips. Mute, solo, bar jumps, bar loop, tempo match and Auto DJ work the same way.
+- **Tracker engine:** [libxmp](https://github.com/libxmp/libxmp) 4.7.4 compiled to WebAssembly with wasi-sdk 25 (`native/build.sh`, wrapper in `native/xmp_glue.c`). Plays MOD, XM, S3M, IT and about 90 other tracker formats; ProWizard-packed Amiga formats included, archive depackers disabled.
 - **Both decks in one worklet:** sync between decks is sample-accurate. The worklet renders in 32-frame slices and checks the tracker position between slices.
 - **Quantized actions:** jumps and loops are applied on the *last tick* of the row, beat or pattern, so the next row heard is already the new one (verified in `tests/engine.test.ts`).
 - **Auto DJ** (`src/dj/player.ts`):
@@ -71,7 +91,8 @@ native/xmp_glue.c     C wrapper exported to JS (dj_* functions)
 native/build.sh       wasi-sdk build of public/xmp.wasm
 public/xmp.wasm       prebuilt engine (626 KB)
 public/set/           bundled set manifest and any redistributable modules
-src/audio/            WASI shim, engine binding, AudioWorklet, mixer, message protocol
+src/audio/            WASI shim, libxmp binding, MIDI engine, deck interface, AudioWorklet, mixer, protocol
+public/soundfont/     GXSCC-FM GM 0.33 SoundFont used for MIDI
 src/dj/               tempo math, Player (playlist, mute/solo, jumps, Auto DJ)
 src/library/          bundled set + local files in IndexedDB
 src/ui/view.ts        plain DOM UI (no framework)

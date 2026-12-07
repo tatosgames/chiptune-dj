@@ -9,9 +9,9 @@ export default defineConfig({
   plugins: [
     VitePWA({
       registerType: 'autoUpdate',
-      includeAssets: ['xmp.wasm', 'set/*'],
+      includeAssets: ['xmp.wasm', 'set/*', 'soundfont/*'],
       workbox: {
-        globPatterns: ['**/*.{js,css,html,wasm,json,mod,xm,s3m,it}'],
+        globPatterns: ['**/*.{js,css,html,wasm,json,mod,xm,s3m,it,mid,sf2}'],
         maximumFileSizeToCacheInBytes: 4 * 1024 * 1024,
       },
       manifest: {

@@ -1,3 +1,4 @@
+import type { DeckEngine } from './deck-engine';
 import { createWasiImports } from './wasi-shim';
 
 /** Raw exports of xmp.wasm (see native/xmp_glue.c). Pointers are numbers. */
@@ -30,6 +31,10 @@ export interface ChannelState {
   volume: number;
   note: number;
   instrument: number;
+  /** Note written in the current row (1..120), 0 if none, above 120 for key off / cut / fade. */
+  eventNote: number;
+  /** Instrument written in the current row, 0 if none. */
+  eventIns: number;
 }
 
 export interface FrameInfo {
@@ -62,7 +67,7 @@ export interface ModuleMeta {
 }
 
 const INFO_HEAD = 13;
-const INFO_PER_CH = 4;
+const INFO_PER_CH = 6;
 
 export const MAX_RENDER_FRAMES = 4096;
 
@@ -76,7 +81,9 @@ function readCString(mem: WebAssembly.Memory, ptr: number, max = 256): string {
 }
 
 /** One libxmp player instance (one deck). Each deck owns its own WASM instance and memory. */
-export class XmpEngine {
+export class XmpEngine implements DeckEngine {
+  readonly kind = 'tracker' as const;
+  readonly jumpBeforeBoundary = true;
   private ex: XmpExports;
   private deck: number;
   private loaded = false;
@@ -170,7 +177,7 @@ export class XmpEngine {
     const channel: ChannelState[] = [];
     for (let c = 0; c < channels; c++) {
       const o = INFO_HEAD + c * INFO_PER_CH;
-      channel.push({ volume: a[o], note: a[o + 1], instrument: a[o + 2] });
+      channel.push({ volume: a[o], note: a[o + 1], instrument: a[o + 2], eventNote: a[o + 4], eventIns: a[o + 5] });
     }
     return {
       pos: a[0],
@@ -188,6 +195,14 @@ export class XmpEngine {
       frame: a[12],
       channel,
     };
+  }
+
+  rowNotes(): number[] {
+    const notes: number[] = [];
+    this.info().channel.forEach((c, ch) => {
+      if (c.eventNote > 0 && c.eventNote <= 120) notes.push(ch, c.eventNote - 1, c.eventIns || c.instrument + 1, c.volume);
+    });
+    return notes;
   }
 
   setMute(ch: number, muted: boolean): void {

@@ -7,7 +7,7 @@
 
 #define MAX_FRAMES 4096
 #define INFO_HEAD 13
-#define INFO_PER_CH 4
+#define INFO_PER_CH 6
 
 typedef struct {
   xmp_context ctx;
@@ -78,7 +78,8 @@ EXPORT(dj_right) float *dj_right(Deck *d) { return d->right; }
 
 /* Fills and returns a flat int array:
    [pos, pattern, row, num_rows, speed, bpm, time_ms, total_ms, loop_count, channels, mod_len, restart, frame]
-   then per channel [volume, note, instrument, period_hi]. */
+   then per channel [volume, key, instrument, period_hi, event_note, event_ins]
+   (event_note: note written in the current row, 1..120, 0 = none, >120 = key off/cut/fade). */
 EXPORT(dj_info) int *dj_info(Deck *d) {
   struct xmp_frame_info fi;
   xmp_get_frame_info(d->ctx, &fi);
@@ -92,6 +93,7 @@ EXPORT(dj_info) int *dj_info(Deck *d) {
     struct xmp_channel_info *ci = &fi.channel_info[c];
     int *p = o + INFO_HEAD + c * INFO_PER_CH;
     p[0] = ci->volume; p[1] = ci->note; p[2] = ci->instrument; p[3] = (int)(ci->period >> 12);
+    p[4] = ci->event.note; p[5] = ci->event.ins;
   }
   return o;
 }

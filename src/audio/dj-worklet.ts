@@ -5,6 +5,9 @@
  * Output 0 = deck A, output 1 = deck B (stereo each); gain and crossfade live in the Web Audio graph.
  */
 import { XmpEngine } from './xmp-engine';
+import { MidiEngine } from './midi-engine';
+import { isMidi, type DeckEngine } from './deck-engine';
+import type { BasicSoundBank } from 'spessasynth_core';
 import type { DeckId, DeckState, MixerCommand, MixerEvent, Quantize } from './protocol';
 
 declare const sampleRate: number;
@@ -25,8 +28,12 @@ const H_POS = 0, H_ROW = 2, H_NUMROWS = 3, H_SPEED = 4, H_LOOP = 8, H_FRAME = 12
 interface PendingJump { order: number; quantize: Quantize }
 interface PendingStart { syncTo: DeckId; quantize: Quantize }
 
+let soundBank: BasicSoundBank | null = null;
+
 class Deck {
-  engine: XmpEngine | null = null;
+  /** Engine playing the loaded file (the deck's libxmp instance or a MIDI engine). */
+  engine: DeckEngine | null = null;
+  xmp: XmpEngine | null = null;
   playing = false;
   loaded = false;
   tempoFactor = 1;
@@ -66,8 +73,8 @@ class DjMixerProcessor extends AudioWorkletProcessor {
     };
     Promise.all([XmpEngine.create(module), XmpEngine.create(module)])
       .then(([a, b]) => {
-        this.decks[0].engine = a;
-        this.decks[1].engine = b;
+        this.decks[0].xmp = this.decks[0].engine = a;
+        this.decks[1].xmp = this.decks[1].engine = b;
         this.ready = true;
         this.emit({ type: 'ready' });
         for (const c of this.queue.splice(0)) this.handle(c);
@@ -81,12 +88,29 @@ class DjMixerProcessor extends AudioWorkletProcessor {
 
   private handle(cmd: MixerCommand) {
     const d = this.decks[cmd.deck];
-    const engine = d.engine!;
+    if (cmd.type === 'soundfont') {
+      try {
+        soundBank = MidiEngine.parseBank(cmd.data);
+      } catch (err) {
+        this.emit({ type: 'error', deck: cmd.deck, id: -1, message: `SoundFont: ${(err as Error).message}` });
+      }
+      return;
+    }
+    let engine = d.engine!;
     switch (cmd.type) {
       case 'load': {
         try {
           d.playing = false;
-          const meta = engine.load(new Uint8Array(cmd.data), sampleRate);
+          const bytes = new Uint8Array(cmd.data);
+          if (isMidi(bytes)) {
+            if (!soundBank) throw new Error('SoundFont non caricata');
+            const bank = soundBank;
+            engine = new MidiEngine(() => bank);
+          } else {
+            engine = d.xmp!;
+          }
+          d.engine = engine;
+          const meta = engine.load(bytes, sampleRate);
           d.loaded = true;
           d.tempoFactor = 1;
           d.loopPattern = false;
@@ -164,6 +188,7 @@ class DjMixerProcessor extends AudioWorkletProcessor {
   private applyEdges(id: DeckId) {
     const d = this.decks[id];
     const engine = d.engine!;
+    if (!engine.jumpBeforeBoundary) return;
     if (d.pendingJump && d.pendingJump.quantize !== 'now' && d.edge[d.pendingJump.quantize]) {
       engine.setPosition(d.pendingJump.order);
       if (d.loopPattern) d.loopOrder = d.pendingJump.order;
@@ -185,10 +210,24 @@ class DjMixerProcessor extends AudioWorkletProcessor {
       d.lastLoopCount = h[H_LOOP];
       this.emit({ type: 'ended', deck: id, contextTime: time });
     }
+    const engine = d.engine!;
+    if (!engine.jumpBeforeBoundary && newRow) {
+      // Instant-jump engines (MIDI): act right after the boundary was crossed.
+      if (d.pendingJump && d.pendingJump.quantize !== 'now' && crossed[d.pendingJump.quantize]) {
+        engine.setPosition(d.pendingJump.order);
+        if (d.loopPattern) d.loopOrder = d.pendingJump.order;
+        d.pendingJump = null;
+      } else if (d.loopPattern && d.loopOrder >= 0 && crossed.pattern && pos !== d.loopOrder) {
+        engine.setPosition(d.loopOrder);
+      }
+    }
     if (newRow) {
       d.lastPos = pos;
       d.lastRow = row;
     }
+    // Tracker notes are read only on row starts; MIDI notes can fall between rows, so they are flushed every slice.
+    const notes = newRow || engine.kind === 'midi' ? engine.rowNotes() : [];
+    if (newRow || notes.length) this.emitRow(id, time, newRow, notes);
     // The waiting deck begins its row 0 within one sub-chunk (< 1 ms) of our new row.
     const otherId: DeckId = id === 0 ? 1 : 0;
     const other = this.decks[otherId];
@@ -198,6 +237,15 @@ class DjMixerProcessor extends AudioWorkletProcessor {
       other.playing = true;
       this.emit({ type: 'started', deck: otherId, contextTime: time });
     }
+  }
+
+  private emitRow(id: DeckId, time: number, newRow: boolean, notes: number[]) {
+    const d = this.decks[id];
+    const h = d.engine!.head();
+    this.emit({
+      type: 'row', deck: id, pos: h[H_POS], row: h[H_ROW], numRows: h[H_NUMROWS], length: h[10],
+      bpm: h[5], speed: h[H_SPEED], tempoFactor: d.tempoFactor, channels: h[9], newRow, notes, contextTime: time,
+    });
   }
 
   process(_inputs: Float32Array[][], outputs: Float32Array[][]): boolean {

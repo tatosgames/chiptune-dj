@@ -3,12 +3,14 @@ import { Mixer } from './audio/mixer';
 import { Player, type Track } from './dj/player';
 import { Library } from './library/library';
 import { View } from './ui/view';
+import { icon } from './ui/icons';
 
 const app = document.getElementById('app')!;
 const gate = document.createElement('div');
 gate.className = 'gate';
 const startBtn = document.createElement('button');
-startBtn.textContent = '▶';
+startBtn.className = 'icon-btn';
+startBtn.append(icon('play'));
 startBtn.setAttribute('aria-label', 'Avvia');
 startBtn.disabled = true;
 gate.append(startBtn);
@@ -76,7 +78,7 @@ startBtn.onclick = async () => {
     setupMediaSession();
     startBtn.disabled = false;
   } catch (err) {
-    startBtn.textContent = '✕';
+    startBtn.replaceChildren(icon('remove'));
     view.update();
     console.error(err);
     const msg = document.createElement('div');
