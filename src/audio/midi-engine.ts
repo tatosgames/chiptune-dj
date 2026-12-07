@@ -2,6 +2,7 @@ import { BasicMIDI, SoundBankLoader, SpessaSynthProcessor, SpessaSynthSequencer,
 import { midiHeaderOffset, type DeckEngine } from './deck-engine';
 import { AppError } from '../errors';
 import { finishAnalysis, type RawStep, type TrackAnalysis } from '../dj/analysis';
+import { PitchHistogram } from '../dj/key';
 import type { FrameInfo, ModuleMeta } from './xmp-engine';
 import { MAX_RENDER_FRAMES } from './xmp-engine';
 
@@ -233,12 +234,26 @@ export class MidiEngine implements DeckEngine {
     const midi = this.midi;
     const barTicks = this.rowTicks * ROWS_PER_BAR;
     const bars = Array.from({ length: this.lengthBars }, () => ({ notes: 0, lanes: new Set<number>(), first: -1, last: -1 }));
+    // Key: every pitched note weighted by its length (note-on to note-off, at most a bar); channel 10 is drums.
+    const histogram = new PitchHistogram();
     if (midi) {
       for (const track of midi.tracks) {
         const offset = midi.portChannelOffsetMap[track.port] ?? 0;
+        const held = new Map<number, number>();
         for (const ev of track.events) {
           const status = ev.statusByte as number;
-          if ((status & 0xf0) !== 0x90 || !ev.data || ev.data[1] === 0) continue;
+          const kind = status & 0xf0;
+          const channel = status & 0x0f;
+          if ((kind === 0x80 || kind === 0x90) && ev.data && channel !== 9) {
+            const id = channel * 128 + ev.data[0];
+            const on = held.get(id);
+            if (on !== undefined) {
+              histogram.add(channel + offset, ev.data[0], Math.min(barTicks, Math.max(1, ev.ticks - on)));
+              held.delete(id);
+            }
+            if (kind === 0x90 && ev.data[1] > 0) held.set(id, ev.ticks);
+          }
+          if (kind !== 0x90 || !ev.data || ev.data[1] === 0) continue;
           const lane = this.laneOf.get((status & 0x0f) + offset);
           const bar = Math.floor(ev.ticks / barTicks);
           if (lane === undefined || bar < 0 || bar >= bars.length) continue;
@@ -260,7 +275,7 @@ export class MidiEngine implements DeckEngine {
         rowMs: (endMs - startMs) / ROWS_PER_BAR,
       };
     });
-    return finishAnalysis(steps, -1, this.lanes.length);
+    return finishAnalysis(steps, -1, this.lanes.length, histogram.detect());
   }
 
   setMute(lane: number, muted: boolean): void {

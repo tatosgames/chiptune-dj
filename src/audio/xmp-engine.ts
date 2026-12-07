@@ -32,6 +32,7 @@ interface XmpExports {
   dj_initial_tempo(d: number): number;
   dj_entry_point(d: number): number;
   dj_num_patterns(d: number): number;
+  dj_note_pitch(d: number, ins: number, note: number): number;
 }
 
 export interface ChannelState {
@@ -236,6 +237,7 @@ export class XmpEngine implements DeckEngine {
       initialBpm: tempo >>> 16,
       orderPattern: (o) => ex.dj_order(d, o),
       patternRows: (p) => ex.dj_pattern_rows(d, p),
+      pitch: (ins, note) => ex.dj_note_pitch(d, ins, note),
       event: (p, r, c) => {
         const a = ex.dj_event(d, p, r, c);
         const b = ex.dj_event2(d, p, r, c);
