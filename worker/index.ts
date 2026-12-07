@@ -3,7 +3,7 @@ interface RateLimiter {
 }
 
 interface Env {
-  ALLOWED_ORIGINS: string;
+  ALLOWED_ORIGINS?: string;
   AUDIO_TICKET_SECRET: string;
   SEARCH_LIMIT: RateLimiter;
   AUDIO_LIMIT: RateLimiter;
@@ -27,6 +27,7 @@ interface Ticket {
 
 const SEARCH_LIMIT = 30;
 const MAX_SEARCH_BYTES = 256 * 1024;
+const MAX_DIRECTORY_BYTES = 1024 * 1024;
 const MAX_AUDIO_BYTES = 8 * 1024 * 1024;
 const TICKET_SECONDS = 15 * 60;
 const AUDIO_EXTENSIONS = new Set(['MID', 'MIDI', 'RMI', 'MOD', 'XM', 'S3M', 'IT']);
@@ -184,15 +185,25 @@ function trackFromSearch(row: unknown): SearchItem | undefined {
   return { id, name, file, ext, page: `https://chiptune.app/?play=${encodeURIComponent(id)}` };
 }
 
+function catalogFile(path: string | null): path is string {
+  return !!path && path.length <= 1024
+    && path.split('/').every((part) => part && part !== '.' && part !== '..' && !/[\\\x00-\x1f]/.test(part));
+}
+
 export function createWorker(fetcher: typeof fetch = fetch, clock: () => number = Date.now) {
   return {
     async fetch(request: Request, env: Env): Promise<Response> {
       const url = new URL(request.url);
-      const origin = request.headers.get('Origin');
-      if (!origin || !env.ALLOWED_ORIGINS?.split(',').map((item) => item.trim()).includes(origin)) {
+      const onApp = url.pathname.startsWith('/api/');
+      const suppliedOrigin = request.headers.get('Origin');
+      const sameOrigin = suppliedOrigin === url.origin ||
+        (!suppliedOrigin && request.headers.get('Sec-Fetch-Site') === 'same-origin');
+      const origin = onApp && sameOrigin ? url.origin : suppliedOrigin;
+      if (!origin || (onApp ? !sameOrigin : !env.ALLOWED_ORIGINS?.split(',').some((item) => item.trim() === origin))) {
         return reply(null, 403, { error: 'Origin not allowed' });
       }
-      if (url.pathname !== '/search' && url.pathname !== '/audio') return reply(origin, 404, { error: 'Route not found' });
+      const route = onApp ? url.pathname.slice(4) : url.pathname;
+      if (!['/search', '/track', '/audio'].includes(route)) return reply(origin, 404, { error: 'Route not found' });
       if (request.method === 'OPTIONS') {
         const headers = responseHeaders(origin);
         headers.set('Access-Control-Allow-Methods', 'GET, OPTIONS');
@@ -201,31 +212,53 @@ export function createWorker(fetcher: typeof fetch = fetch, clock: () => number 
       if (request.method !== 'GET') return reply(origin, 405, { error: 'Method not allowed' });
 
       try {
-        const isSearch = url.pathname === '/search';
-        const limiter = isSearch ? env.SEARCH_LIMIT : env.AUDIO_LIMIT;
+        const isSearch = route === '/search';
+        const limiter = route === '/audio' ? env.AUDIO_LIMIT : env.SEARCH_LIMIT;
         const ip = request.headers.get('CF-Connecting-IP') || 'local';
         if (!(await limiter.limit({ key: ip })).success) throw new HttpError(429, 'Too many requests. Try again shortly.', '60');
         const now = Math.floor(clock() / 1000);
         if (isSearch) {
-          const query = url.searchParams.get('q')?.trim().replace(/\s+/g, ' ') ?? '';
-          if (query.length < 2 || query.length > 100) throw new HttpError(400, 'Search must contain 2 to 100 characters');
+          const rawQuery = url.searchParams.get('q')?.trim() ?? '';
+          // The upstream full-text search treats punctuation inside tokens as syntax.
+          const query = rawQuery.normalize('NFC').replace(/[^\p{L}\p{M}\p{N}]+/gu, ' ').trim();
+          if (query.length < 2 || rawQuery.length > 100) throw new HttpError(400, 'Search must contain 2 to 100 characters');
           const upstream = new URL('https://chiptune.app/api/search');
           upstream.search = new URLSearchParams({ query, limit: String(SEARCH_LIMIT) }).toString();
           const key = await signingKey(env.AUDIO_TICKET_SECRET);
           const data = JSON.parse(decoder.decode(await readLimited(await requestUpstream(fetcher, upstream.href), MAX_SEARCH_BYTES)));
           if (!Array.isArray(data?.items)) throw new HttpError(502, 'The source returned invalid search results');
-          const items: SearchItem[] = [];
-          const seen = new Set<string>();
+          const matches = new Map<string, SearchItem>();
           for (const row of data.items.slice(0, SEARCH_LIMIT)) {
             const item = trackFromSearch(row);
-            if (!item || seen.has(item.id)) continue;
-            seen.add(item.id);
+            if (!item) continue;
             const href = audioUrl(row.href, item.ext);
+            const existing = matches.get(item.id);
+            if (existing && (existing.ticket || !href)) continue;
             if (href) item.ticket = await signTicket(key, { url: href, ext: item.ext, origin, expires: now + TICKET_SECONDS });
-            items.push(item);
+            matches.set(item.id, item);
           }
+          const items = [...matches.values()];
           const total = Number.isSafeInteger(data.total) && data.total >= items.length ? data.total : items.length;
           return reply(origin, 200, { items, total });
+        }
+
+        if (route === '/track') {
+          const id = url.searchParams.get('id');
+          const file = url.searchParams.get('path');
+          if (!id || !/^[\w-]{1,64}$/.test(id) || !catalogFile(file)) throw new HttpError(400, 'Invalid catalog reference');
+          const upstream = new URL('https://chiptune.app/api/browse');
+          upstream.searchParams.set('path', file.split('/').slice(0, -1).join('/'));
+          const data = JSON.parse(decoder.decode(await readLimited(await requestUpstream(fetcher, upstream.href), MAX_DIRECTORY_BYTES)));
+          if (!Array.isArray(data)) throw new HttpError(502, 'The source returned an invalid catalog directory');
+          const row = data.find((entry) => entry?.type === 'file' && entry.songId === id && entry.path === file);
+          const item = row && trackFromSearch({ song_id: row.songId, file: row.path });
+          if (!item) throw new HttpError(404, 'The source could not find this track');
+          const href = audioUrl(row.href, item.ext);
+          if (href) {
+            const key = await signingKey(env.AUDIO_TICKET_SECRET);
+            item.ticket = await signTicket(key, { url: href, ext: item.ext, origin, expires: now + TICKET_SECONDS });
+          }
+          return reply(origin, 200, item);
         }
 
         const key = await signingKey(env.AUDIO_TICKET_SECRET);

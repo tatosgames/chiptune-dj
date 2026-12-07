@@ -1,3 +1,4 @@
+import { AppError } from '../errors';
 import { LibraryPreview } from '../audio/library-preview';
 import type { Mixer } from '../audio/mixer';
 import type { Player, Track } from '../dj/player';
@@ -17,7 +18,8 @@ export class LibraryController {
   private readonly online = new OnlineLibrary();
   private readonly local = new Map<string, LibraryTrack>();
   private catalog: LibraryTrack[] = [];
-  private state = EMPTY_COLLECTION_STATE;
+  private state: CollectionState = EMPTY_COLLECTION_STATE;
+  private stateLoaded = false;
   private selection = new Set<string>();
   private results: CollectionTrack[] = [];
   private onlineTotal = 0;
@@ -54,12 +56,22 @@ export class LibraryController {
   }
 
   async init(): Promise<void> {
-    const [set, collection, state] = await Promise.all([
-      this.library.setTracks(), this.library.catalogTracks(), this.library.collectionState(),
+    const [[set, collection], [state, imported]] = await Promise.all([
+      Promise.all([this.library.setTracks(), this.library.catalogTracks()]),
+      Promise.allSettled([this.library.collectionState(), this.library.localTracks()]),
     ]);
     this.catalog = [...collection, ...set];
-    this.state = state;
-    await this.refreshFiles();
+    if (state.status === 'fulfilled') {
+      this.state = state.value;
+      this.stateLoaded = true;
+    }
+    const failed = [state, imported].find((result) => result.status === 'rejected');
+    if (failed) {
+      this.showError(new AppError('STORAGE_FAILED', 'The app storage could not be read', {
+        cause: failed.reason,
+      }), 'library.init');
+    }
+    this.updateFiles(imported.status === 'fulfilled' ? imported.value : []);
   }
 
   open(opener: HTMLElement): void {
@@ -79,7 +91,7 @@ export class LibraryController {
     try {
       const added = await this.library.addFiles(files);
       this.message = added ? `File aggiunti: ${added}` : 'Nessun file aggiunto.';
-      await this.refreshFiles();
+      this.updateFiles(await this.library.localTracks());
     } catch (error) {
       this.showError(error, 'library.addFiles');
     }
@@ -99,8 +111,7 @@ export class LibraryController {
     this.player.setPlaylist(tracks);
   }
 
-  private async refreshFiles(): Promise<void> {
-    const imported = await this.library.localTracks();
+  private updateFiles(imported: LibraryTrack[]): void {
     this.local.clear();
     for (const track of [...this.catalog, ...imported]) {
       const previous = this.local.get(track.id);
@@ -167,10 +178,15 @@ export class LibraryController {
   }
 
   private applySelection(mode: 'append' | 'replace'): void {
-    const selected = [...this.selection].filter((id) => this.local.get(id)?.playable);
-    if (!selected.length) return;
     const current = this.player.track?.id;
-    const queue = updateQueue(this.state.queue, selected.filter((id) => id !== current), mode);
+    const incoming = this.player.mix && !this.player.mix.seek ? this.player.playlist[this.player.index + 1]?.id : undefined;
+    const selected = [...this.selection].filter((id) => id !== current && id !== incoming && this.local.get(id)?.playable);
+    if (!selected.length) {
+      this.message = 'Seleziona un brano diverso da quelli in riproduzione.';
+      this.render();
+      return;
+    }
+    const queue = updateQueue(this.state.queue, selected, mode);
     this.state = { ...this.state, queue };
     this.selection.clear();
     this.message = 'Scaletta aggiornata.';
@@ -225,7 +241,7 @@ export class LibraryController {
     try {
       await this.library.importOnline(track, await this.online.download(track));
       this.message = 'Brano salvato sul dispositivo.';
-      await this.refreshFiles();
+      this.updateFiles(await this.library.localTracks());
     } catch (error) {
       this.showError(error, 'library.onlineImport');
     }
@@ -243,13 +259,13 @@ export class LibraryController {
 
   private async importFavorites(file: File): Promise<void> {
     try {
-      if (file.size > FAVORITES_MAX_BYTES) throw new Error('Il file dei preferiti è troppo grande.');
+      if (file.size > FAVORITES_MAX_BYTES) throw new AppError('CORRUPT_FILE', 'The favorites file is too large', { details: { sizeBytes: file.size, maxBytes: FAVORITES_MAX_BYTES } });
       const tracks = parseFavorites(await file.text());
-      const merged = new Map(tracks.map((track) => [track.id, track]));
-      for (const current of this.state.favorites) merged.set(current.id, current);
+      const merged = new Map(this.state.favorites.map((track) => [track.id, track]));
+      for (const imported of tracks) if (!merged.has(imported.id)) merged.set(imported.id, imported);
       this.state = { ...this.state, favorites: [...merged.values()] };
-      this.persist();
       this.message = 'Preferiti importati.';
+      this.persist();
       this.render();
       this.screen.showFavorites();
     } catch (error) {
@@ -258,6 +274,10 @@ export class LibraryController {
   }
 
   private persist(): void {
+    if (!this.stateLoaded) {
+      this.showError(new AppError('STORAGE_FAILED', 'Changes are temporary because saved data could not be read'), 'library.saveCollection');
+      return;
+    }
     const snapshot = this.state;
     this.writes = this.writes.then(() => this.library.saveCollection(snapshot)).catch((error) => {
       this.showError(error, 'library.saveCollection');

@@ -1,6 +1,6 @@
 # Chiptune DJ online library
 
-The Worker connects GitHub Pages to the public Chiptune.app search endpoint. Search results can include a 15-minute audio ticket for supported files hosted under `https://gifx.co/music/`. Records from other hosts or formats still include a link to their source page. Likes, imports, and playlists are stored by the app on the device.
+The production Cloudflare Worker serves the PWA and connects its **Online** tab to the public Chiptune.app search endpoint at `/api` on the same origin. Search results can include a 15-minute audio ticket for supported files hosted under `https://gifx.co/music/`. An exact lookup by catalog path and track ID can refresh it. Records from other hosts or formats still include a link to their source page. Likes, imports, and playlists are stored by the app on the device.
 
 ## Local verification
 
@@ -11,10 +11,10 @@ To try the integration, set a local `AUDIO_TICKET_SECRET` of at least 32 charact
 npx wrangler@4 dev --config worker/wrangler.jsonc
 ```
 
-Set `VITE_LIBRARY_WORKER_URL=http://localhost:8787` for the local Vite app. The origins in `ALLOWED_ORIGINS` cover GitHub Pages and the local Vite dev and preview defaults.
+Set `VITE_LIBRARY_WORKER_URL=http://localhost:8787` for the local Vite app. The standalone config allows the local Vite dev and preview origins. For a production-shaped local run, use `npm run build:cloudflare`, configure the secret in the root `.dev.vars`, then run `npx wrangler@4 dev` from the repository root.
 
 ## Deployment
 
-Check Cloudflare authentication with `npx wrangler@4 whoami`. Log in interactively or supply an authorized Cloudflare API token when needed. Deploy with `npx wrangler@4 deploy --config worker/wrangler.jsonc`. Add the production `AUDIO_TICKET_SECRET` with `npx wrangler@4 secret put AUDIO_TICKET_SECRET --config worker/wrangler.jsonc`. Use a securely generated secret and keep it out of Git and Vite environment variables.
+Run `npm run deploy` from the repository root after authenticating with Wrangler. Set the production secret with `npx wrangler@4 secret put AUDIO_TICKET_SECRET` against the root config. Use a securely generated secret and keep it out of Git and Vite environment variables. [Deployment overview](../README.md#cloudflare-deployment)
 
-Point `VITE_LIBRARY_WORKER_URL` at the deployed Worker URL in the GitHub Pages build. Enable online search after verifying a search and import from the Pages origin. The local library works independently of the Worker.
+The production build sets `VITE_LIBRARY_WORKER_URL=/api`. The owner-authorized audio and bundled catalog are deployed as static assets from `dist/song/` and `dist/set/`. They work independently of the upstream API and its signing secret. Neither the app build nor the Worker deploy downloads or filters the bundled catalog by licence.

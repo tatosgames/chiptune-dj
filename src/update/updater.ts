@@ -30,7 +30,7 @@ export interface UpdaterDeps {
   fetchVersion(): Promise<VersionInfo>;
   /**
    * Asks the service worker to look for (and download) a new version.
-   * Resolves false when the server does not serve the new files yet (Pages CDN still propagating).
+   * Resolves false when the server does not serve the new files yet.
    */
   requestDownload(): Promise<boolean>;
   /** Activates the downloaded version and reloads the page. */

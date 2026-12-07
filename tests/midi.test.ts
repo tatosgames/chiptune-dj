@@ -100,6 +100,13 @@ describe('MidiEngine (spessasynth_core + GXSCC)', () => {
     expect(e.head()[8]).toBeGreaterThanOrEqual(1);
   });
 
+  it('seeks to a row within a bar using the destination tempo', () => {
+    const e = new MidiEngine(() => bank);
+    e.load(midi, RATE);
+    e.setPosition(4, 8);
+    expect(e.info()).toMatchObject({ pos: 4, row: 8, bpm: 150 });
+  });
+
   it('rejects broken MIDI data', () => {
     const e = new MidiEngine(() => bank);
     const bad = new Uint8Array(64);

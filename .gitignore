@@ -1,4 +1,8 @@
 node_modules
+/.wrangler/
+/worker/.wrangler/
+/.dev.vars*
+/worker/.dev.vars*
 dist
 /_transfer.tgz
 /public/set/index.local.json

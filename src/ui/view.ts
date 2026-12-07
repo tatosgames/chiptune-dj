@@ -108,8 +108,8 @@ export class View {
     const pattern = el('div', 'row');
     const back = iconButton('', 'patternBack', 'Pattern precedente');
     const fwd = iconButton('', 'patternForward', 'Pattern successivo');
-    back.onclick = () => this.player.jumpBy(-1, 'pattern');
-    fwd.onclick = () => this.player.jumpBy(1, 'pattern');
+    back.onclick = () => this.player.jumpBy(-1);
+    fwd.onclick = () => this.player.jumpBy(1);
     this.loopBtn.onclick = () => this.player.toggleLoop();
     this.loopBtn.setAttribute('aria-pressed', 'false');
     pattern.append(back, this.loopBtn, fwd);

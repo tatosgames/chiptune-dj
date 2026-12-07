@@ -1,3 +1,4 @@
+import { AppError } from '../errors';
 import { DEFAULT_AUTODJ } from '../dj/player';
 import type { TempoRange } from './midi-tempo';
 
@@ -71,15 +72,15 @@ export function favoriteRecord(track: CollectionTrack): CollectionTrack {
 }
 
 export function exportFavorites(tracks: CollectionTrack[]): string {
-  const items = tracks.map(({ id, name, ext, source, platform, game, artist, bpm, estimated, page }) =>
-    ({ id, name, ext, source, platform, game, artist, bpm, estimated, page }));
+  const items = tracks.map(({ id, name, ext, source, platform, game, artist, bpm, estimated, page, description }) =>
+    ({ id, name, ext, source, platform, game, artist, bpm, estimated, page, description }));
   return JSON.stringify({ schema: FAVORITES_SCHEMA, version: 1, items }, null, 2) + '\n';
 }
 
 export function parseFavorites(contents: string): CollectionTrack[] {
   const json = JSON.parse(contents.replace(/^\uFEFF/, ''));
   if (json?.schema !== FAVORITES_SCHEMA || json.version !== 1 || !Array.isArray(json.items) || json.items.length > 5000) {
-    throw new Error('Il file non è un elenco di preferiti compatibile.');
+    throw new AppError('CORRUPT_FILE', 'This file is not a compatible favorites list');
   }
   const items = new Map<string, CollectionTrack>();
   for (const item of json.items) {
@@ -87,7 +88,7 @@ export function parseFavorites(contents: string): CollectionTrack[] {
       typeof item.source !== 'string' || !SOURCES.has(item.source) || !item.name.trim() ||
       item.id.length > 1024 || item.name.length > 1024 || !/^[a-z0-9]{0,16}$/i.test(item.ext) ||
       !/^(?:chiptune:[A-Za-z0-9_-]+|(?:local|set):.+)$/.test(item.id)) {
-      throw new Error('Il file contiene un riferimento a un brano non valido.');
+      throw new AppError('CORRUPT_FILE', 'The favorites file references an invalid track');
     }
     const bpm = item.bpm;
     items.set(item.id, {
@@ -97,6 +98,7 @@ export function parseFavorites(contents: string): CollectionTrack[] {
         ? { min: bpm.min, max: bpm.max } : undefined,
       estimated: item.estimated === true,
       page: item.id.startsWith('chiptune:') ? chiptunePage(item.id.slice(9)) : undefined,
+      description: optionalText(item.description, 2048),
     });
   }
   return [...items.values()];

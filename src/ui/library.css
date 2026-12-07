@@ -261,6 +261,7 @@ body:has(.library-dialog[open]) { overflow: hidden; }
   color: #a4ffda;
   font-size: 13px;
 }
+.library-online-fallback { padding-inline: 8px; }
 
 .library-bottom {
   display: grid;

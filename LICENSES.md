@@ -14,6 +14,6 @@
 
 ## SoundFont
 
-`public/soundfont/GXSCC_gm_033.sf2`: GXSCC-FM GM 0.33 by Zandro Reveille, based on GASHISOFT GXSCC Beta 236 (Apr 2006). Provided by Luca for personal use. Check its redistribution terms before publishing the build on GitHub Pages.
+`public/soundfont/GXSCC_gm_033.sf2`: GXSCC-FM GM 0.33 by Zandro Reveille, based on GASHISOFT GXSCC Beta 236 (Apr 2006). Provided by Luca and included in the owner-authorized Cloudflare deployment.
 
-The original placeholder MOD files are excluded from Git. The public set manifest starts empty. The license texts for the bundled WASM are in `public/licenses/`.
+The original placeholder MOD files are kept in `local-demo/`. The bundled catalog and set are built from `public/song/` and `public/set/`. The license texts for the bundled WASM are in `public/licenses/`.

@@ -8,6 +8,7 @@ import { XmpEngine } from './xmp-engine';
 import { MidiEngine } from './midi-engine';
 import { isMidi, type DeckEngine } from './deck-engine';
 import { AppError, describeBytes, toErrorInfo } from '../errors';
+import { rowsPerSecond } from '../dj/tempo';
 import type { BasicSoundBank } from 'spessasynth_core';
 import type { DeckId, DeckState, MixerCommand, MixerEvent, Quantize } from './protocol';
 
@@ -24,10 +25,10 @@ const SUB_CHUNK = 32;
 const STATE_INTERVAL_S = 0.06;
 
 // Indexes into XmpEngine.head()
-const H_POS = 0, H_ROW = 2, H_NUMROWS = 3, H_SPEED = 4, H_LOOP = 8, H_FRAME = 12;
+const H_POS = 0, H_ROW = 2, H_NUMROWS = 3, H_SPEED = 4, H_BPM = 5, H_LOOP = 8, H_FRAME = 12;
 
 interface PendingJump { order: number; row?: number; quantize: Quantize }
-interface PendingStart { syncTo: DeckId; quantize: Quantize }
+interface PendingStart { syncTo: DeckId; quantize: Quantize; matchTempo?: boolean }
 
 let soundBank: BasicSoundBank | null = null;
 
@@ -145,7 +146,7 @@ class DjMixerProcessor extends AudioWorkletProcessor {
       case 'play':
         if (!d.loaded) break;
         if (cmd.syncTo !== undefined && cmd.quantize && cmd.quantize !== 'now' && this.decks[cmd.syncTo].playing) {
-          d.pendingStart = { syncTo: cmd.syncTo, quantize: cmd.quantize };
+          d.pendingStart = { syncTo: cmd.syncTo, quantize: cmd.quantize, matchTempo: cmd.matchTempo };
         } else {
           d.playing = true;
           d.pendingStart = null;
@@ -251,8 +252,18 @@ class DjMixerProcessor extends AudioWorkletProcessor {
     const ps = other.pendingStart;
     if (ps && ps.syncTo === id && ps.quantize !== 'now' && crossed[ps.quantize]) {
       other.pendingStart = null;
+      if (ps.matchTempo) {
+        const target = other.engine!.head();
+        const outgoingRate = rowsPerSecond(h[H_BPM], h[H_SPEED]) / d.tempoFactor;
+        const incomingRate = rowsPerSecond(target[H_BPM], target[H_SPEED]);
+        const factor = incomingRate / outgoingRate;
+        if (factor >= 0.1 && factor <= 2) {
+          other.tempoFactor = factor;
+          other.engine!.setTempoRelative(factor);
+        }
+      }
       other.playing = true;
-      this.emit({ type: 'started', deck: otherId, contextTime: time });
+      this.emit({ type: 'started', deck: otherId, contextTime: time, tempoFactor: other.tempoFactor });
     }
   }
 

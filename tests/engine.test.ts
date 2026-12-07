@@ -1,5 +1,6 @@
 import { readFileSync } from 'node:fs';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
+import type { MixerCommand, MixerEvent } from '../src/audio/protocol';
 import { XmpEngine } from '../src/audio/xmp-engine';
 
 const wasm = new WebAssembly.Module(readFileSync(new URL('../public/xmp.wasm', import.meta.url)));
@@ -111,6 +112,66 @@ describe('XmpEngine (libxmp WASM)', () => {
     const ratio = normal.info().timeMs / slow.info().timeMs;
     expect(ratio).toBeGreaterThan(1.15);
     expect(ratio).toBeLessThan(1.35);
+  });
+
+  it('seeks to an exact row on a freshly loaded deck and can restart that same order', async () => {
+    const e = await XmpEngine.create(wasm);
+    e.load(makeModule(), RATE);
+    e.setPosition(2, 16);
+    const { left } = e.render(128);
+    expect(e.info()).toMatchObject({ pos: 2, row: 16, frame: 0 });
+    expect(rms(left)).toBeGreaterThan(0.01);
+
+    e.setPosition(2);
+    play(e, 0.03);
+    expect(e.info()).toMatchObject({ pos: 2, row: 0 });
+  });
+
+  it('handles a beat-quantized jump when a tracker effect starts the next pattern early', async () => {
+    type TestWorklet = {
+      process(inputs: Float32Array[][], outputs: Float32Array[][]): boolean;
+    };
+    type WorkletOptions = { processorOptions: { module: WebAssembly.Module } };
+    let makeWorklet: ((options: WorkletOptions) => TestWorklet) | undefined;
+    let send: (cmd: MixerCommand) => void = () => {};
+    const events: MixerEvent[] = [];
+    let ready: () => void = () => {};
+    const workletReady = new Promise<void>((resolve) => { ready = resolve; });
+    vi.stubGlobal('sampleRate', RATE);
+    vi.stubGlobal('currentTime', 0);
+    vi.stubGlobal('AudioWorkletProcessor', class {
+      port = {
+        set onmessage(handler: (message: { data: MixerCommand }) => void) {
+          send = (data) => handler({ data });
+        },
+        postMessage(event: MixerEvent) {
+          events.push(event);
+          if (event.type === 'ready') ready();
+        },
+      };
+    });
+    vi.stubGlobal('registerProcessor', (_name: string, Constructor: new (options: WorkletOptions) => TestWorklet) => {
+      makeWorklet = (options) => new Constructor(options);
+    });
+    try {
+      await import('../src/audio/dj-worklet');
+      const worklet = makeWorklet!({ processorOptions: { module: wasm } });
+      await workletReady;
+      const module = makeModule();
+      module.set([0x0d, 0x05], 1084 + 6); // D05: break to row 5 of the next order after the first row.
+      send({ type: 'load', deck: 0, id: 1, data: Uint8Array.from(module).buffer });
+      send({ type: 'play', deck: 0 });
+      const outputs = Array.from({ length: 2 }, () => [new Float32Array(128), new Float32Array(128)]);
+      worklet.process([], outputs);
+      send({ type: 'jump', deck: 0, order: 3, quantize: 'beat' });
+      for (let frame = 128; frame < RATE / 4; frame += 128) {
+        Object.assign(globalThis, { currentTime: frame / RATE });
+        worklet.process([], outputs);
+      }
+      expect(events).toContainEqual(expect.objectContaining({ type: 'pattern', deck: 0, pos: 3 }));
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 
   it('two decks run independently', async () => {

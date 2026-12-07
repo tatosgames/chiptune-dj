@@ -1,0 +1,14 @@
+{
+  "name": "chiptune-dj",
+  "account_id": "f0e83b8b4367f9a163240a57785dfff5",
+  "main": "worker/index.ts",
+  "compatibility_date": "2026-12-07",
+  "assets": {
+    "directory": "./dist",
+    "run_worker_first": ["/api/*"]
+  },
+  "ratelimits": [
+    { "name": "SEARCH_LIMIT", "namespace_id": "18116801", "simple": { "limit": 30, "period": 60 } },
+    { "name": "AUDIO_LIMIT", "namespace_id": "18116802", "simple": { "limit": 12, "period": 60 } }
+  ]
+}

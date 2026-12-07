@@ -18,21 +18,38 @@ npm run preview    # serve dist/ (add ?debug to expose window.__dj for automated
 
 AudioWorklet and the service worker need a secure context: `localhost` works; from the phone use `npm run build && npm run preview` behind HTTPS (for example a tunnel) or install the PWA from a deployed HTTPS URL.
 
-## GitHub Pages
+## Cloudflare deployment
 
-GitHub Actions runs the tests, builds the PWA and deploys `dist/` on pushes to `main`. The published set starts empty. Use **+ File** to import tracker modules. For an authorized bundled set, add its files and update `public/set/index.json`.
+Cloudflare Workers serves the PWA and the Online library API on the same origin. GitHub Actions only runs tests and checks the build. Deploy from a local checkout with Node.js 24:
+
+```sh
+npm ci
+npx wrangler@4 whoami
+npm run deploy
+```
+
+Set the Worker's `AUDIO_TICKET_SECRET` once for Online downloads. For Git-driven deploys, connect the repository to Cloudflare Workers Builds with production branch `main`, build command `npm run build:cloudflare` and deploy command `npx wrangler@4 deploy`. The local deploy also works from a private checkout without granting Cloudflare GitHub access. [Worker setup](worker/README.md)
+
+The project owner has authorized the internal and licensed audio assets for this deployment. Vite copies `public/song/`, `public/set/` and the SoundFont into `dist/` with no licensing or network check during compilation. The bundled catalog is available online and individual tracks are cached on demand. The queue starts empty on the first visit. Open **Libreria** to add tracks. Keep any local-only fixtures in `local-demo/`; put tracks intended for this deployment in `public/song/` or `public/set/` and update their manifest. Repository visibility and access to the Cloudflare URL are configured independently.
+
+## Library
+
+Filter **Brani** or **Preferiti** by title, game, console, or BPM similar to the playing track. The heart toggles a favorite, the check button selects a track, and the play button starts an isolated preview. On touch, swipe left to toggle a favorite or right to select a track. Stop the preview to resume the main set.
+
+Use the selection bar to append tracks or replace upcoming tracks in the queue. MIDI and tracker modules can play in this version. Other catalog entries can still be browsed and favorited. Export or import favorites as a versioned JSON file from **Preferiti**. Imported files, favorites, and the queue are stored on the device.
 
 ## Controls
 
 | Control | Action |
 |---|---|
-| ▶ (gate) | Unlocks audio and starts the first track |
+| ▶ (gate) | Unlocks audio and starts the first queued track, if any |
 | ⏮ ▶ ⏭ | Previous (restart if past 3 s), play/pause, next (with Auto DJ: mix in on the next beat) |
 | ◀ Pat / Pat ▶ | Jump one order position back or forward, landing at the end of the current pattern |
 | ⟲ Loop | Repeat the current pattern until turned off (switches seamlessly at pattern end) |
 | Channel strip | Tap to mute/unmute; **S** to solo (tap S again to restore the previous mutes) |
 | Auto DJ | Preloads the next track and mixes it in near the end of the current one |
-| + File | Adds files from the phone; they stay in the app (IndexedDB) |
+| + File | Adds files from the phone to the library |
+| Libreria | Opens the full collection, favorites, and online search |
 
 ## Visualizer
 

@@ -1,0 +1,97 @@
+import { describe, expect, it, vi } from 'vitest';
+import { LibraryPreview } from '../src/audio/library-preview';
+import type { MixerEvent } from '../src/audio/protocol';
+import type { ModuleMeta } from '../src/audio/xmp-engine';
+import type { Track } from '../src/dj/player';
+import { AppError, toErrorInfo } from '../src/errors';
+
+const meta: ModuleMeta = { title: 'Preview', format: 'MOD', channels: 4, length: 1, instruments: [], orderRows: [], durationMs: 2000 };
+
+function track(id: string, getData: Track['getData'] = async () => new ArrayBuffer(8)): Track {
+  return { id, name: id, ext: 'MOD', source: 'set', getData };
+}
+
+function setup() {
+  let state: AudioContextState = 'suspended';
+  let listener: ((event: MixerEvent) => void) | undefined;
+  const mixer = {
+    ctx: {
+      get state() { return state; },
+      suspend: vi.fn(async () => { state = 'suspended'; }),
+      close: vi.fn(async () => { state = 'closed'; }),
+    },
+    unlock: vi.fn(async () => { state = 'running'; }),
+    init: vi.fn(async () => {}),
+    on: (fn: (event: MixerEvent) => void) => { listener = fn; return () => { listener = undefined; }; },
+    send: vi.fn(),
+    load: vi.fn(async () => meta),
+  };
+  const main = { suspendForPreview: vi.fn(async () => {}), resumeFromPreview: vi.fn(async () => {}) };
+  const onError = vi.fn();
+  return {
+    preview: new LibraryPreview(main, vi.fn(), onError, () => mixer),
+    mixer, main, onError,
+    emit: (event: MixerEvent) => listener?.(event),
+  };
+}
+
+describe('isolated library preview', () => {
+  it('unlocks on tap and resumes the main context after the preview has stopped', async () => {
+    const { preview, mixer, main } = setup();
+    const playing = preview.play(track('a'));
+    expect(mixer.unlock).toHaveBeenCalledOnce();
+    expect(main.suspendForPreview).toHaveBeenCalledOnce();
+    await playing;
+    expect(preview.id).toBe('a');
+    expect(preview.loading).toBe(false);
+    expect(mixer.send).toHaveBeenLastCalledWith({ type: 'play', deck: 0 });
+    await preview.stop();
+    expect(preview.busy).toBe(false);
+    expect(mixer.send).toHaveBeenLastCalledWith({ type: 'unload', deck: 0 });
+    expect(mixer.ctx.suspend.mock.invocationCallOrder[0]).toBeLessThan(main.resumeFromPreview.mock.invocationCallOrder[0]);
+  });
+
+  it('never loads a stale preview after the user picks a different track', async () => {
+    const { preview, mixer, main } = setup();
+    let download!: (data: ArrayBuffer) => void;
+    const first = preview.play(track('slow', () => new Promise((resolve) => { download = resolve; })));
+    await preview.play(track('fast'));
+    download(new ArrayBuffer(8));
+    await first;
+    expect(preview.id).toBe('fast');
+    expect(mixer.init).toHaveBeenCalledOnce();
+    expect(mixer.load).toHaveBeenCalledOnce();
+    expect(mixer.load).toHaveBeenCalledWith(0, expect.any(ArrayBuffer), 'fast');
+    expect(main.resumeFromPreview).not.toHaveBeenCalled();
+  });
+
+  it('restores the main context when an audition download fails', async () => {
+    const { preview, main, onError } = setup();
+    const error = new Error('not available');
+    await preview.play(track('broken', async () => { throw error; }));
+    expect(onError).toHaveBeenCalledWith(error);
+    expect(main.resumeFromPreview).toHaveBeenCalledOnce();
+    expect(preview.busy).toBe(false);
+  });
+
+  it('releases the main mix at the end of an audition', async () => {
+    const { preview, main, emit } = setup();
+    await preview.play(track('a'));
+    emit({ type: 'ended', deck: 0, contextTime: 2 });
+    await preview.stop();
+    expect(main.resumeFromPreview).toHaveBeenCalledOnce();
+    expect(preview.id).toBeNull();
+  });
+
+  it('discards a failed audio processor and releases the main mix', async () => {
+    const { preview, main, mixer, onError, emit } = setup();
+    await preview.play(track('a'));
+    const error = toErrorInfo(new AppError('AUDIO_PROCESSOR_CRASHED', 'Playback stopped'), 'worklet.render');
+    emit({ type: 'error', deck: 0, error });
+    await preview.stop();
+    expect(mixer.ctx.close).toHaveBeenCalledOnce();
+    expect(main.resumeFromPreview).toHaveBeenCalledOnce();
+    expect(onError).toHaveBeenCalledWith(expect.objectContaining({ code: 'AUDIO_PROCESSOR_CRASHED' }));
+    expect(preview.busy).toBe(false);
+  });
+});

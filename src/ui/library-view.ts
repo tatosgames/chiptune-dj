@@ -94,12 +94,14 @@ export class LibraryView {
   private readonly modeButtons = new Map<Mode, HTMLButtonElement>();
   private readonly search = el('input', 'library-search');
   private readonly submit = button('Cerca', 'library-submit');
+  private readonly filters = el('div', 'library-filter-row');
   private readonly platforms = el('div', 'library-platforms');
   private readonly match = button('BPM simili', 'library-match');
   private readonly details = el('span', 'library-count');
   private readonly message = el('p', 'library-message');
   private readonly results = el('ul', 'library-results');
   private readonly empty = el('p', 'library-empty');
+  private readonly onlineFallback = el('a', 'library-source-page library-online-fallback', 'Apri Chiptune.app');
   private readonly scroll = el('div', 'library-scroll');
   private readonly bottom = el('footer', 'library-bottom');
   private readonly preview = el('div', 'library-preview');
@@ -173,8 +175,7 @@ export class LibraryView {
       this.matching = !this.matching;
       this.refreshResults();
     };
-    const filters = el('div', 'library-filter-row');
-    filters.append(this.platforms, this.match);
+    this.filters.append(this.platforms, this.match);
     const headingActions = el('div', 'library-heading-actions');
     const importLocal = button('Aggiungi file', 'library-text-action');
     const tracksInput = this.fileInput(true, '', (files) => this.handlers.onAddFiles(files));
@@ -188,14 +189,24 @@ export class LibraryView {
     this.favoritesActions.append(importFavorites, exportFavorites, favoritesInput);
     headingActions.append(this.localActions, this.favoritesActions);
     heading.append(headingActions);
-    header.append(heading, tabs, form, filters);
+    header.append(heading, tabs, form, this.filters);
 
     this.message.setAttribute('role', 'status');
     this.results.setAttribute('aria-label', 'Elenco brani');
-    this.scroll.append(this.details, this.message, this.results, this.empty);
+    this.onlineFallback.href = 'https://chiptune.app/';
+    this.onlineFallback.target = '_blank';
+    this.onlineFallback.rel = 'noopener noreferrer';
+    this.scroll.append(this.details, this.message, this.results, this.empty, this.onlineFallback);
 
     const stop = button('Ferma anteprima', 'library-stop', 'remove');
-    stop.onclick = () => this.handlers.onStopPreview();
+    stop.onclick = () => {
+      if (document.activeElement === stop) {
+        const key = `preview:${this.state.previewId}`;
+        const audition = this.results.querySelector<HTMLButtonElement>(`[data-library-focus="${CSS.escape(key)}"]:not(:disabled)`);
+        (audition ?? this.modeButtons.get(this.mode))?.focus({ preventScroll: true });
+      }
+      this.handlers.onStopPreview();
+    };
     this.preview.setAttribute('aria-label', 'Anteprima');
     this.preview.append(icon('solo'), this.previewTitle, stop);
     const append = button('Aggiungi in fondo', 'library-append');
@@ -258,6 +269,7 @@ export class LibraryView {
     }
     this.localActions.hidden = mode !== 'tracks';
     this.favoritesActions.hidden = mode !== 'favorites';
+    this.filters.hidden = mode === 'online';
     this.search.value = mode === 'online' ? this.onlineQuery : this.localQuery;
     this.search.placeholder = mode === 'online' ? 'Cerca su Chiptune.app' : 'Titolo, gioco o autore';
     this.search.setAttribute('aria-label', mode === 'online' ? 'Cerca su Chiptune.app' : 'Cerca brani');
@@ -300,9 +312,10 @@ export class LibraryView {
 
   private refreshResults(): void {
     const s = this.state;
-    const source = this.mode === 'online' ? s.online : this.mode === 'favorites' ? s.favorites : s.tracks;
+    const online = this.mode === 'online';
+    const source = online ? s.online : this.mode === 'favorites' ? s.favorites : s.tracks;
     this.refreshSearch();
-    this.refreshPlatforms(source);
+    if (!online) this.refreshPlatforms(source);
     if (s.referenceBpm === null) this.matching = false;
     this.match.disabled = s.referenceBpm === null;
     setPressed(this.match, this.matching);
@@ -311,21 +324,22 @@ export class LibraryView {
     if (this.match.textContent !== matchLabel) this.match.textContent = matchLabel;
     this.match.setAttribute('aria-label', this.matching ? `BPM simili a ${matchLabel}` : 'BPM simili al brano corrente');
 
-    const tracks = filterCollection([...source], {
-      query: this.mode === 'online' ? '' : this.localQuery,
+    const tracks = online ? source : filterCollection([...source], {
+      query: this.localQuery,
       platforms: Array.from(this.platformSelection),
       bpm: this.matching ? s.referenceBpm : null,
     });
     const count = tracks.length;
-    const onlineTotal = this.mode === 'online' && s.onlineTotal > source.length ? ` · ${s.onlineTotal} online` : '';
+    const onlineTotal = online && s.onlineTotal > source.length ? ` · ${s.onlineTotal} online` : '';
     const countText = `${count} ${count === 1 ? 'brano' : 'brani'}${onlineTotal}`;
     if (this.details.textContent !== countText) this.details.textContent = countText;
     const message = s.message ?? '';
     if (this.message.textContent !== message) this.message.textContent = message;
     this.message.hidden = !message;
     this.results.hidden = count === 0;
-    this.scroll.setAttribute('aria-busy', String(this.mode === 'online' && s.onlineLoading));
+    this.scroll.setAttribute('aria-busy', String(online && s.onlineLoading));
     this.empty.hidden = count > 0;
+    this.onlineFallback.hidden = !online || s.onlineAvailable || count > 0;
     if (count === 0) this.empty.textContent = this.emptyText();
 
     const favorites = new Set(s.favoriteIds);

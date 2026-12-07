@@ -216,8 +216,10 @@ export class XmpEngine implements DeckEngine {
   }
 
   setPosition(pos: number, row?: number): void {
+    // libxmp only repositions automatically when the order changes (or when restarting order 0).
+    const sameOrder = pos !== 0 && this.head()[0] === pos;
     this.ex.dj_set_position(this.deck, pos);
-    if (row !== undefined && row > 0) this.ex.dj_set_row(this.deck, row);
+    if (sameOrder || (row !== undefined && row > 0)) this.ex.dj_set_row(this.deck, row ?? 0);
   }
 
   seekMs(ms: number): void {

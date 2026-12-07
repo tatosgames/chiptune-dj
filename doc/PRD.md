@@ -140,7 +140,7 @@ The original review observed older ScriptProcessor-based audio paths in these re
 | PWA | `vite-plugin-pwa` and Workbox for the manifest, service worker and precache. |
 | Visualization | Canvas 2D and a Web Audio `AnalyserNode` on the master output. |
 | Tests | Vitest for tempo math, playback orchestration using a fake mixer, and the actual WASM using a generated MOD fixture. |
-| Hosting | GitHub Pages over HTTPS, deployed by GitHub Actions on pushes to `main`. [Published app](https://tatosgames.github.io/chiptune-dj/) · [Deployment workflow](../.github/workflows/pages.yml) |
+| Hosting | Cloudflare Workers over HTTPS for the PWA, bundled songs and same-origin Online library API. GitHub Actions runs build checks. [Cloudflare deployment](../README.md#cloudflare-deployment) |
 
 The draft proposed libopenmpt with Emscripten. During the spike, Emscripten could not be downloaded in the build environment, and the prebuilt `chiptune3` WASM lacked the interactive exports the prototype needed. libxmp already exposed the required controls. MIDI and console engines remain proposed. [Spike notes](../NOTES.md) · [Build and controls](../README.md)
 
@@ -169,14 +169,13 @@ Android Chrome is the primary target. The current implementation takes the real-
 | B. Pre-render to WAV and play via `<audio>` | Candidate fallback to test if lock-screen listening matters. It adds render latency and memory use. Three minutes of stereo 16-bit PCM at 44.1 kHz is roughly 32 MB. Infinite loops need a duration limit, and live edits or visualization need a separate design. |
 | C. Native shell with Capacitor | Candidate if a native audio session is needed. It adds packaging, distribution and lifecycle work. Validate audio behaviour before committing to this route. |
 
-The spike notes record a previous headless Chrome run in mobile emulation and desktop mode, including non-silent output measured by RMS, tracker controls, Auto DJ, import persistence and an invalid-file error. The current Pages workflow passed all 19 automated tests and served the HTML, WASM and service worker. Emulation, HTTP checks and a virtual audio sink do not establish device audio quality or behaviour with the screen locked. [Spike test notes](../NOTES.md) · [Verified GitHub Actions run](https://github.com/tatosgames/chiptune-dj/actions/runs/47873977857)
+The spike notes record a previous headless Chrome run in mobile emulation and desktop mode, including non-silent output measured by RMS, tracker controls, Auto DJ, import persistence and an invalid-file error. The former Pages workflow passed all 19 automated tests and served the HTML, WASM and service worker. Emulation, HTTP checks and a virtual audio sink do not establish device audio quality or behaviour with the screen locked. [Spike test notes](../NOTES.md) · [Historical GitHub Actions run](https://github.com/tatosgames/chiptune-dj/actions/runs/47873977857)
 
 ## 10. Distribution and licensing
 
-- The public Pages build starts with an empty set. Use **+ File** to import modules. The original placeholder modules and manifest are kept locally in `local-demo/`, outside Git and the build. Add authorized tracks to `public/set/` and list them in its manifest to ship a preloaded set.
+- The production Cloudflare build includes the owner-authorized catalog in `public/song/` and the set in `public/set/`. The initial queue is empty. The original placeholder modules and manifest are kept in `local-demo/` for local tests.
 - The repo includes the license notices associated with the bundled libxmp and WASI components. [Third-party inventory](../LICENSES.md) · [WASM license notices](../public/licenses/)
-- GXSCC-FM GM 0.33 is the proposed default MIDI bank. The draft describes a 126 KB SF2 2.1 bank with a complete GM set, 31 variants, a drum kit and single-cycle chip-style samples. The copy is documented for personal use. Verify redistribution rights and credit Zandro Reveille and GASHISOFT before any public bundle.
-- Review licensing for optional engines and assets before distribution. The draft flagged the LGPL terms for Game Music Emu and GPL considerations for libsidplayfp and libvgm. The earlier personal-use assumption does not establish distribution rights for the current public build.
+- GXSCC-FM GM 0.33 is the default MIDI bank, credited to Zandro Reveille and GASHISOFT. The project owner has authorized the inclusion of the current audio assets in this deployment.
 
 ## 11. Work plan
 

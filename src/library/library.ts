@@ -5,7 +5,7 @@ import { isMidi } from '../audio/deck-engine';
 import { chiptunePage, EMPTY_COLLECTION_STATE, type CollectionState, type CollectionTrack } from './collection';
 import { readMidiTempo } from './midi-tempo';
 
-/** Extensions libxmp plays; others are still accepted and rejected by the engine with a clear message. */
+/** Tracker formats offered for playback in the collection. */
 export const TRACKER_EXTENSIONS = [
   'mod', 'xm', 's3m', 'it', 'mtm', 'stm', '669', 'far', 'med', 'mmd0', 'mmd1', 'mmd2', 'mmd3', 'okt', 'okta',
   'ult', 'ptm', 'mdl', 'dbm', 'amf', 'gdm', 'imf', 'psm', 'rtm', 'umx', 'fnk', 'dsm', 'liq', 'mgt', 'stx', 'sym',
@@ -39,7 +39,10 @@ function openDb(): Promise<IDBDatabase> {
       if (!req.result.objectStoreNames.contains(STORE)) req.result.createObjectStore(STORE, { keyPath: 'id' });
       if (!req.result.objectStoreNames.contains(STATE_STORE)) req.result.createObjectStore(STATE_STORE);
     };
-    req.onsuccess = () => resolve(req.result);
+    req.onsuccess = () => {
+      req.result.onversionchange = () => req.result.close();
+      resolve(req.result);
+    };
     req.onerror = () => reject(req.error);
   });
 }
@@ -127,17 +130,17 @@ export class Library {
           getData: () => this.cached(id, async () => {
             const path = track.file.split('/');
             if (path.some((part) => !part || part === '..' || part === '.' || /[\\:]/.test(part))) {
-              throw new Error('Percorso del brano non valido.');
+              throw new AppError('CORRUPT_FILE', 'The catalog contains an invalid track path', { details: { file: track.file } });
             }
             const url = `${base}${path.map(encodeURIComponent).join('/')}`;
             const response = await fetch(url);
-            if (!response.ok) throw new AppError('NETWORK_FAILED', 'Brano non disponibile', { details: { url, status: response.status } });
+            if (!response.ok) throw new AppError('NETWORK_FAILED', 'This track could not be downloaded', { details: { url, status: response.status } });
             return response.arrayBuffer();
           }),
         };
       });
     } catch (err) {
-      reportError(new AppError('NETWORK_FAILED', 'Il catalogo dei brani non è disponibile', { cause: err }), 'library.catalogTracks');
+      reportError(new AppError('NETWORK_FAILED', 'The song catalog could not be loaded', { cause: err, details: { url: `${base}catalog.json` } }), 'library.catalogTracks');
       return [];
     }
   }
@@ -162,7 +165,7 @@ export class Library {
         getData: () =>
           this.cached(f.id, async () => {
             const row = await tx<StoredFile>(db, 'readonly', (s) => s.get(f.id) as IDBRequest<StoredFile>);
-            if (!row) throw new Error('File locale non disponibile.');
+            if (!row) throw new AppError('STORAGE_FAILED', 'This file is no longer in the app storage');
             return row.data;
           }),
       }));

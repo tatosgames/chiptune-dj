@@ -16,7 +16,7 @@ export type MixerCommand =
   /** SoundFont (SF2/SF3/DLS) used by every MIDI deck loaded afterwards. */
   | { type: 'soundfont'; deck: DeckId; data: ArrayBuffer }
   /** Starts the deck. With `syncTo`, it starts exactly when that deck crosses the next `quantize` boundary. */
-  | { type: 'play'; deck: DeckId; syncTo?: DeckId; quantize?: Quantize }
+  | { type: 'play'; deck: DeckId; syncTo?: DeckId; quantize?: Quantize; matchTempo?: boolean }
   | { type: 'pause'; deck: DeckId }
   | { type: 'muteMask'; deck: DeckId; muted: boolean[] }
   | { type: 'jump'; deck: DeckId; order: number; row?: number; quantize: Quantize }
@@ -63,6 +63,6 @@ export type MixerEvent =
       contextTime: number;
     }
   /** A deck that waited for a sync boundary actually started. */
-  | { type: 'started'; deck: DeckId; contextTime: number }
+  | { type: 'started'; deck: DeckId; contextTime: number; tempoFactor?: number }
   /** The song reached its end and wrapped to its restart position. */
   | { type: 'ended'; deck: DeckId; contextTime: number };

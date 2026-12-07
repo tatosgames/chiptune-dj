@@ -2,7 +2,7 @@ import workletUrl from './dj-worklet.ts?worker&url';
 import type { DeckId, DeckState, MixerCommand, MixerEvent } from './protocol';
 import type { ModuleMeta } from './xmp-engine';
 import { crossfadeGains } from '../dj/tempo';
-import { AppError } from '../errors';
+import { AppError, toErrorInfo } from '../errors';
 import { reportError } from '../error-center';
 
 type Listener = (ev: MixerEvent) => void;
@@ -54,11 +54,16 @@ export class Mixer {
       outputChannelCount: [2, 2],
       processorOptions: { module: wasm },
     });
-    this.node.onprocessorerror = (e) =>
-      reportError(new AppError('AUDIO_PROCESSOR_CRASHED', 'The audio processor crashed; reload the page', { cause: e }), 'mixer.processor');
     this.node.connect(this.deckGain[0], 0);
     this.node.connect(this.deckGain[1], 1);
     await new Promise<void>((resolve, reject) => {
+      this.node!.onprocessorerror = (cause) => {
+        const error = new AppError('AUDIO_PROCESSOR_CRASHED', 'The audio processor crashed; reload the page', { cause });
+        for (const load of this.pendingLoads.values()) load.reject(error);
+        this.pendingLoads.clear();
+        this.onEvent({ type: 'error', deck: 0, error: toErrorInfo(error, 'mixer.processor') });
+        reject(error);
+      };
       this.node!.port.onmessage = (e: MessageEvent<MixerEvent>) => {
         if (e.data.type === 'ready') resolve();
         else if (e.data.type === 'error' && e.data.error.where === 'worklet.init') reject(AppError.fromInfo(e.data.error));
@@ -129,7 +134,12 @@ export class Mixer {
     const id = ++this.loadSeq;
     return new Promise((resolve, reject) => {
       this.pendingLoads.set(id, { resolve, reject });
-      this.send({ type: 'load', deck, id, data: data.slice(0), name });
+      try {
+        this.send({ type: 'load', deck, id, data: data.slice(0), name });
+      } catch (error) {
+        this.pendingLoads.delete(id);
+        reject(error);
+      }
     });
   }
 

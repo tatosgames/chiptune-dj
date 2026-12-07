@@ -1,3 +1,4 @@
+import { AppError } from '../errors';
 import { chiptunePage, type CollectionTrack } from './collection';
 import { titleFromFile } from './library';
 
@@ -17,8 +18,10 @@ export class OnlineLibrary {
   async search(query: string, signal?: AbortSignal): Promise<{ items: CollectionTrack[]; total: number }> {
     const url = this.url('search', 'q', query);
     const response = await fetch(url, { signal });
-    if (!response.ok) throw new Error(response.status === 429
-      ? 'Troppe richieste. Riprova tra poco.' : 'La ricerca su Chiptune.app non è disponibile.');
+    if (!response.ok) {
+      throw new AppError('NETWORK_FAILED', response.status === 429
+        ? 'Too many requests; try again shortly' : 'Chiptune.app search is not available', { details: { url, status: response.status } });
+    }
     const data = await response.json() as { items: SearchItem[]; total: number };
     const items = new Map<string, CollectionTrack>();
     for (const item of data.items) {
@@ -39,19 +42,35 @@ export class OnlineLibrary {
       const response = await fetch(this.url('audio', 'ticket', track.ticket));
       if (response.ok) return response.arrayBuffer();
       if (response.status !== 401 && response.status !== 403 && response.status !== 410) {
-        throw new Error('Il file non è disponibile. Apri il brano su Chiptune.app.');
+        throw new AppError('NETWORK_FAILED', 'This file is not available; open the track on Chiptune.app');
       }
     }
-    const refreshed = (await this.search(track.name.slice(0, 100))).items.find((item) => item.id === track.id);
-    if (!refreshed?.ticket) throw new Error('File non disponibile per l’importazione da Chiptune.app.');
-    const response = await fetch(this.url('audio', 'ticket', refreshed.ticket));
-    if (!response.ok) throw new Error('Il file non è disponibile. Apri il brano su Chiptune.app.');
+    const ticket = await this.refreshTicket(track);
+    if (!ticket) throw new AppError('NETWORK_FAILED', 'This file cannot be imported from Chiptune.app');
+    const response = await fetch(this.url('audio', 'ticket', ticket));
+    if (!response.ok) throw new AppError('NETWORK_FAILED', 'This file is not available; open the track on Chiptune.app', { details: { status: response.status } });
     return response.arrayBuffer();
   }
 
+  private async refreshTicket(track: CollectionTrack): Promise<string | undefined> {
+    if (track.description && track.id.startsWith('chiptune:')) {
+      const url = new URL(this.url('track', 'id', track.id.slice(9)));
+      url.searchParams.set('path', track.description);
+      const response = await fetch(url);
+      if (response.ok) return ((await response.json()) as SearchItem).ticket;
+      if (response.status !== 404) {
+        throw new AppError('NETWORK_FAILED', response.status === 429
+          ? 'Too many requests; try again shortly' : 'Chiptune.app track lookup is not available', {
+          details: { status: response.status },
+        });
+      }
+    }
+    return (await this.search(track.name.slice(0, 100))).items.find((item) => item.id === track.id)?.ticket;
+  }
+
   private url(path: string, key: string, value: string): string {
-    if (!this.base) throw new Error('La ricerca online non è configurata.');
-    const url = new URL(`${this.base}/${path}`);
+    if (!this.base) throw new AppError('NETWORK_FAILED', 'Online search is not configured');
+    const url = new URL(`${this.base}/${path}`, window.location.origin);
     url.searchParams.set(key, value);
     return url.href;
   }

@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createWorker } from './index.ts';
 
-const ORIGIN = 'https://tatosgames.github.io';
+const ORIGIN = 'https://example.test';
 const SECOND_ORIGIN = 'http://localhost:5173';
 const SOURCE = 'https://gifx.co/music/Game%20MIDI/Sonic/Sonicboom.mid';
 const NOW = 1750000000000;
@@ -22,7 +22,14 @@ function harness(audio = () => new Response(midi), items = [sample]) {
   const worker = createWorker(async (input, options) => {
     const url = new URL(input);
     calls.push({ url, options });
-    if (url.hostname === 'chiptune.app') return Response.json({ items, total: items.length });
+    if (url.hostname === 'chiptune.app') {
+      if (url.pathname === '/api/browse') {
+        return Response.json(items.map((item) => ({
+          type: 'file', path: item.file, songId: item.song_id, href: item.href,
+        })));
+      }
+      return Response.json({ items, total: items.length });
+    }
     assert.equal(url.href, SOURCE);
     return audio();
   }, () => time);
@@ -30,8 +37,8 @@ function harness(audio = () => new Response(midi), items = [sample]) {
     calls,
     env,
     advance(ms) { time += ms; },
-    get(path, { origin = ORIGIN, ...init } = {}) {
-      return worker.fetch(new Request(`https://test.workers.dev${path}`, { ...init, headers: { Origin: origin } }), env);
+    get(path, { origin = ORIGIN, headers, ...init } = {}) {
+      return worker.fetch(new Request(`https://test.workers.dev${path}`, { ...init, headers: headers ?? { Origin: origin } }), env);
     },
   };
 }
@@ -42,8 +49,22 @@ async function firstTicket(worker) {
   return items[0].ticket;
 }
 
+test('the production API supports same-origin search and audio without a CORS allowlist', async () => {
+  const worker = harness();
+  delete worker.env.ALLOWED_ORIGINS;
+  const request = { headers: { 'Sec-Fetch-Site': 'same-origin' } };
+  const response = await worker.get('/api/search?q=Sonic', request);
+  assert.equal(response.status, 200);
+  const { items: [{ ticket }] } = await response.json();
+  const audio = await worker.get(`/api/audio?ticket=${encodeURIComponent(ticket)}`, request);
+  assert.equal(audio.status, 200);
+  assert.deepEqual(new Uint8Array(await audio.arrayBuffer()), midi);
+  assert.equal((await worker.get('/api/search?q=Sonic', { origin: SECOND_ORIGIN })).status, 403);
+});
+
 test('search normalizes catalog items, deduplicates IDs, and only signs compatible approved URLs', async () => {
   const worker = harness(undefined, [
+    { ...sample, file: 'External listing/Sonicboom.mid', href: 'https://modland.com/pub/modules/Sonicboom.mid' },
     sample,
     { ...sample, file: 'Another listing/Sonicboom.mid' },
     { ...sample, song_id: 'console', file: 'Sonic.vgz', href: 'https://gifx.co/music/Sonic.vgz' },
@@ -60,10 +81,10 @@ test('search normalizes catalog items, deduplicates IDs, and only signs compatib
   const { items, total } = await response.json();
   assert.equal(worker.calls[0].url.origin, 'https://chiptune.app');
   assert.equal(worker.calls[0].url.pathname, '/api/search');
-  assert.equal(worker.calls[0].url.searchParams.get('query'), 'Sonic CD & friends');
+  assert.equal(worker.calls[0].url.searchParams.get('query'), 'Sonic CD friends');
   assert.equal(worker.calls[0].url.searchParams.get('limit'), '30');
   assert.equal(worker.calls[0].options.redirect, 'manual');
-  assert.equal(total, 9);
+  assert.equal(total, 10);
   assert.equal(items.length, 7);
   const [{ ticket, ...first }] = items;
   assert.ok(ticket);
@@ -88,6 +109,20 @@ test('downloads a signed, origin-bound track and blocks altered, expired or cros
   worker.advance(15 * 60 * 1000);
   assert.equal((await worker.get(path)).status, 410);
   assert.equal(worker.calls.length, 2);
+});
+
+test('refreshes a ticket using the exact catalog path and ID even when a title search is ambiguous', async () => {
+  const worker = harness();
+  const path = `/track?id=${sample.song_id}&path=${encodeURIComponent(sample.file)}`;
+  const response = await worker.get(path);
+  assert.equal(response.status, 200);
+  const track = await response.json();
+  assert.equal(track.file, sample.file);
+  assert.ok(track.ticket);
+  assert.equal(worker.calls[0].url.pathname, '/api/browse');
+  assert.equal(worker.calls[0].url.searchParams.get('path'), 'Game MIDI/Sonic');
+  assert.equal((await worker.get(path.replace(sample.song_id, 'wrong-id'))).status, 404);
+  assert.equal((await worker.get('/track?id=unknown&path=../private.mid')).status, 400);
 });
 
 test('enforces CORS, routes, methods, rates and query size', async () => {

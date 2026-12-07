@@ -16,7 +16,7 @@ class FakeMixer implements MixerPort {
   private wallStart = Date.now();
   private audioStart = 10;
   private frozen = false;
-  ctx = { get currentTime() { return 0; } };
+  ctx: MixerPort['ctx'];
   state: [DeckState, DeckState] = [this.empty(), this.empty()];
   meta: [ModuleMeta | null, ModuleMeta | null] = [null, null];
   sent: MixerCommand[] = [];
@@ -29,7 +29,7 @@ class FakeMixer implements MixerPort {
     const clock = this;
     this.ctx = { get currentTime() {
       return clock.audioStart + (clock.frozen ? 0 : (Date.now() - clock.wallStart) / 1000);
-    } };
+    }, get state() { return clock.frozen ? 'suspended' : 'running'; } };
   }
 
   freezeClock() {
@@ -93,6 +93,48 @@ async function flush() {
 describe('Player with Auto DJ', () => {
   beforeEach(() => vi.useFakeTimers());
   afterEach(() => vi.useRealTimers());
+
+  it('advances to the next pattern on the next beat with loop disabled', async () => {
+    const m = new FakeMixer();
+    const p = new Player(m);
+    p.setPlaylist(tracks);
+    await p.playIndex(0);
+    p.jumpBy(1);
+    expect(m.last('jump')).toEqual({ type: 'jump', deck: 0, order: 1, quantize: 'beat' });
+    expect(m.state[0].loopPattern).toBe(false);
+  });
+
+  it('seeks to a beat and crossfades for one bar without changing the song or its mutes', async () => {
+    const m = new FakeMixer();
+    const p = new Player(m);
+    p.setPlaylist(tracks);
+    await p.playIndex(0);
+    p.toggleMute(2);
+    await p.seek(3, 0.53);
+    expect(m.last('jump')).toMatchObject({ deck: 1, order: 3, row: 32, quantize: 'now' });
+    expect(m.last('play')).toMatchObject({ deck: 1, syncTo: 0, quantize: 'beat' });
+    expect(m.last('muteMask')).toMatchObject({ deck: 1, muted: [false, false, true, false] });
+    m.emit({ type: 'started', deck: 1, contextTime: m.ctx.currentTime });
+    expect(m.fades[0].seconds).toBeCloseTo(1.92);
+    vi.advanceTimersByTime(2300);
+    expect(p.mix).toBeNull();
+    expect(p.active).toBe(1);
+    expect(p.track?.id).toBe('a');
+    expect(p.muted[2]).toBe(true);
+  });
+
+  it('seeks a paused song without starting either deck', async () => {
+    const m = new FakeMixer();
+    const p = new Player(m);
+    p.setPlaylist(tracks);
+    await p.playIndex(0);
+    p.togglePlay();
+    await p.seek(3, 0.5);
+    expect(m.last('jump')).toMatchObject({ deck: 0, order: 3, row: 32, quantize: 'now' });
+    expect(p.playing).toBe(false);
+    expect(p.mix).toBeNull();
+    expect(m.fades).toEqual([]);
+  });
 
   it('preloads the next track on the idle deck and mixes at the exit pattern with tempo match', async () => {
     const m = new FakeMixer();
@@ -207,6 +249,16 @@ describe('Player with Auto DJ', () => {
     await flush();
     expect(replacement.getData).toHaveBeenCalledOnce();
     expect(p.nextReady).toBe(true);
+  });
+
+  it('seeks to a row using the target order length', async () => {
+    const m = new FakeMixer();
+    const p = new Player(m);
+    p.setPlaylist(tracks);
+    await p.playIndex(0);
+    m.meta[0] = { ...META, orderRows: [64, 32] };
+    await p.seek(1, 0.75);
+    expect(m.last('jump')).toMatchObject({ deck: 1, order: 1, row: 24, quantize: 'now' });
   });
 
   it('keeps the incoming song and applies the latest queue after the mix', async () => {

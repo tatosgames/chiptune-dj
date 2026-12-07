@@ -2,11 +2,11 @@ import { reportError } from '../error-center';
 import type { DeckId, DeckState, MixerCommand, MixerEvent, Quantize } from '../audio/protocol';
 import type { ModuleMeta } from '../audio/xmp-engine';
 import type { TempoRange } from '../library/midi-tempo';
-import { exitOrder, matchTempo, rowsPerSecond, secondsForRows, type TempoMatch } from './tempo';
+import { exitOrder, matchTempo, ROWS_PER_BEAT, rowsPerSecond, secondsForRows, type TempoMatch } from './tempo';
 
 /** What the player needs from the audio side (the real Mixer, or a fake in tests). */
 export interface MixerPort {
-  readonly ctx: { readonly currentTime: number };
+  readonly ctx: Pick<AudioContext, 'currentTime' | 'state'>;
   readonly state: [DeckState, DeckState];
   readonly meta: [ModuleMeta | null, ModuleMeta | null];
   on(fn: (ev: MixerEvent) => void): () => void;
@@ -43,7 +43,8 @@ export interface MixInfo {
   from: DeckId;
   to: DeckId;
   match: TempoMatch;
-  phase: 'waiting' | 'fading';
+  phase: 'loading' | 'waiting' | 'fading';
+  seek?: { order: number; row: number };
 }
 
 export interface PlayerView {
@@ -59,6 +60,7 @@ export interface PlayerView {
 }
 
 const SETTLE_STEPS = 24;
+const ROWS_PER_BAR = 4 * ROWS_PER_BEAT;
 
 /**
  * Single owner of playback: playlist position, which deck is live, mute/solo, quantized jumps and Auto DJ.
@@ -80,7 +82,7 @@ export class Player {
   private currentLoadToken = 0;
   private loading = false;
   private fadeTimer: ReturnType<typeof setTimeout> | null = null;
-  private settleTimer: ReturnType<typeof setInterval> | null = null;
+  private settleTimer: ReturnType<typeof setTimeout> | null = null;
   private listeners = new Set<() => void>();
   private trackChange = new Set<(index: number) => void>();
 
@@ -208,7 +210,12 @@ export class Player {
     }
     const playing = this.playing;
     this.mixer.send({ type: playing ? 'pause' : 'play', deck: this.active });
-    if (this.mix) this.mixer.send({ type: playing ? 'pause' : 'play', deck: this.mix.to });
+    if (playing && this.mix?.seek) {
+      const { order, row } = this.mix.seek;
+      this.cancelMix();
+      this.mixer.send({ type: 'jump', deck: this.active, order, row, quantize: 'now' });
+      void this.preloadNext();
+    } else if (this.mix) this.mixer.send({ type: playing ? 'pause' : 'play', deck: this.mix.to });
   }
 
   /** With Auto DJ on, "next" mixes in at the next beat; otherwise it cuts to the next track. */
@@ -230,7 +237,7 @@ export class Player {
     this.autoDj = on;
     if (on) void this.preloadNext();
     else {
-      this.cancelMix();
+      if (!this.mix?.seek) this.cancelMix();
       this.invalidateNext();
     }
     this.changed();
@@ -252,11 +259,66 @@ export class Player {
   }
 
   /** Jump relative to the current order position, landing on the chosen boundary. */
-  jumpBy(delta: number, quantize: Quantize = 'pattern'): void {
+  jumpBy(delta: number, quantize: Quantize = 'beat'): void {
     const info = this.mixer.state[this.active].info;
-    if (!info) return;
+    if (!info || this.loading) return;
     const target = Math.min(info.length - 1, Math.max(0, info.pos + delta));
+    if (target === info.pos) return;
+    if (this.mix?.seek) {
+      this.cancelMix();
+      void this.preloadNext();
+    }
     this.mixer.send({ type: 'jump', deck: this.active, order: target, quantize });
+  }
+
+  /** Cue a second copy, then replace the live position over one bar without changing tracks. */
+  async seek(order: number, rowFraction: number): Promise<void> {
+    const track = this.track;
+    const from = this.active;
+    const meta = this.mixer.meta[from];
+    if (!track || !meta?.length || this.loading || !Number.isInteger(order) || !Number.isFinite(rowFraction)) return;
+    order = Math.max(0, Math.min(order, meta.length - 1));
+    const live = this.mixer.state[from];
+    const rows = meta.orderRows[order] || live.info?.numRows || 64;
+    const position = Math.max(0, Math.min(rows - 1, rowFraction * rows));
+    const row = Math.floor(position / ROWS_PER_BEAT) * ROWS_PER_BEAT;
+    this.cancelMix();
+    if (!live.playing) {
+      this.mixer.send({ type: 'jump', deck: from, order, row, quantize: 'now' });
+      void this.preloadNext();
+      return;
+    }
+
+    this.invalidateNext();
+    const to = this.idle;
+    const mix: MixInfo = {
+      from, to, phase: 'loading', seek: { order, row }, match: { factor: live.tempoFactor, ratio: 1, matched: false },
+    };
+    this.mix = mix;
+    this.mixer.setDeckGain(to, 0);
+    this.changed();
+    try {
+      const data = await track.getData();
+      if (this.mix !== mix) return;
+      await this.mixer.load(to, data, track.name);
+      if (this.mix !== mix) return;
+      this.clearSettle();
+      mix.phase = 'waiting';
+      mix.match.factor = this.mixer.state[from].tempoFactor;
+      this.mixer.send({ type: 'tempo', deck: to, factor: mix.match.factor });
+      this.mixer.send({ type: 'jump', deck: to, order, row, quantize: 'now' });
+      this.mixer.send({ type: 'muteMask', deck: to, muted: this.effectiveMutes() });
+      if (this.mixer.state[from].loopPattern) this.mixer.send({ type: 'loopPattern', deck: to, enabled: true, order });
+      this.mixer.send({ type: 'play', deck: to, syncTo: from, quantize: 'beat', matchTempo: true });
+      this.changed();
+    } catch (err) {
+      if (this.mix !== mix) return;
+      const info = reportError(err, 'player.seek', { track: track.name, order, row });
+      this.error = info.message;
+      this.cancelMix();
+      this.changed();
+      void this.preloadNext();
+    }
   }
 
   jumpTo(order: number, quantize: Quantize = 'pattern'): void {
@@ -266,6 +328,9 @@ export class Player {
   toggleLoop(): void {
     const s = this.mixer.state[this.active];
     this.mixer.send({ type: 'loopPattern', deck: this.active, enabled: !s.loopPattern });
+    if (this.mix?.seek && this.mix.phase !== 'loading') {
+      this.mixer.send({ type: 'loopPattern', deck: this.mix.to, enabled: !s.loopPattern, order: this.mix.seek.order });
+    }
   }
 
   private effectiveMutes(): boolean[] {
@@ -274,7 +339,11 @@ export class Player {
   }
 
   private pushMutes() {
-    this.mixer.send({ type: 'muteMask', deck: this.active, muted: this.effectiveMutes() });
+    const muted = this.effectiveMutes();
+    this.mixer.send({ type: 'muteMask', deck: this.active, muted });
+    if (this.mix?.seek && this.mix.phase !== 'loading') {
+      this.mixer.send({ type: 'muteMask', deck: this.mix.to, muted });
+    }
     this.changed();
   }
 
@@ -336,13 +405,16 @@ export class Player {
     if (!this.mix) return;
     const s = this.mixer.state[this.mix.from];
     const info = s.info;
-    const rows = (info?.numRows || 64) * this.settings.fadePatterns;
-    const seconds = info ? secondsForRows(rows, info.bpm, info.speed, s.tempoFactor) : 8;
+    const seek = this.mix.seek;
+    const rows = seek ? ROWS_PER_BAR : (info?.numRows || 64) * this.settings.fadePatterns;
+    const seconds = (info && secondsForRows(rows, info.bpm, info.speed, s.tempoFactor)) || (seek ? 2 : 8);
     this.mix.phase = 'fading';
     const end = this.mixer.crossfade(this.mix.from, this.mix.to, startTime, seconds) + 0.12;
     const finishOnAudioTime = () => {
       const remaining = (end - this.mixer.ctx.currentTime) * 1000;
-      if (remaining > 0) {
+      if (this.mixer.ctx.state !== 'running') {
+        this.fadeTimer = setTimeout(finishOnAudioTime, 80);
+      } else if (remaining > 0) {
         // AudioContext.currentTime stops during preview. Recheck instead of ending on wall time.
         this.fadeTimer = setTimeout(finishOnAudioTime, Math.max(4, Math.min(remaining, 80)));
       } else {
@@ -361,14 +433,15 @@ export class Player {
     this.mixer.send({ type: 'pause', deck: mix.from });
     this.mixer.send({ type: 'loopPattern', deck: mix.from, enabled: false });
     this.active = mix.to;
-    this.index = this.nextIndex() >= 0 ? this.index + 1 : this.index;
+    if (!mix.seek) this.index = this.nextIndex() >= 0 ? this.index + 1 : this.index;
     this.mix = null;
     this.invalidateNext();
     this.applyQueuedPlaylist(this.track, outgoing?.id);
-    const meta = this.mixer.meta[this.active];
-    this.resetChannels(meta?.channels ?? 0);
     this.settleTempo(mix.match.factor);
-    this.emitTrackChange();
+    if (!mix.seek) {
+      this.resetChannels(this.mixer.meta[this.active]?.channels ?? 0);
+      this.emitTrackChange();
+    }
     this.changed();
     void this.preloadNext();
   }
@@ -385,21 +458,30 @@ export class Player {
       return;
     }
     let lastStep = 0;
-    const interval = (duration * 1000) / SETTLE_STEPS;
-    this.settleTimer = setInterval(() => {
+    const advanceOnAudioTime = () => {
+      if (this.mixer.ctx.state !== 'running') {
+        this.settleTimer = setTimeout(advanceOnAudioTime, 80);
+        return;
+      }
       const elapsed = this.mixer.ctx.currentTime - started;
-      const step = Math.min(SETTLE_STEPS, Math.floor(elapsed / duration * SETTLE_STEPS));
-      if (step <= lastStep) return;
-      lastStep = step;
-      const t = step / SETTLE_STEPS;
-      const factor = from + (1 - from) * t;
-      this.mixer.send({ type: 'tempo', deck, factor: step >= SETTLE_STEPS ? 1 : factor });
-      if (step >= SETTLE_STEPS) this.clearSettle();
-    }, interval);
+      const step = Math.min(SETTLE_STEPS, Math.floor(elapsed / duration * SETTLE_STEPS + 1e-8));
+      if (step > lastStep) {
+        lastStep = step;
+        const factor = from + (1 - from) * (step / SETTLE_STEPS);
+        this.mixer.send({ type: 'tempo', deck, factor: step >= SETTLE_STEPS ? 1 : factor });
+      }
+      if (step >= SETTLE_STEPS) {
+        this.settleTimer = null;
+        return;
+      }
+      const remaining = ((step + 1) * duration / SETTLE_STEPS - elapsed) * 1000;
+      this.settleTimer = setTimeout(advanceOnAudioTime, Math.max(4, Math.min(remaining, 80)));
+    };
+    advanceOnAudioTime();
   }
 
   private clearSettle() {
-    if (this.settleTimer) clearInterval(this.settleTimer);
+    if (this.settleTimer) clearTimeout(this.settleTimer);
     this.settleTimer = null;
   }
 
@@ -429,7 +511,10 @@ export class Player {
         break;
       }
       case 'started':
-        if (this.mix && ev.deck === this.mix.to && this.mix.phase === 'waiting') this.beginFade(ev.contextTime);
+        if (this.mix && ev.deck === this.mix.to && this.mix.phase === 'waiting') {
+          if (this.mix.seek && ev.tempoFactor !== undefined) this.mix.match.factor = ev.tempoFactor;
+          this.beginFade(ev.contextTime);
+        }
         break;
       case 'ended':
         if (ev.deck !== this.active || this.mix) break;
