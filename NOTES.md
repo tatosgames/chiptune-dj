@@ -47,6 +47,12 @@
 - MIDI detection now finds "MThd" in the first 512 bytes (MacBinary and other wrappers).
 - Tested: tsc, 39/39 tests (5 new), headless Chrome: wrapped MIDI plays, a fake .mid shows the English message and the full console group.
 
+### Update 18:00 · Why GitHub Pages looked slow, PWA update flow
+- GitHub Actions is fast: the run for 307e22d took 38 s (build job 20 s: npm ci 3 s, tests 2 s, build 3 s; deploy job 10 s) and succeeded at 17:43. The two failed runs at 17:01 and 17:02 were earlier commits.
+- The real delay was the service worker: it precached the whole `public/song` collection (about 16 MB) and a new version only activated after downloading all of it, then still needed a reload. Until then the phone kept serving the old build.
+- Fixes: `song/**` left out of the precache (precache now 14 files, 1.6 MB) and cached at first play instead (`songs` cache, CacheFirst; catalog StaleWhileRevalidate). Updates use `virtual:pwa-register` in prompt mode: the new version is applied with a reload as soon as nothing is playing, never mid-track. The console prints `[Chiptune DJ] build <commit> (<time>)` at startup and every error report carries the build id.
+- Tested in headless Chrome: service worker active and controlling, a song lands in the `songs` cache only when fetched, a new build found during playback waits, reload happens right after pause with the new build time.
+
 ### Next
 1. Test on Luca's Android (Chrome), including screen lock and Media Session controls.
 2. MIDI engine (spessasynth_lib, GXSCC-FM GM 0.33 as default SoundFont) behind the same deck interface.

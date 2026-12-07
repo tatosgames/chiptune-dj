@@ -48,6 +48,7 @@ function log(info: ErrorInfo) {
 /** Reports an error and returns its normalised form (use `.message` for the UI). */
 export function reportError(err: unknown, where: string, details: Record<string, unknown> = {}): ErrorInfo {
   const info = toErrorInfo(err, where, details);
+  if (typeof __BUILD_ID__ !== 'undefined') info.details = { build: __BUILD_ID__, ...info.details };
   history.push(info);
   if (history.length > HISTORY_SIZE) history.shift();
   log(info);

@@ -6,8 +6,11 @@ import { View } from './ui/view';
 import { icon } from './ui/icons';
 import { AppError } from './errors';
 import { installGlobalErrorHandlers, reportError } from './error-center';
+import { Updater } from './update/updater';
+import { mountUpdateUi } from './ui/update-ui';
 
 installGlobalErrorHandlers();
+console.info(`[Chiptune DJ] build ${__BUILD_ID__} (${__BUILD_TIME__})`);
 
 const app = document.getElementById('app')!;
 const gate = document.createElement('div');
@@ -102,3 +105,38 @@ startBtn.onclick = async () => {
     gate.append(msg);
   }
 })();
+
+// PWA updates (src/update/updater.ts): version.json is checked at start, every 15 minutes, when the app
+// returns to the foreground and when back online; the service worker downloads the new version in the
+// background and the user applies it from the banner (or it starts at the next app launch).
+if ('serviceWorker' in navigator && !import.meta.env.DEV) {
+  void import('virtual:pwa-register').then(({ registerSW }) => {
+    let registration: ServiceWorkerRegistration | undefined;
+    const updater = new Updater({
+      currentBuild: __BUILD_ID__,
+      async fetchVersion() {
+        const res = await fetch(`${import.meta.env.BASE_URL}version.json?t=${Date.now()}`, { cache: 'no-store' });
+        if (!res.ok) throw new Error(`HTTP ${res.status} ${res.statusText}`);
+        return res.json();
+      },
+      async requestDownload() {
+        if (!registration) return false;
+        await registration.update();
+        return !!(registration.installing || registration.waiting);
+      },
+      applyUpdate: () => updateSW(true),
+    });
+    const updateSW = registerSW({
+      immediate: true,
+      onNeedRefresh: () => updater.downloaded(),
+      onRegisteredSW(_url, reg) {
+        registration = reg;
+        updater.startAutoCheck();
+      },
+      onRegisterError: (err) => reportError(err, 'main.serviceWorker'),
+    });
+    const top = document.querySelector<HTMLElement>('.top');
+    if (top) mountUpdateUi(top, updater);
+    Object.assign(window, { __djUpdater: updater });
+  });
+}
