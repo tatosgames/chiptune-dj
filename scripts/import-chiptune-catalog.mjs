@@ -1,5 +1,5 @@
 import { createWriteStream } from 'node:fs';
-import { mkdir, rename, rm } from 'node:fs/promises';
+import { mkdir, rename, rm, writeFile } from 'node:fs/promises';
 import { extname, join, resolve } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { Readable } from 'node:stream';
@@ -15,12 +15,13 @@ Usage: node scripts/import-chiptune-catalog.mjs [options]
 
   --out DIRECTORY       Checkpoint and export directory (default: ${DEFAULT_OUTPUT})
   --path PATH           Optional catalog subtree (default: the entire catalog)
-  --interval-ms N       Minimum time between request starts (default: 500)
+  --interval-ms N       Minimum time between all request starts (default: 200)
+  --concurrency N       Maximum simultaneous directory requests (default: 4)
   --max-directories N   Stop after fetching N directories; rerun to resume
   --status              Read the checkpoint without making any network requests
   --help                Show this help
 
-Outputs catalog.sqlite (resumable checkpoint) and catalog.json (verified export).
+Outputs catalog.sqlite (resumable checkpoint), catalog.json and verified.json.
 Only catalog data is fetched. No audio files are downloaded.
 `.trim();
 
@@ -50,7 +51,7 @@ function createApi(fetcher, interval) {
     const url = new URL(`/api/${endpoint}`, ORIGIN);
     if (path !== undefined) url.searchParams.set('path', path);
     for (let attempt = 0; ; attempt++) {
-      await sleep(Math.max(0, nextRequestAt - Date.now()));
+      for (let wait; (wait = nextRequestAt - Date.now()) > 0;) await sleep(wait);
       nextRequestAt = Date.now() + interval;
       let response;
       try {
@@ -64,14 +65,16 @@ function createApi(fetcher, interval) {
       }
       if (response?.ok) return response.json();
       const status = response?.status;
+      const retryAfter = response?.headers.get('Retry-After');
+      const retryMs = !retryAfter ? 0 : /^\d+$/.test(retryAfter)
+        ? Number(retryAfter) * 1000 : (Date.parse(retryAfter) - Date.now()) || 0;
+      if (!status || status === 429 || status >= 500) {
+        nextRequestAt = Math.max(nextRequestAt, Date.now() + Math.max(retryMs, 1000 * 2 ** attempt));
+      }
       if (response) await response.body?.cancel();
       if (attempt === 4 || (status && status !== 429 && status < 500)) {
         throw new Error(`HTTP ${status ?? 'connection error'} for ${url.pathname} (${path ?? 'totals'}).`);
       }
-      const retryAfter = response?.headers.get('Retry-After');
-      const retryMs = !retryAfter ? 0 : /^\d+$/.test(retryAfter)
-        ? Number(retryAfter) * 1000 : (Date.parse(retryAfter) - Date.now()) || 0;
-      nextRequestAt = Math.max(nextRequestAt, Date.now() + Math.max(retryMs, 1000 * 2 ** attempt));
     }
   };
 }
@@ -186,6 +189,8 @@ function saveDirectory(db, directory, entries) {
 async function exportCatalog(db, output, scan, unique) {
   const location = join(output, 'catalog.json');
   const temporary = `${location}.${process.pid}.tmp`;
+  const proof = join(output, 'verified.json');
+  const temporaryProof = `${proof}.${process.pid}.tmp`;
   const summary = {
     schema: 'chiptune-app.catalog',
     schemaVersion: SCHEMA_VERSION,
@@ -220,8 +225,11 @@ async function exportCatalog(db, output, scan, unique) {
   try {
     await pipeline(Readable.from(json()), createWriteStream(temporary, { flags: 'wx' }));
     await rename(temporary, location);
+    await writeFile(temporaryProof, `${JSON.stringify(summary, null, 2)}\n`, { flag: 'wx' });
+    await rename(temporaryProof, proof);
   } finally {
     await rm(temporary, { force: true });
+    await rm(temporaryProof, { force: true });
   }
   return location;
 }
@@ -230,7 +238,8 @@ export async function run(args, { fetcher = fetch, log = console.log } = {}) {
   const { values } = parseArgs({ args, options: {
     out: { type: 'string', default: DEFAULT_OUTPUT },
     path: { type: 'string' },
-    'interval-ms': { type: 'string', default: '500' },
+    'interval-ms': { type: 'string', default: '200' },
+    concurrency: { type: 'string', default: '4' },
     'max-directories': { type: 'string' },
     status: { type: 'boolean' },
     help: { type: 'boolean' },
@@ -238,6 +247,7 @@ export async function run(args, { fetcher = fetch, log = console.log } = {}) {
   if (values.help) return log(HELP);
   const output = resolve(values.out);
   const interval = integer(values['interval-ms'], '--interval-ms', 0);
+  const concurrency = integer(values.concurrency, '--concurrency', 1);
   const max = values['max-directories'] === undefined ? Infinity : integer(values['max-directories'], '--max-directories', 1);
   if (!values.status) await mkdir(output, { recursive: true });
   const db = new DatabaseSync(join(output, 'catalog.sqlite'), { readOnly: !!values.status });
@@ -254,11 +264,17 @@ export async function run(args, { fetcher = fetch, log = console.log } = {}) {
     const scan = previous ?? await seed(db, api, scope);
     if (scan.scope !== scope) throw new Error('The checkpoint is for a different scope. Use another --out directory.');
     log(JSON.stringify(progress(db, scan)));
-    const next = db.prepare('SELECT path, expected FROM directories WHERE scanned = 0 ORDER BY path LIMIT 1');
+    const next = db.prepare('SELECT path, expected FROM directories WHERE scanned = 0 ORDER BY path LIMIT ?');
     let processed = 0;
-    for (let dir; processed < max && (dir = next.get()); processed++) {
-      saveDirectory(db, dir, childEntries(await api('browse', dir.path), dir.path));
-      if ((processed + 1) % 250 === 0) log(JSON.stringify(progress(db, scan)));
+    while (processed < max) {
+      const batch = next.all(Math.min(concurrency, max - processed));
+      if (!batch.length) break;
+      const results = await Promise.allSettled(batch.map(async (directory) => {
+        saveDirectory(db, directory, childEntries(await api('browse', directory.path), directory.path));
+        if (++processed % 250 === 0) log(JSON.stringify(progress(db, scan)));
+      }));
+      const failure = results.find((result) => result.status === 'rejected');
+      if (failure) throw failure.reason;
     }
     const current = progress(db, scan);
     if (current.pending) {

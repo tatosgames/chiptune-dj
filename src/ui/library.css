@@ -67,7 +67,7 @@ body:has(.library-dialog[open]) { overflow: hidden; }
 }
 .library-tabs {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: repeat(4, minmax(0, 1fr));
   padding: 0 2px;
   border-bottom: 1px solid var(--line);
 }
@@ -152,6 +152,37 @@ body:has(.library-dialog[open]) { overflow: hidden; }
   padding-bottom: max(12px, env(safe-area-inset-bottom));
   overflow-y: auto;
   overscroll-behavior: contain;
+}
+.library-archive-nav {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto auto;
+  align-items: center;
+  gap: 6px;
+}
+.library-archive-nav strong {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.library-archive-nav button:first-child svg {
+  transform: rotate(90deg);
+}
+.library-archive-folders {
+  display: grid;
+  gap: 4px;
+  margin-bottom: 8px;
+}
+.library-dialog .library-archive-folders button {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+.library-archive-folders span {
+  color: #b6bac6;
+  font-variant-numeric: tabular-nums;
 }
 .library-count {
   display: block;

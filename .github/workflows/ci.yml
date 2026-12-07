@@ -19,5 +19,6 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm test
+      - run: node --test scripts/import-chiptune-catalog.test.mjs scripts/export-chiptune-archive.test.mjs
       - run: node --test worker/index.test.mjs native/sid-check.mjs native/gsf-check.mjs
       - run: npm run build:cloudflare

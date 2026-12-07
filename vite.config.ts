@@ -49,7 +49,7 @@ export default defineConfig(({ mode }) => {
           maximumFileSizeToCacheInBytes: 4 * 1024 * 1024,
           // The song collection (about 16 MB) is not precached: a new version would wait for it before activating.
           // Songs are cached the first time they are played instead.
-          globIgnores: ['song/**', 'version.json'],
+          globIgnores: ['song/**', 'catalog/**', 'version.json'],
           // Workbox treats an unescaped # or ? in a filename as part of the URL syntax.
           manifestTransforms: [
             (entries: Array<{ url: string; revision: string | null; size: number }>) => ({

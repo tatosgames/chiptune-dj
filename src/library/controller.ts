@@ -12,11 +12,13 @@ import {
 import { Library, type LibraryTrack } from './library';
 import { OnlineLibrary } from './online';
 import { ONLINE_AUDIO_EXTENSIONS } from './online-formats';
+import { LibraryArchive, type ArchivePage } from './archive';
 
 export class LibraryController {
   readonly preview: LibraryPreview;
   private readonly screen: LibraryView;
   private readonly online = new OnlineLibrary();
+  private readonly archive = new LibraryArchive();
   private readonly local = new Map<string, LibraryTrack>();
   private catalog: LibraryTrack[] = [];
   private state: CollectionState = EMPTY_COLLECTION_STATE;
@@ -25,6 +27,9 @@ export class LibraryController {
   private results: CollectionTrack[] = [];
   private onlineTotal = 0;
   private onlineRequest: AbortController | null = null;
+  private archiveRequest: AbortController | null = null;
+  private archivePage?: ArchivePage;
+  private archiveError?: string;
   private writes = Promise.resolve();
   private referenceBpm: number | null = null;
   private referenceKey: number | null = null;
@@ -44,6 +49,7 @@ export class LibraryController {
       onStopPreview: () => void this.preview.stop(),
       onQueue: (mode) => this.applySelection(mode),
       onOnlineSearch: (query) => void this.search(query),
+      onArchiveBrowse: (folder, page) => void this.browseArchive(folder, page),
       onOnlineImport: (track) => void this.importTrack(track),
       onAddFiles: (files) => void this.addFiles(files),
       onExport: () => this.downloadFavorites(),
@@ -115,6 +121,7 @@ export class LibraryController {
   private didClose(): void {
     this.opened = false;
     this.onlineRequest?.abort();
+    this.archiveRequest?.abort();
     void this.preview.stop();
   }
 
@@ -174,7 +181,6 @@ export class LibraryController {
     }
   }
 
-
   private render(): void {
     if (!this.opened) return;
     this.screen.render({
@@ -184,6 +190,12 @@ export class LibraryController {
           ...saved, source: 'online', playable: this.online.available && ONLINE_AUDIO_EXTENSIONS.has(saved.ext.toUpperCase()),
         } : { ...saved, unavailable: true, playable: false })),
       online: this.results.map((track) => this.local.get(track.id) ?? track),
+      archive: this.archivePage && {
+        ...this.archivePage,
+        tracks: this.archivePage.tracks.map((track) => this.local.get(track.id) ?? track),
+      },
+      archiveLoading: !!this.archiveRequest,
+      archiveError: this.archiveError,
       favoriteIds: this.state.favorites.map(({ id }) => id),
       selectedIds: [...this.selection],
       referenceBpm: this.referenceBpm,
@@ -267,6 +279,27 @@ export class LibraryController {
     } finally {
       if (this.onlineRequest === request) {
         this.onlineRequest = null;
+        this.render();
+      }
+    }
+  }
+
+  private async browseArchive(folder: number, page: number): Promise<void> {
+    this.archiveRequest?.abort();
+    const request = new AbortController();
+    this.archiveRequest = request;
+    this.archivePage = undefined;
+    this.archiveError = undefined;
+    this.render();
+    try {
+      const result = await this.archive.browse(folder, page, this.online.available, request.signal);
+      if (!request.signal.aborted) this.archivePage = result;
+    } catch (error) {
+      if (!request.signal.aborted) this.archiveError = error instanceof AppError
+        ? error.message : 'The Chiptune.app catalog could not be loaded.';
+    } finally {
+      if (this.archiveRequest === request) {
+        this.archiveRequest = null;
         this.render();
       }
     }

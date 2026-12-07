@@ -1,5 +1,7 @@
 # Lucatronico Chiptune DJ (spike)
 
+[Open Chiptune DJ on Cloudflare](https://chiptune-dj.risingpixel.workers.dev/)
+
 Mobile-first web player for 8/16-bit tracker music, with DJ controls: per-channel mute and solo, quantized pattern jumps and loops, and an **Auto DJ** that mixes from one track to the next with beat-matched tempo, like Apple Music AutoMix.
 
 PRD and stack: Claude Doc "Lucatronico Chiptune DJ: PRD e stack tecnologico".
@@ -20,23 +22,26 @@ AudioWorklet and the service worker need a secure context: `localhost` works; fr
 
 ## Cloudflare deployment
 
-Cloudflare Workers serves the PWA and the Online library API on the same origin. GitHub Actions only runs tests and checks the build. [Production app](https://chiptune-dj.risingpixel.workers.dev/)
+Cloudflare Workers serves the PWA and the Online library API on the same origin. GitHub Actions only runs tests and checks the build.
 
-Deploy from a local checkout with Node.js 24:
+Deploy from the checkout that holds the verified Chiptune.app snapshot, using Node.js 24:
 
 ```sh
 npm ci
+npm run catalog:import -- --status
 npx wrangler@4 whoami
 npm run deploy
 ```
 
-Set the Worker's `AUDIO_TICKET_SECRET` once for Online downloads. For Git-driven deploys, connect the repository to Cloudflare Workers Builds with production branch `main`, build command `npm run build:cloudflare` and deploy command `npx wrangler@4 deploy`. The local deploy also works from a private checkout without granting Cloudflare GitHub access. [Worker setup](worker/README.md)
+Set the Worker's `AUDIO_TICKET_SECRET` once for Online downloads. `npm run deploy` uses `npm run build:release` to package every path from the completed snapshot. The release step requires a verified full snapshot in `work/chiptune-app-catalog/`. The regular local and CI builds work while an import is still running. A local deploy works from a private checkout. Any Cloudflare Workers Builds job used for production needs the same verified snapshot and must run `npm run build:release` before Wrangler deploys. [Worker setup](worker/README.md) · [Catalog import](doc/SONG-COLLECTION.md#full-chiptuneapp-metadata-snapshot)
 
 The project owner has authorized the internal and licensed audio assets for this deployment. Vite copies `public/song/`, `public/set/` and the SoundFont into `dist/` with no licensing or network check during compilation. The bundled catalog is available online and individual tracks are cached on demand. If the saved queue is empty, the app starts with the playable catalog and any local imports. Open **Library** to choose the next tracks. Keep any local-only fixtures in `local-demo/`; put tracks intended for this deployment in `public/song/` or `public/set/` and update their manifest. Repository visibility and access to the Cloudflare URL are configured independently.
 
 ## Library
 
 Filter **Tracks** or **Favorites** by title, game, console, or BPM similar to the playing track. The heart toggles a favorite, the check button selects a track, and the play button starts an isolated preview. On touch, swipe left to toggle a favorite or right to select a track. Stop the preview to resume the main set.
+
+Browse the published Chiptune.app archive by folder. The Library loads one page of entries at a time and shows links to the source tracks. The **Online** search also supports searching by track or game.
 
 Use the selection bar to append tracks or replace upcoming tracks in the queue. Export or import favorites as a versioned JSON file from **Favorites**. Imported files, favorites, and the queue are stored on the device.
 
