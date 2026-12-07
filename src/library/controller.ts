@@ -1,0 +1,272 @@
+import { LibraryPreview } from '../audio/library-preview';
+import type { Mixer } from '../audio/mixer';
+import type { Player, Track } from '../dj/player';
+import { perceivedBpm } from '../dj/tempo';
+import { LibraryView } from '../ui/library-view';
+import { reportError } from '../error-center';
+import {
+  EMPTY_COLLECTION_STATE, FAVORITES_MAX_BYTES, exportFavorites, favoriteRecord, parseFavorites, updateQueue,
+  type CollectionTrack, type CollectionState,
+} from './collection';
+import { Library, supportedFormat, type LibraryTrack } from './library';
+import { OnlineLibrary } from './online';
+
+export class LibraryController {
+  readonly preview: LibraryPreview;
+  private readonly screen: LibraryView;
+  private readonly online = new OnlineLibrary();
+  private readonly local = new Map<string, LibraryTrack>();
+  private catalog: LibraryTrack[] = [];
+  private state = EMPTY_COLLECTION_STATE;
+  private selection = new Set<string>();
+  private results: CollectionTrack[] = [];
+  private onlineTotal = 0;
+  private onlineRequest: AbortController | null = null;
+  private writes = Promise.resolve();
+  private referenceBpm: number | null = null;
+  private opened = false;
+  private message = '';
+
+  constructor(
+    private readonly library: Library, private readonly player: Player, private readonly mixer: Mixer,
+    private readonly onPreviewChange: () => void,
+  ) {
+    this.preview = new LibraryPreview(mixer, () => {
+      this.render();
+      this.onPreviewChange();
+    }, (error) => this.showError(error, 'library.preview'));
+    this.screen = new LibraryView({
+      onClose: () => this.didClose(),
+      onLike: (track) => this.toggleLike(track),
+      onSelect: (track) => this.toggleSelection(track),
+      onPreview: (track) => this.playPreview(track),
+      onStopPreview: () => void this.preview.stop(),
+      onQueue: (mode) => this.applySelection(mode),
+      onOnlineSearch: (query) => void this.search(query),
+      onOnlineImport: (track) => void this.importTrack(track),
+      onAddFiles: (files) => void this.addFiles(files),
+      onExport: () => this.downloadFavorites(),
+      onImport: (file) => void this.importFavorites(file),
+    });
+    player.onChange(() => {
+      if (!this.preview.busy && this.updateReference()) this.render();
+    });
+  }
+
+  async init(): Promise<void> {
+    const [set, collection, state] = await Promise.all([
+      this.library.setTracks(), this.library.catalogTracks(), this.library.collectionState(),
+    ]);
+    this.catalog = [...collection, ...set];
+    this.state = state;
+    await this.refreshFiles();
+  }
+
+  open(opener: HTMLElement): void {
+    this.opened = true;
+    this.updateReference();
+    this.render();
+    this.screen.open(opener);
+  }
+
+  removeFromQueue(id: string): void {
+    this.state = { ...this.state, queue: this.state.queue.filter((entry) => entry !== id) };
+    this.persist();
+    this.syncQueue();
+  }
+
+  async addFiles(files: File[]): Promise<void> {
+    try {
+      const added = await this.library.addFiles(files);
+      this.message = added ? `File aggiunti: ${added}` : 'Nessun file aggiunto.';
+      await this.refreshFiles();
+    } catch (error) {
+      this.showError(error, 'library.addFiles');
+    }
+  }
+
+  private didClose(): void {
+    this.opened = false;
+    this.onlineRequest?.abort();
+    void this.preview.stop();
+  }
+
+  private syncQueue(): void {
+    const tracks = this.state.queue.flatMap((id) => {
+      const entry = this.local.get(id);
+      return entry?.playable ? [this.asPlayerTrack(entry, entry.getData)] : [];
+    });
+    this.player.setPlaylist(tracks);
+  }
+
+  private async refreshFiles(): Promise<void> {
+    const imported = await this.library.localTracks();
+    this.local.clear();
+    for (const track of [...this.catalog, ...imported]) {
+      const previous = this.local.get(track.id);
+      this.local.set(track.id, previous ? {
+        ...previous, ...track, bpm: track.bpm ?? previous.bpm, platform: track.platform ?? previous.platform,
+        game: track.game ?? previous.game, description: track.description ?? previous.description,
+      } : track);
+    }
+    this.syncQueue();
+    this.render();
+  }
+
+  private asPlayerTrack(track: CollectionTrack, getData: Track['getData']): Track {
+    return {
+      id: track.id, name: track.name, ext: track.ext, bpm: track.bpm, getData,
+      source: track.source === 'local' ? 'local' : 'set',
+    };
+  }
+
+  private updateReference(): boolean {
+    const deck = this.mixer.state[this.player.active];
+    const bpm = deck.info && deck.loaded ? perceivedBpm(deck.info.bpm, deck.info.speed, deck.tempoFactor) : null;
+    const reference = bpm && Number.isFinite(bpm) && bpm > 0 ? Math.round(bpm * 10) / 10 : null;
+    if (reference === this.referenceBpm) return false;
+    this.referenceBpm = reference;
+    return true;
+  }
+
+  private render(): void {
+    if (!this.opened) return;
+    this.screen.render({
+      tracks: [...this.local.values()],
+      favorites: this.state.favorites.map((saved) => this.local.get(saved.id) ??
+        (saved.id.startsWith('chiptune:') && saved.page ? {
+          ...saved, source: 'online', playable: this.online.available && supportedFormat(saved.ext),
+        } : { ...saved, unavailable: true, playable: false })),
+      online: this.results.map((track) => this.local.get(track.id) ?? track),
+      favoriteIds: this.state.favorites.map(({ id }) => id),
+      selectedIds: [...this.selection],
+      referenceBpm: this.referenceBpm,
+      previewId: this.preview.id,
+      previewLoading: this.preview.loading,
+      onlineAvailable: this.online.available,
+      onlineLoading: !!this.onlineRequest,
+      onlineTotal: this.onlineTotal,
+      message: this.message,
+    });
+  }
+
+  private toggleLike(track: CollectionTrack): void {
+    const matches = this.state.favorites.some(({ id }) => id === track.id);
+    const favorites = matches ? this.state.favorites.filter(({ id }) => id !== track.id)
+      : [...this.state.favorites, favoriteRecord(track)];
+    this.state = { ...this.state, favorites };
+    this.persist();
+    this.render();
+  }
+
+  private toggleSelection(track: CollectionTrack): void {
+    if (!this.local.get(track.id)?.playable) return;
+    if (this.selection.has(track.id)) this.selection.delete(track.id);
+    else this.selection.add(track.id);
+    this.render();
+  }
+
+  private applySelection(mode: 'append' | 'replace'): void {
+    const selected = [...this.selection].filter((id) => this.local.get(id)?.playable);
+    if (!selected.length) return;
+    const current = this.player.track?.id;
+    const queue = updateQueue(this.state.queue, selected.filter((id) => id !== current), mode);
+    this.state = { ...this.state, queue };
+    this.selection.clear();
+    this.message = 'Scaletta aggiornata.';
+    this.persist();
+    this.syncQueue();
+    this.render();
+  }
+
+  private playPreview(track: CollectionTrack): void {
+    const local = this.local.get(track.id);
+    if (track.unavailable || !track.playable || (!local && track.source !== 'online')) return;
+    if (this.preview.id === track.id) {
+      void this.preview.stop();
+      return;
+    }
+    this.message = '';
+    this.updateReference();
+    void this.preview.play(this.asPlayerTrack(local ?? track, local?.getData ?? (() => this.online.download(track))));
+  }
+
+  private async search(query: string): Promise<void> {
+    this.onlineRequest?.abort();
+    this.onlineRequest = null;
+    this.results = [];
+    this.onlineTotal = 0;
+    this.message = '';
+    const term = query.trim();
+    if (term.length < 2) {
+      this.render();
+      return;
+    }
+    const request = new AbortController();
+    this.onlineRequest = request;
+    this.render();
+    try {
+      const result = await this.online.search(term.slice(0, 100), request.signal);
+      if (this.onlineRequest !== request || request.signal.aborted) return;
+      this.results = result.items;
+      this.onlineTotal = result.total;
+    } catch (error) {
+      if (!request.signal.aborted) this.showError(error, 'library.search');
+    } finally {
+      if (this.onlineRequest === request) {
+        this.onlineRequest = null;
+        this.render();
+      }
+    }
+  }
+
+  private async importTrack(track: CollectionTrack): Promise<void> {
+    if (!track.playable || this.local.has(track.id)) return;
+    try {
+      await this.library.importOnline(track, await this.online.download(track));
+      this.message = 'Brano salvato sul dispositivo.';
+      await this.refreshFiles();
+    } catch (error) {
+      this.showError(error, 'library.onlineImport');
+    }
+  }
+
+  private downloadFavorites(): void {
+    const tracks = this.state.favorites.map((saved) => this.local.get(saved.id) ?? saved);
+    const url = URL.createObjectURL(new Blob([exportFavorites(tracks)], { type: 'application/json' }));
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = 'chiptune-dj-favorites.json';
+    link.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  }
+
+  private async importFavorites(file: File): Promise<void> {
+    try {
+      if (file.size > FAVORITES_MAX_BYTES) throw new Error('Il file dei preferiti è troppo grande.');
+      const tracks = parseFavorites(await file.text());
+      const merged = new Map(tracks.map((track) => [track.id, track]));
+      for (const current of this.state.favorites) merged.set(current.id, current);
+      this.state = { ...this.state, favorites: [...merged.values()] };
+      this.persist();
+      this.message = 'Preferiti importati.';
+      this.render();
+      this.screen.showFavorites();
+    } catch (error) {
+      this.showError(error, 'library.importFavorites');
+    }
+  }
+
+  private persist(): void {
+    const snapshot = this.state;
+    this.writes = this.writes.then(() => this.library.saveCollection(snapshot)).catch((error) => {
+      this.showError(error, 'library.saveCollection');
+    });
+  }
+
+  private showError(error: unknown, where: string): void {
+    const info = reportError(error, where);
+    this.message = info.message;
+    this.render();
+  }
+}

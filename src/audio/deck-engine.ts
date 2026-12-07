@@ -19,7 +19,7 @@ export interface DeckEngine {
   /** Notes started in the current row as flat [lane, note (0-based), instrument, volume 0..64]. */
   rowNotes(): number[];
   setMute(channel: number, muted: boolean): void;
-  setPosition(order: number): void;
+  setPosition(order: number, row?: number): void;
   /** Duration multiplier: > 1 slower, < 1 faster. */
   setTempoRelative(factor: number): void;
 }

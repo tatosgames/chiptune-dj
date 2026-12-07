@@ -215,8 +215,9 @@ export class XmpEngine implements DeckEngine {
     this.ex.dj_mute(this.deck, ch, muted ? 1 : 0);
   }
 
-  setPosition(pos: number): void {
+  setPosition(pos: number, row?: number): void {
     this.ex.dj_set_position(this.deck, pos);
+    if (row !== undefined && row > 0) this.ex.dj_set_row(this.deck, row);
   }
 
   seekMs(ms: number): void {

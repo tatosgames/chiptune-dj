@@ -1,0 +1,246 @@
+interface RateLimiter {
+  limit(options: { key: string }): Promise<{ success: boolean }>;
+}
+
+interface Env {
+  ALLOWED_ORIGINS: string;
+  AUDIO_TICKET_SECRET: string;
+  SEARCH_LIMIT: RateLimiter;
+  AUDIO_LIMIT: RateLimiter;
+}
+
+interface SearchItem {
+  id: string;
+  name: string;
+  file: string;
+  ext: string;
+  page: string;
+  ticket?: string;
+}
+
+interface Ticket {
+  url: string;
+  ext: string;
+  origin: string;
+  expires: number;
+}
+
+const SEARCH_LIMIT = 30;
+const MAX_SEARCH_BYTES = 256 * 1024;
+const MAX_AUDIO_BYTES = 8 * 1024 * 1024;
+const TICKET_SECONDS = 15 * 60;
+const AUDIO_EXTENSIONS = new Set(['MID', 'MIDI', 'RMI', 'MOD', 'XM', 'S3M', 'IT']);
+const encoder = new TextEncoder();
+const decoder = new TextDecoder();
+
+class HttpError extends Error {
+  readonly status: number;
+  readonly retryAfter?: string;
+
+  constructor(status: number, message: string, retryAfter?: string) {
+    super(message);
+    this.status = status;
+    this.retryAfter = retryAfter;
+  }
+}
+
+function reply(origin: string | null, status: number, data: unknown, retryAfter?: string): Response {
+  const headers = responseHeaders(origin);
+  headers.set('Content-Type', 'application/json; charset=utf-8');
+  if (retryAfter) headers.set('Retry-After', retryAfter);
+  return new Response(JSON.stringify(data), { status, headers });
+}
+
+function responseHeaders(origin: string | null): Headers {
+  const headers = new Headers({
+    'Cache-Control': 'no-store',
+    'X-Content-Type-Options': 'nosniff',
+    Vary: 'Origin',
+  });
+  if (origin) {
+    headers.set('Access-Control-Allow-Origin', origin);
+    headers.set('Access-Control-Expose-Headers', 'Retry-After');
+  }
+  return headers;
+}
+
+function encode(bytes: Uint8Array): string {
+  return btoa(String.fromCharCode(...bytes)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+}
+
+function decode(encoded: string): Uint8Array<ArrayBuffer> {
+  return Uint8Array.from(atob(encoded.replace(/-/g, '+').replace(/_/g, '/')), (c) => c.charCodeAt(0));
+}
+
+function signingKey(secret: string): Promise<CryptoKey> {
+  if (typeof secret !== 'string' || secret.length < 32) throw new HttpError(503, 'Online library is not configured');
+  return crypto.subtle.importKey('raw', encoder.encode(secret), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign', 'verify']);
+}
+
+async function signTicket(key: CryptoKey, data: Ticket): Promise<string> {
+  const payload = encode(encoder.encode(JSON.stringify(data)));
+  const signature = await crypto.subtle.sign('HMAC', key, encoder.encode(payload));
+  return `${payload}.${encode(new Uint8Array(signature))}`;
+}
+
+async function readTicket(key: CryptoKey, ticket: string | null, origin: string, now: number): Promise<Ticket> {
+  if (!ticket || ticket.length > 4096 || !/^[\w-]+\.[\w-]+$/.test(ticket)) throw new HttpError(400, 'Invalid audio ticket');
+  const [payload, signature] = ticket.split('.');
+  let data: Ticket;
+  try {
+    if (!await crypto.subtle.verify('HMAC', key, decode(signature), encoder.encode(payload))) throw new Error();
+    data = JSON.parse(decoder.decode(decode(payload)));
+  } catch {
+    throw new HttpError(400, 'Invalid audio ticket');
+  }
+  if (!data || data.origin !== origin || !Number.isSafeInteger(data.expires) || !audioUrl(data.url, data.ext)) {
+    throw new HttpError(400, 'Invalid audio ticket');
+  }
+  if (data.expires <= now) throw new HttpError(410, 'Audio ticket expired. Search again to refresh it.');
+  return data;
+}
+
+function audioUrl(href: unknown, ext: string): string | undefined {
+  if (typeof href !== 'string' || href.length > 1800 || !AUDIO_EXTENSIONS.has(ext)) return;
+  try {
+    const url = new URL(href);
+    if (url.origin !== 'https://gifx.co' || url.username || url.password || url.search || url.hash
+      || !url.pathname.startsWith('/music/')) return;
+    const parts = url.pathname.slice('/music/'.length).split('/').map(decodeURIComponent);
+    if (parts.some((part) => !part || part === '.' || part === '..' || /[\/\\\x00-\x1f]/.test(part))) return;
+    if (!parts.at(-1)?.toUpperCase().endsWith(`.${ext}`)) return;
+    return url.href;
+  } catch {
+    return undefined;
+  }
+}
+
+async function readLimited(response: Response, max: number): Promise<ArrayBuffer> {
+  const length = Number(response.headers.get('Content-Length'));
+  if (length > max) {
+    await response.body?.cancel();
+    throw new HttpError(413, 'Upstream response exceeds the size limit');
+  }
+  if (!response.body) throw new HttpError(502, 'Upstream response has no content');
+  const reader = response.body.getReader();
+  const chunks: Uint8Array<ArrayBuffer>[] = [];
+  let size = 0;
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      size += value.byteLength;
+      if (size > max) {
+        await reader.cancel();
+        throw new HttpError(413, 'Upstream response exceeds the size limit');
+      }
+      chunks.push(value);
+    }
+  } finally {
+    reader.releaseLock();
+  }
+  return new Blob(chunks).arrayBuffer();
+}
+
+async function requestUpstream(fetcher: typeof fetch, url: string): Promise<Response> {
+  const response = await fetcher(url, { redirect: 'manual', signal: AbortSignal.timeout(10000) });
+  if (response.status === 200) return response;
+  await response.body?.cancel();
+  if (response.status === 429) throw new HttpError(429, 'The source is rate limiting requests', response.headers.get('Retry-After') ?? '60');
+  if (response.status === 404) throw new HttpError(404, 'The source could not find this file');
+  throw new HttpError(502, 'The source could not complete this request');
+}
+
+function looksLikeAudio(bytes: Uint8Array, ext: string): boolean {
+  const at = (offset: number, tag: string) =>
+    [...tag].every((character, i) => bytes[offset + i] === character.charCodeAt(0));
+  switch (ext) {
+    case 'MID':
+    case 'MIDI':
+    case 'RMI':
+      return bytes.length >= 14 && (at(0, 'MThd') || (at(0, 'RIFF') && at(8, 'RMID')));
+    case 'XM':
+      return at(0, 'Extended Module: ');
+    case 'S3M':
+      return at(44, 'SCRM');
+    case 'IT':
+      return at(0, 'IMPM');
+    case 'MOD': {
+      const tag = decoder.decode(bytes.subarray(1080, 1084));
+      return /^(M\.K\.|M!K!|M&K!|N\.T\.|[0-9]CHN|[0-9]{2}CH|FLT[48]|EXO[48]|CD81|OKTA|OCTA|TDZ[1-3])$/.test(tag);
+    }
+    default:
+      return false;
+  }
+}
+
+function trackFromSearch(row: unknown): SearchItem | undefined {
+  if (!row || typeof row !== 'object') return;
+  const { song_id: id, file } = row as { song_id?: unknown; file?: unknown };
+  if (typeof id !== 'string' || !/^[\w-]{1,64}$/.test(id) || typeof file !== 'string' || file.length > 1024) return;
+  const name = file.split('/').at(-1);
+  const ext = name?.match(/\.([a-z0-9]{1,12})$/i)?.[1].toUpperCase();
+  if (!name || !ext) return;
+  return { id, name, file, ext, page: `https://chiptune.app/?play=${encodeURIComponent(id)}` };
+}
+
+export function createWorker(fetcher: typeof fetch = fetch, clock: () => number = Date.now) {
+  return {
+    async fetch(request: Request, env: Env): Promise<Response> {
+      const url = new URL(request.url);
+      const origin = request.headers.get('Origin');
+      if (!origin || !env.ALLOWED_ORIGINS?.split(',').map((item) => item.trim()).includes(origin)) {
+        return reply(null, 403, { error: 'Origin not allowed' });
+      }
+      if (url.pathname !== '/search' && url.pathname !== '/audio') return reply(origin, 404, { error: 'Route not found' });
+      if (request.method === 'OPTIONS') {
+        const headers = responseHeaders(origin);
+        headers.set('Access-Control-Allow-Methods', 'GET, OPTIONS');
+        return new Response(null, { status: 204, headers });
+      }
+      if (request.method !== 'GET') return reply(origin, 405, { error: 'Method not allowed' });
+
+      try {
+        const isSearch = url.pathname === '/search';
+        const limiter = isSearch ? env.SEARCH_LIMIT : env.AUDIO_LIMIT;
+        const ip = request.headers.get('CF-Connecting-IP') || 'local';
+        if (!(await limiter.limit({ key: ip })).success) throw new HttpError(429, 'Too many requests. Try again shortly.', '60');
+        const now = Math.floor(clock() / 1000);
+        if (isSearch) {
+          const query = url.searchParams.get('q')?.trim().replace(/\s+/g, ' ') ?? '';
+          if (query.length < 2 || query.length > 100) throw new HttpError(400, 'Search must contain 2 to 100 characters');
+          const upstream = new URL('https://chiptune.app/api/search');
+          upstream.search = new URLSearchParams({ query, limit: String(SEARCH_LIMIT) }).toString();
+          const key = await signingKey(env.AUDIO_TICKET_SECRET);
+          const data = JSON.parse(decoder.decode(await readLimited(await requestUpstream(fetcher, upstream.href), MAX_SEARCH_BYTES)));
+          if (!Array.isArray(data?.items)) throw new HttpError(502, 'The source returned invalid search results');
+          const items: SearchItem[] = [];
+          const seen = new Set<string>();
+          for (const row of data.items.slice(0, SEARCH_LIMIT)) {
+            const item = trackFromSearch(row);
+            if (!item || seen.has(item.id)) continue;
+            seen.add(item.id);
+            const href = audioUrl(row.href, item.ext);
+            if (href) item.ticket = await signTicket(key, { url: href, ext: item.ext, origin, expires: now + TICKET_SECONDS });
+            items.push(item);
+          }
+          const total = Number.isSafeInteger(data.total) && data.total >= items.length ? data.total : items.length;
+          return reply(origin, 200, { items, total });
+        }
+
+        const key = await signingKey(env.AUDIO_TICKET_SECRET);
+        const ticket = await readTicket(key, url.searchParams.get('ticket'), origin, now);
+        const data = await readLimited(await requestUpstream(fetcher, ticket.url), MAX_AUDIO_BYTES);
+        if (!looksLikeAudio(new Uint8Array(data), ticket.ext)) throw new HttpError(502, 'The source did not return the expected audio format');
+        const headers = responseHeaders(origin);
+        headers.set('Content-Type', 'application/octet-stream');
+        return new Response(data, { headers });
+      } catch (error) {
+        if (error instanceof HttpError) return reply(origin, error.status, { error: error.message }, error.retryAfter);
+        return reply(origin, 502, { error: 'The music source is unavailable. Try again shortly.' });
+      }
+    },
+  };
+}
+
+export default createWorker();

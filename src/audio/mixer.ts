@@ -22,6 +22,8 @@ export class Mixer {
   readonly meta: [ModuleMeta | null, ModuleMeta | null] = [null, null];
   private loadSeq = 0;
   private pendingLoads = new Map<number, { resolve: (m: ModuleMeta) => void; reject: (e: Error) => void }>();
+  private previewPause: { ready: Promise<void>; resume: boolean; revision: number } | null = null;
+  private previewResumePending = false;
 
   constructor() {
     this.ctx = new AudioContext({ latencyHint: 'playback' });
@@ -80,7 +82,36 @@ export class Mixer {
 
   /** Must be called from a user gesture on mobile browsers. */
   async unlock(): Promise<void> {
-    if (this.ctx.state !== 'running') await this.ctx.resume();
+    if (!this.previewPause && this.ctx.state !== 'running') await this.ctx.resume();
+  }
+
+  /** Freeze the render clock and its scheduled crossfade while another context plays. */
+  suspendForPreview(): Promise<void> {
+    if (this.previewPause) {
+      this.previewPause.revision++;
+      return this.previewPause.ready;
+    }
+    const resume = this.ctx.state === 'running' || this.previewResumePending;
+    const ready = this.ctx.suspend();
+    this.previewPause = { ready, resume, revision: 0 };
+    return ready;
+  }
+
+  async resumeFromPreview(): Promise<void> {
+    const pause = this.previewPause;
+    if (!pause) return;
+    const revision = pause.revision;
+    // A failed suspension still needs to release the intentional pause guard.
+    await pause.ready.catch(() => {});
+    if (this.previewPause !== pause || pause.revision !== revision) return;
+    this.previewPause = null;
+    if (!pause.resume || this.ctx.state === 'closed') return;
+    this.previewResumePending = true;
+    try {
+      await this.ctx.resume();
+    } finally {
+      this.previewResumePending = false;
+    }
   }
 
   on(fn: Listener): () => void {
@@ -109,8 +140,8 @@ export class Mixer {
     g.setValueAtTime(value, this.ctx.currentTime);
   }
 
-  /** Equal-power crossfade from one deck to the other, starting at `startTime` (AudioContext seconds). */
-  crossfade(from: DeckId, to: DeckId, startTime: number, seconds: number): void {
+  /** Schedules an equal-power crossfade and returns its end in AudioContext seconds. */
+  crossfade(from: DeckId, to: DeckId, startTime: number, seconds: number): number {
     const steps = 64;
     const out = new Float32Array(steps);
     const inn = new Float32Array(steps);
@@ -127,6 +158,7 @@ export class Mixer {
       g.setValueAtTime(curve[0], this.ctx.currentTime);
       g.setValueCurveAtTime(curve, start, dur);
     }
+    return start + dur;
   }
 
   setMasterVolume(v: number): void {

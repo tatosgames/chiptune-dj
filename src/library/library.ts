@@ -1,6 +1,8 @@
 import { AppError } from '../errors';
 import { reportError } from '../error-center';
 import type { Track } from '../dj/player';
+import { isMidi } from '../audio/deck-engine';
+import { chiptunePage, EMPTY_COLLECTION_STATE, type CollectionState, type CollectionTrack } from './collection';
 import { readMidiTempo } from './midi-tempo';
 
 /** Extensions libxmp plays; others are still accepted and rejected by the engine with a clear message. */
@@ -15,34 +17,51 @@ interface StoredFile {
   size: number;
   addedAt: number;
   data: ArrayBuffer;
+  track?: CollectionTrack;
 }
 
 const DB_NAME = 'chiptune-dj';
 const STORE = 'files';
+const STATE_STORE = 'collection';
+
+export interface LibraryTrack extends CollectionTrack {
+  getData: Track['getData'];
+}
+
+export function supportedFormat(ext: string): boolean {
+  return ['MID', 'MIDI', 'RMI'].includes(ext) || TRACKER_EXTENSIONS.includes(ext.toLowerCase());
+}
 
 function openDb(): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
-    const req = indexedDB.open(DB_NAME, 1);
-    req.onupgradeneeded = () => req.result.createObjectStore(STORE, { keyPath: 'id' });
+    const req = indexedDB.open(DB_NAME, 2);
+    req.onupgradeneeded = () => {
+      if (!req.result.objectStoreNames.contains(STORE)) req.result.createObjectStore(STORE, { keyPath: 'id' });
+      if (!req.result.objectStoreNames.contains(STATE_STORE)) req.result.createObjectStore(STATE_STORE);
+    };
     req.onsuccess = () => resolve(req.result);
     req.onerror = () => reject(req.error);
   });
 }
 
-function tx<T>(db: IDBDatabase, mode: IDBTransactionMode, run: (s: IDBObjectStore) => IDBRequest<T>): Promise<T> {
+function tx<T>(
+  db: IDBDatabase, mode: IDBTransactionMode, run: (s: IDBObjectStore) => IDBRequest<T>, store = STORE,
+): Promise<T> {
   return new Promise((resolve, reject) => {
-    const req = run(db.transaction(STORE, mode).objectStore(STORE));
-    req.onsuccess = () => resolve(req.result);
+    const transaction = db.transaction(store, mode);
+    const req = run(transaction.objectStore(store));
+    transaction.oncomplete = () => resolve(req.result);
+    transaction.onabort = () => reject(transaction.error);
     req.onerror = () => reject(req.error);
   });
 }
 
-function extOf(name: string): string {
+export function extOf(name: string): string {
   const m = /\.([^.]+)$/.exec(name);
   return m ? m[1].toUpperCase() : '';
 }
 
-function titleFromFile(name: string): string {
+export function titleFromFile(name: string): string {
   return name.replace(/\.[^.]+$/, '').replace(/^(mod|xm|s3m|it)\./i, '');
 }
 
@@ -56,17 +75,29 @@ export class Library {
     return this.db;
   }
 
-  async setTracks(): Promise<Track[]> {
+  async setTracks(): Promise<LibraryTrack[]> {
     const base = import.meta.env.BASE_URL;
     try {
       const res = await fetch(`${base}set/index.json`);
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const json = (await res.json()) as { tracks: { file: string; title: string }[] };
       return json.tracks.map((t) => ({
         id: `set:${t.file}`,
         name: t.title,
         source: 'set' as const,
         ext: extOf(t.file),
-        getData: () => this.cached(`set:${t.file}`, async () => (await fetch(`${base}set/${t.file}`)).arrayBuffer()),
+        playable: supportedFormat(extOf(t.file)),
+        getData: () => this.cached(`set:${t.file}`, async () => {
+          const path = t.file.split('/').map(encodeURIComponent).join('/');
+          const url = `${base}set/${path}`;
+          const response = await fetch(url);
+          if (!response.ok) {
+            throw new AppError('NETWORK_FAILED', 'The bundled track could not be loaded', {
+              details: { url, status: response.status },
+            });
+          }
+          return response.arrayBuffer();
+        }),
       }));
     } catch (err) {
       reportError(new AppError('NETWORK_FAILED', 'The bundled track list could not be loaded', { cause: err, details: { url: `${base}set/index.json` } }), 'library.setTracks');
@@ -74,23 +105,89 @@ export class Library {
     }
   }
 
-  async localTracks(): Promise<Track[]> {
+  async catalogTracks(): Promise<LibraryTrack[]> {
+    const base = `${import.meta.env.BASE_URL}song/`;
+    try {
+      const res = await fetch(`${base}catalog.json`);
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      const { tracks } = await res.json() as { tracks: {
+        id: string; file: string; name: string; platform?: string; game?: string;
+        artist?: string; catalog_path?: string; bpm?: CollectionTrack['bpm']; tempo?: { bpm?: number };
+      }[] };
+      return tracks.map((track) => {
+        const ext = extOf(track.file);
+        const id = `chiptune:${track.id}`;
+        const estimate = track.tempo?.bpm;
+        return {
+          id, name: titleFromFile(track.name), ext, platform: track.platform, game: track.game,
+          artist: track.artist, description: track.catalog_path, source: 'catalog', playable: supportedFormat(ext),
+          page: chiptunePage(track.id),
+          bpm: track.bpm ?? (estimate ? { min: estimate, max: estimate } : undefined),
+          estimated: !!estimate && !track.bpm,
+          getData: () => this.cached(id, async () => {
+            const path = track.file.split('/');
+            if (path.some((part) => !part || part === '..' || part === '.' || /[\\:]/.test(part))) {
+              throw new Error('Percorso del brano non valido.');
+            }
+            const url = `${base}${path.map(encodeURIComponent).join('/')}`;
+            const response = await fetch(url);
+            if (!response.ok) throw new AppError('NETWORK_FAILED', 'Brano non disponibile', { details: { url, status: response.status } });
+            return response.arrayBuffer();
+          }),
+        };
+      });
+    } catch (err) {
+      reportError(new AppError('NETWORK_FAILED', 'Il catalogo dei brani non è disponibile', { cause: err }), 'library.catalogTracks');
+      return [];
+    }
+  }
+
+  async localTracks(): Promise<LibraryTrack[]> {
     const db = await this.database();
     const all = await tx<StoredFile[]>(db, 'readonly', (s) => s.getAll() as IDBRequest<StoredFile[]>);
     return all
       .sort((a, b) => a.addedAt - b.addedAt)
       .map((f) => ({
         id: f.id,
-        name: titleFromFile(f.name),
+        name: f.track?.name ?? titleFromFile(f.name),
         source: 'local' as const,
-        ext: extOf(f.name),
-        bpm: readMidiTempo(f.data),
+        ext: f.track?.ext ?? extOf(f.name),
+        platform: f.track?.platform ?? /^([A-Z0-9]{3}) - /.exec(f.name)?.[1],
+        game: f.track?.game,
+        artist: f.track?.artist,
+        page: f.track?.page,
+        description: f.track?.description,
+        bpm: readMidiTempo(f.data) ?? f.track?.bpm,
+        playable: supportedFormat(f.track?.ext ?? extOf(f.name)) || isMidi(new Uint8Array(f.data, 0, Math.min(f.data.byteLength, 512))),
         getData: () =>
           this.cached(f.id, async () => {
             const row = await tx<StoredFile>(db, 'readonly', (s) => s.get(f.id) as IDBRequest<StoredFile>);
+            if (!row) throw new Error('File locale non disponibile.');
             return row.data;
           }),
       }));
+  }
+
+  async importOnline(track: CollectionTrack, data: ArrayBuffer): Promise<void> {
+    const db = await this.database();
+    const record = {
+      ...track, ticket: undefined, source: 'local' as const, playable: true,
+      bpm: readMidiTempo(data) ?? track.bpm,
+    };
+    const file = { id: track.id, name: track.name, size: data.byteLength, addedAt: Date.now(), data, track: record };
+    await tx(db, 'readwrite', (s) => s.put(file));
+    this.cache.delete(track.id);
+  }
+
+  async collectionState(): Promise<CollectionState> {
+    const db = await this.database();
+    return await tx<CollectionState | undefined>(db, 'readonly', (s) => s.get('state'), STATE_STORE)
+      ?? EMPTY_COLLECTION_STATE;
+  }
+
+  async saveCollection(state: CollectionState): Promise<void> {
+    const db = await this.database();
+    await tx(db, 'readwrite', (s) => s.put(state, 'state'), STATE_STORE);
   }
 
   async addFiles(files: FileList | File[]): Promise<number> {

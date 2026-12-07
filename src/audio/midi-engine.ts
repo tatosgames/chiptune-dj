@@ -237,10 +237,13 @@ export class MidiEngine implements DeckEngine {
     if (muted) channel?.stopAllNotes(true);
   }
 
-  setPosition(order: number): void {
+  setPosition(order: number, row = 0): void {
     if (!this.seq) return;
     const bar = Math.max(0, Math.min(this.lengthBars - 1, order));
-    this.seq.currentTime = this.secondsAtTick(bar * ROWS_PER_BAR * this.rowTicks);
+    const targetRow = Math.max(0, Math.min(ROWS_PER_BAR - 1, row));
+    const targetSeconds = this.secondsAtTick((bar * ROWS_PER_BAR + targetRow) * this.rowTicks);
+    // The final bar can be partial.
+    this.seq.currentTime = Math.min(targetSeconds, Math.max(0, (this.midi?.duration ?? 0) - 0.001));
   }
 
   setTempoRelative(factor: number): void {

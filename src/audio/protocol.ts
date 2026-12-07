@@ -19,8 +19,8 @@ export type MixerCommand =
   | { type: 'play'; deck: DeckId; syncTo?: DeckId; quantize?: Quantize }
   | { type: 'pause'; deck: DeckId }
   | { type: 'muteMask'; deck: DeckId; muted: boolean[] }
-  | { type: 'jump'; deck: DeckId; order: number; quantize: Quantize }
-  | { type: 'loopPattern'; deck: DeckId; enabled: boolean }
+  | { type: 'jump'; deck: DeckId; order: number; row?: number; quantize: Quantize }
+  | { type: 'loopPattern'; deck: DeckId; enabled: boolean; order?: number }
   | { type: 'tempo'; deck: DeckId; factor: number }
   | { type: 'unload'; deck: DeckId };
 

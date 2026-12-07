@@ -1,0 +1,12 @@
+{
+  "name": "chiptune-dj-library",
+  "main": "index.ts",
+  "compatibility_date": "2026-12-07",
+  "vars": {
+    "ALLOWED_ORIGINS": "https://tatosgames.github.io,http://localhost:5173,http://127.0.0.1:5173,http://localhost:4173,http://127.0.0.1:4173"
+  },
+  "ratelimits": [
+    { "name": "SEARCH_LIMIT", "namespace_id": "18116801", "simple": { "limit": 30, "period": 60 } },
+    { "name": "AUDIO_LIMIT", "namespace_id": "18116802", "simple": { "limit": 12, "period": 60 } }
+  ]
+}

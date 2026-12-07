@@ -13,7 +13,7 @@ export interface MixerPort {
   send(cmd: MixerCommand): void;
   load(deck: DeckId, data: ArrayBuffer, name?: string): Promise<ModuleMeta>;
   setDeckGain(deck: DeckId, value: number): void;
-  crossfade(from: DeckId, to: DeckId, startTime: number, seconds: number): void;
+  crossfade(from: DeckId, to: DeckId, startTime: number, seconds: number): number;
 }
 
 export interface Track {
@@ -66,6 +66,7 @@ const SETTLE_STEPS = 24;
  */
 export class Player {
   private tracks: Track[] = [];
+  private queuedPlaylist: Track[] | null = null;
   index = -1;
   active: DeckId = 0;
   autoDj = false;
@@ -76,6 +77,8 @@ export class Player {
   nextReady = false;
   error: string | null = null;
   private nextLoadToken = 0;
+  private currentLoadToken = 0;
+  private loading = false;
   private fadeTimer: ReturnType<typeof setTimeout> | null = null;
   private settleTimer: ReturnType<typeof setInterval> | null = null;
   private listeners = new Set<() => void>();
@@ -95,6 +98,10 @@ export class Player {
 
   get track(): Track | null {
     return this.tracks[this.index] ?? null;
+  }
+
+  get playlist(): readonly Track[] {
+    return this.tracks;
   }
 
   view(): PlayerView {
@@ -125,38 +132,72 @@ export class Player {
     for (const fn of this.listeners) fn();
   }
 
-  setPlaylist(tracks: Track[]): void {
-    const current = this.track;
-    this.tracks = tracks;
-    if (current) this.index = Math.max(0, tracks.findIndex((t) => t.id === current.id));
-    this.invalidateNext();
+  setPlaylist(tracks: readonly Track[]): void {
+    if (this.mix) {
+      // The audio already points at the current pair. A queue edit must not change its incoming track.
+      this.queuedPlaylist = [...tracks];
+      return;
+    }
+    const oldNext = this.tracks[this.nextIndex()]?.id;
+    this.assignPlaylist([...tracks], this.track);
+    if (oldNext !== this.tracks[this.nextIndex()]?.id) {
+      this.invalidateNext();
+      void this.preloadNext();
+    }
     this.changed();
+  }
+
+  private assignPlaylist(tracks: Track[], current: Track | null, afterId?: string) {
+    const index = current ? tracks.findIndex((track) => track.id === current.id) : -1;
+    if (current && index < 0) {
+      const position = afterId ? tracks.findIndex((track) => track.id === afterId) + 1 : 0;
+      this.tracks = [...tracks.slice(0, position), current, ...tracks.slice(position)];
+      this.index = position;
+    } else {
+      this.tracks = tracks;
+      this.index = index;
+    }
+  }
+
+  private applyQueuedPlaylist(current: Track | null, afterId?: string) {
+    if (!this.queuedPlaylist) return;
+    const tracks = this.queuedPlaylist;
+    this.queuedPlaylist = null;
+    this.assignPlaylist(tracks, current, afterId);
   }
 
   /** Plays a track right away on the live deck, cancelling any mix in progress. */
   async playIndex(i: number): Promise<void> {
     const track = this.tracks[i];
     if (!track) return;
-    this.cancelMix();
+    const token = ++this.currentLoadToken;
+    this.loading = true;
+    this.invalidateNext();
+    this.cancelMix(track);
     this.clearSettle();
     this.mixer.send({ type: 'pause', deck: this.idle });
     this.mixer.setDeckGain(this.active, 1);
     this.mixer.setDeckGain(this.idle, 0);
-    this.index = i;
+    this.index = this.tracks.findIndex((item) => item.id === track.id);
     this.error = null;
     this.changed();
     try {
-      const meta = await this.mixer.load(this.active, await track.getData(), track.name);
+      const data = await track.getData();
+      if (token !== this.currentLoadToken) return;
+      const meta = await this.mixer.load(this.active, data, track.name);
+      if (token !== this.currentLoadToken) return;
       this.resetChannels(meta.channels);
       this.mixer.send({ type: 'play', deck: this.active });
       this.emitTrackChange();
     } catch (err) {
+      if (token !== this.currentLoadToken) return;
       const info = reportError(err, 'player.playIndex', { track: track.name, source: track.source, ext: track.ext });
       this.error = `${track.name}: ${info.message}`;
       this.changed();
       return;
+    } finally {
+      if (token === this.currentLoadToken) this.loading = false;
     }
-    this.invalidateNext();
     void this.preloadNext();
   }
 
@@ -188,7 +229,10 @@ export class Player {
   setAutoDj(on: boolean): void {
     this.autoDj = on;
     if (on) void this.preloadNext();
-    else this.cancelMix();
+    else {
+      this.cancelMix();
+      this.invalidateNext();
+    }
     this.changed();
   }
 
@@ -249,23 +293,23 @@ export class Player {
   }
 
   private async preloadNext(): Promise<void> {
-    if (!this.autoDj || this.mix || this.index < 0) return;
-    const ni = this.nextIndex();
-    if (ni < 0) return;
+    if (!this.autoDj || this.mix || this.loading || this.index < 0) return;
+    const track = this.tracks[this.nextIndex()];
+    if (!track) return;
+    const deck = this.idle;
     const token = ++this.nextLoadToken;
     this.nextReady = false;
     try {
-      const data = await this.tracks[ni].getData();
+      const data = await track.getData();
       if (token !== this.nextLoadToken) return;
-      await this.mixer.load(this.idle, data, this.tracks[ni].name);
+      await this.mixer.load(deck, data, track.name);
       if (token !== this.nextLoadToken) return;
-      this.mixer.setDeckGain(this.idle, 0);
+      this.mixer.setDeckGain(deck, 0);
       this.nextReady = true;
     } catch (err) {
       if (token !== this.nextLoadToken) return;
-      const t = this.tracks[ni];
-      const info = reportError(err, 'player.preloadNext', { track: t.name, source: t.source, ext: t.ext });
-      this.error = `${t.name}: ${info.message}`;
+      const info = reportError(err, 'player.preloadNext', { track: track.name, source: track.source, ext: track.ext });
+      this.error = `${track.name}: ${info.message}`;
     }
     this.changed();
   }
@@ -295,22 +339,32 @@ export class Player {
     const rows = (info?.numRows || 64) * this.settings.fadePatterns;
     const seconds = info ? secondsForRows(rows, info.bpm, info.speed, s.tempoFactor) : 8;
     this.mix.phase = 'fading';
-    this.mixer.crossfade(this.mix.from, this.mix.to, startTime, seconds);
-    const delayMs = Math.max(0, (startTime - this.mixer.ctx.currentTime + seconds) * 1000) + 120;
-    this.fadeTimer = setTimeout(() => this.finishMix(), delayMs);
+    const end = this.mixer.crossfade(this.mix.from, this.mix.to, startTime, seconds) + 0.12;
+    const finishOnAudioTime = () => {
+      const remaining = (end - this.mixer.ctx.currentTime) * 1000;
+      if (remaining > 0) {
+        // AudioContext.currentTime stops during preview. Recheck instead of ending on wall time.
+        this.fadeTimer = setTimeout(finishOnAudioTime, Math.max(4, Math.min(remaining, 80)));
+      } else {
+        this.finishMix();
+      }
+    };
+    finishOnAudioTime();
     this.changed();
   }
 
   private finishMix() {
     const mix = this.mix;
     if (!mix) return;
+    const outgoing = this.track;
     this.fadeTimer = null;
     this.mixer.send({ type: 'pause', deck: mix.from });
     this.mixer.send({ type: 'loopPattern', deck: mix.from, enabled: false });
     this.active = mix.to;
     this.index = this.nextIndex() >= 0 ? this.index + 1 : this.index;
     this.mix = null;
-    this.nextReady = false;
+    this.invalidateNext();
+    this.applyQueuedPlaylist(this.track, outgoing?.id);
     const meta = this.mixer.meta[this.active];
     this.resetChannels(meta?.channels ?? 0);
     this.settleTempo(mix.match.factor);
@@ -324,10 +378,19 @@ export class Player {
     this.clearSettle();
     if (Math.abs(from - 1) < 1e-3) return;
     const deck = this.active;
-    let step = 0;
-    const interval = (this.settings.settleSeconds * 1000) / SETTLE_STEPS;
+    const started = this.mixer.ctx.currentTime;
+    const duration = this.settings.settleSeconds;
+    if (duration <= 0) {
+      this.mixer.send({ type: 'tempo', deck, factor: 1 });
+      return;
+    }
+    let lastStep = 0;
+    const interval = (duration * 1000) / SETTLE_STEPS;
     this.settleTimer = setInterval(() => {
-      step++;
+      const elapsed = this.mixer.ctx.currentTime - started;
+      const step = Math.min(SETTLE_STEPS, Math.floor(elapsed / duration * SETTLE_STEPS));
+      if (step <= lastStep) return;
+      lastStep = step;
       const t = step / SETTLE_STEPS;
       const factor = from + (1 - from) * t;
       this.mixer.send({ type: 'tempo', deck, factor: step >= SETTLE_STEPS ? 1 : factor });
@@ -340,7 +403,7 @@ export class Player {
     this.settleTimer = null;
   }
 
-  private cancelMix() {
+  private cancelMix(current = this.track) {
     if (this.fadeTimer) clearTimeout(this.fadeTimer);
     this.fadeTimer = null;
     if (this.mix) {
@@ -349,7 +412,7 @@ export class Player {
       this.mixer.setDeckGain(this.mix.to, 0);
       this.mix = null;
       this.invalidateNext();
-      void this.preloadNext();
+      this.applyQueuedPlaylist(current);
     }
   }
 

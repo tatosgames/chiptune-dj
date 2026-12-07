@@ -26,7 +26,7 @@ const STATE_INTERVAL_S = 0.06;
 // Indexes into XmpEngine.head()
 const H_POS = 0, H_ROW = 2, H_NUMROWS = 3, H_SPEED = 4, H_LOOP = 8, H_FRAME = 12;
 
-interface PendingJump { order: number; quantize: Quantize }
+interface PendingJump { order: number; row?: number; quantize: Quantize }
 interface PendingStart { syncTo: DeckId; quantize: Quantize }
 
 let soundBank: BasicSoundBank | null = null;
@@ -53,10 +53,11 @@ class Deck {
 function lastTickEdges(h: Int32Array) {
   const lastTick = h[H_FRAME] >= h[H_SPEED] - 1;
   const row = h[H_ROW];
+  const pattern = lastTick && row >= h[H_NUMROWS] - 1;
   return {
     row: lastTick,
-    beat: lastTick && (row + 1) % 4 === 0,
-    pattern: lastTick && row >= h[H_NUMROWS] - 1,
+    beat: pattern || (lastTick && (row + 1) % 4 === 0),
+    pattern,
   };
 }
 
@@ -161,15 +162,16 @@ class DjMixerProcessor extends AudioWorkletProcessor {
       case 'jump':
         if (!d.loaded) break;
         if (cmd.quantize === 'now' || !d.playing) {
-          engine.setPosition(cmd.order);
+          engine.setPosition(cmd.order, cmd.row);
+          if (d.loopPattern) d.loopOrder = cmd.order;
           d.pendingJump = null;
         } else {
-          d.pendingJump = { order: cmd.order, quantize: cmd.quantize };
+          d.pendingJump = { order: cmd.order, row: cmd.row, quantize: cmd.quantize };
         }
         break;
       case 'loopPattern':
         d.loopPattern = cmd.enabled;
-        d.loopOrder = cmd.enabled && d.loaded ? engine.head()[H_POS] : -1;
+        d.loopOrder = cmd.enabled && d.loaded ? (cmd.order ?? engine.head()[H_POS]) : -1;
         break;
       case 'tempo':
         d.tempoFactor = cmd.factor;
@@ -204,7 +206,7 @@ class DjMixerProcessor extends AudioWorkletProcessor {
     const engine = d.engine!;
     if (!engine.jumpBeforeBoundary) return;
     if (d.pendingJump && d.pendingJump.quantize !== 'now' && d.edge[d.pendingJump.quantize]) {
-      engine.setPosition(d.pendingJump.order);
+      engine.setPosition(d.pendingJump.order, d.pendingJump.row);
       if (d.loopPattern) d.loopOrder = d.pendingJump.order;
       d.pendingJump = null;
     } else if (d.loopPattern && d.loopOrder >= 0 && d.edge.pattern) {
@@ -218,17 +220,18 @@ class DjMixerProcessor extends AudioWorkletProcessor {
     const h = d.engine!.head();
     const pos = h[H_POS], row = h[H_ROW];
     const newRow = h[H_FRAME] === 0 && (row !== d.lastRow || pos !== d.lastPos);
-    const crossed = { row: newRow, beat: newRow && row % 4 === 0, pattern: newRow && row === 0 };
+    const pattern = newRow && (row === 0 || (d.lastPos >= 0 && pos !== d.lastPos));
+    const crossed = { row: newRow, beat: pattern || (newRow && row % 4 === 0), pattern };
     if (crossed.pattern) this.emit({ type: 'pattern', deck: id, pos, contextTime: time });
     if (h[H_LOOP] > d.lastLoopCount) {
       d.lastLoopCount = h[H_LOOP];
       this.emit({ type: 'ended', deck: id, contextTime: time });
     }
     const engine = d.engine!;
-    if (!engine.jumpBeforeBoundary && newRow) {
-      // Instant-jump engines (MIDI): act right after the boundary was crossed.
+    if (newRow) {
+      // MIDI jumps here. For trackers this also catches early pattern breaks, which aren't visible in lastTickEdges.
       if (d.pendingJump && d.pendingJump.quantize !== 'now' && crossed[d.pendingJump.quantize]) {
-        engine.setPosition(d.pendingJump.order);
+        engine.setPosition(d.pendingJump.order, d.pendingJump.row);
         if (d.loopPattern) d.loopOrder = d.pendingJump.order;
         d.pendingJump = null;
       } else if (d.loopPattern && d.loopOrder >= 0 && crossed.pattern && pos !== d.loopOrder) {

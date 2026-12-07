@@ -1,12 +1,13 @@
 import { icon, type IconName } from './icons';
 import type { Updater, UpdateState } from '../update/updater';
+import type { Player } from '../dj/player';
 
 /**
  * Update button in the top bar plus a banner when a new version is ready.
  * Button: tap to check now; it shows checking, downloading, ready (dot), up to date and error states.
- * Banner: new version, build and notes, with "Aggiorna" (reload now) and "Più tardi" (applies at next start).
+ * Banner: new version, build and notes, with "Aggiorna" (available during a pause) and "Più tardi".
  */
-export function mountUpdateUi(top: HTMLElement, updater: Updater): void {
+export function mountUpdateUi(top: HTMLElement, updater: Updater, player: Pick<Player, 'playing' | 'onChange'>): void {
   const btn = document.createElement('button');
   btn.className = 'icon-btn update-btn';
   const banner = document.createElement('section');
@@ -21,6 +22,12 @@ export function mountUpdateUi(top: HTMLElement, updater: Updater): void {
   const now = document.createElement('button');
   now.className = 'update-now';
   now.textContent = 'Aggiorna';
+  const updateAvailability = () => {
+    now.disabled = player.playing;
+    now.title = player.playing ? 'Metti in pausa per aggiornare' : '';
+  };
+  player.onChange(updateAvailability);
+  updateAvailability();
   const later = document.createElement('button');
   later.textContent = 'Più tardi';
   actions.append(later, now);

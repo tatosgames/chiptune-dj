@@ -1,0 +1,111 @@
+import { DEFAULT_AUTODJ } from '../dj/player';
+import type { TempoRange } from './midi-tempo';
+
+export interface CollectionTrack {
+  id: string;
+  name: string;
+  ext: string;
+  platform?: string;
+  game?: string;
+  artist?: string;
+  bpm?: TempoRange;
+  estimated?: boolean;
+  playable: boolean;
+  source: 'catalog' | 'set' | 'local' | 'online';
+  page?: string;
+  description?: string;
+  ticket?: string;
+  unavailable?: boolean;
+}
+
+export interface CollectionState {
+  favorites: CollectionTrack[];
+  queue: string[];
+}
+
+export const EMPTY_COLLECTION_STATE: CollectionState = { favorites: [], queue: [] };
+const FAVORITES_SCHEMA = 'chiptune-dj.favorites';
+export const FAVORITES_MAX_BYTES = 1024 * 1024;
+const SOURCES = new Set(['catalog', 'set', 'local', 'online']);
+
+function normalize(text: string): string {
+  return text.normalize('NFD').replace(/\p{Diacritic}/gu, '').toLowerCase();
+}
+
+function tempoDistance(reference: number, range: TempoRange): number {
+  // Compare the nearest value in the known range at half, same and double time.
+  return Math.min(...[0.5, 1, 2].map((ratio) => {
+    const target = reference * ratio;
+    const candidate = Math.max(range.min, Math.min(range.max, target));
+    return Math.abs(candidate / target - 1);
+  }));
+}
+
+export function filterCollection(
+  tracks: CollectionTrack[],
+  options: { query: string; platforms: readonly string[]; bpm: number | null },
+): CollectionTrack[] {
+  const words = normalize(options.query).trim().split(/\s+/).filter(Boolean);
+  const platforms = new Set(options.platforms);
+  const reference = options.bpm && Number.isFinite(options.bpm) && options.bpm > 0 ? options.bpm : null;
+  const matching = tracks.flatMap((track) => {
+    if (platforms.size && !platforms.has(track.platform ?? 'UNK')) return [];
+    const searchText = normalize([track.name, track.game, track.artist, track.description, track.platform, track.ext]
+      .filter(Boolean).join(' '));
+    if (!words.every((word) => searchText.includes(word))) return [];
+    const distance = reference === null ? 0 : track.bpm ? tempoDistance(reference, track.bpm) : Infinity;
+    if (distance > DEFAULT_AUTODJ.maxDeviation + Number.EPSILON) return [];
+    return [{ track, distance }];
+  });
+  if (reference !== null) matching.sort((a, b) => a.distance - b.distance);
+  return matching.map(({ track }) => track);
+}
+
+export function updateQueue(queue: readonly string[], selection: readonly string[], mode: 'append' | 'replace'): string[] {
+  return [...new Set(mode === 'append' ? [...queue, ...selection] : selection)];
+}
+
+export function favoriteRecord(track: CollectionTrack): CollectionTrack {
+  const { id, name, ext, source, playable, platform, game, artist, bpm, estimated, page, description } = track;
+  return { id, name, ext, source, playable, platform, game, artist, bpm, estimated, page, description };
+}
+
+export function exportFavorites(tracks: CollectionTrack[]): string {
+  const items = tracks.map(({ id, name, ext, source, platform, game, artist, bpm, estimated, page }) =>
+    ({ id, name, ext, source, platform, game, artist, bpm, estimated, page }));
+  return JSON.stringify({ schema: FAVORITES_SCHEMA, version: 1, items }, null, 2) + '\n';
+}
+
+export function parseFavorites(contents: string): CollectionTrack[] {
+  const json = JSON.parse(contents.replace(/^\uFEFF/, ''));
+  if (json?.schema !== FAVORITES_SCHEMA || json.version !== 1 || !Array.isArray(json.items) || json.items.length > 5000) {
+    throw new Error('Il file non è un elenco di preferiti compatibile.');
+  }
+  const items = new Map<string, CollectionTrack>();
+  for (const item of json.items) {
+    if (!item || typeof item.id !== 'string' || typeof item.name !== 'string' || typeof item.ext !== 'string' ||
+      typeof item.source !== 'string' || !SOURCES.has(item.source) || !item.name.trim() ||
+      item.id.length > 1024 || item.name.length > 1024 || !/^[a-z0-9]{0,16}$/i.test(item.ext) ||
+      !/^(?:chiptune:[A-Za-z0-9_-]+|(?:local|set):.+)$/.test(item.id)) {
+      throw new Error('Il file contiene un riferimento a un brano non valido.');
+    }
+    const bpm = item.bpm;
+    items.set(item.id, {
+      id: item.id, name: item.name, ext: item.ext, source: item.source, playable: false,
+      platform: optionalText(item.platform, 12), game: optionalText(item.game), artist: optionalText(item.artist),
+      bpm: bpm && Number.isFinite(bpm.min) && Number.isFinite(bpm.max) && bpm.min > 0 && bpm.max >= bpm.min
+        ? { min: bpm.min, max: bpm.max } : undefined,
+      estimated: item.estimated === true,
+      page: item.id.startsWith('chiptune:') ? chiptunePage(item.id.slice(9)) : undefined,
+    });
+  }
+  return [...items.values()];
+}
+
+function optionalText(value: unknown, limit = 512): string | undefined {
+  return typeof value === 'string' ? value.slice(0, limit) : undefined;
+}
+
+export function chiptunePage(rawId: string): string {
+  return `https://chiptune.app/?play=${encodeURIComponent(rawId)}`;
+}

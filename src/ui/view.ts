@@ -29,6 +29,7 @@ function el<K extends keyof HTMLElementTagNameMap>(tag: K, cls?: string, text?: 
 export interface ViewHandlers {
   onAddFiles(files: File[]): void;
   onRemove(track: Track): void;
+  onOpenLibrary(opener: HTMLElement): void;
 }
 
 /** Button with an icon from the Tabler set; `label` is the accessible name (and visible text when `showLabel`). */
@@ -126,7 +127,11 @@ export class View {
       input.value = '';
       if (files.length) this.handlers.onAddFiles(files);
     };
-    listCard.append(this.list, add, input);
+    const library = iconButton('library-open', 'library', 'Libreria', true);
+    library.onclick = () => this.handlers.onOpenLibrary(library);
+    const tools = el('div', 'row queue-tools');
+    tools.append(add, library);
+    listCard.append(this.list, tools, input);
 
     this.root.append(top, now, transport, pattern, this.channels, this.error, listCard);
   }
@@ -215,11 +220,9 @@ export class View {
         pick.append(el('span', '', t.name), el('span', 'tag', tag));
         pick.onclick = () => void this.player.playIndex(i);
         li.append(pick);
-        if (t.source === 'local') {
-          const rm = iconButton('remove', 'remove', `Rimuovi ${t.name}`);
-          rm.onclick = () => this.handlers.onRemove(t);
-          li.append(rm);
-        }
+        const rm = iconButton('remove', 'remove', `Rimuovi dalla scaletta: ${t.name}`);
+        rm.onclick = () => this.handlers.onRemove(t);
+        li.append(rm);
         return li;
       }),
     );

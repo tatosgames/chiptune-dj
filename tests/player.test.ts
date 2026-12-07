@@ -13,7 +13,10 @@ function info(over: Partial<FrameInfo> = {}): FrameInfo {
 const META: ModuleMeta = { title: 't', format: 'Protracker', channels: 4, length: 20, instruments: [], orderRows: [], durationMs: 120_000 };
 
 class FakeMixer implements MixerPort {
-  ctx = { currentTime: 10 };
+  private wallStart = Date.now();
+  private audioStart = 10;
+  private frozen = false;
+  ctx = { get currentTime() { return 0; } };
   state: [DeckState, DeckState] = [this.empty(), this.empty()];
   meta: [ModuleMeta | null, ModuleMeta | null] = [null, null];
   sent: MixerCommand[] = [];
@@ -21,6 +24,23 @@ class FakeMixer implements MixerPort {
   gains: [number, number] = [1, 0];
   bpmByLoad: number[] = [];
   private fn: ((ev: MixerEvent) => void) | null = null;
+
+  constructor() {
+    const clock = this;
+    this.ctx = { get currentTime() {
+      return clock.audioStart + (clock.frozen ? 0 : (Date.now() - clock.wallStart) / 1000);
+    } };
+  }
+
+  freezeClock() {
+    this.audioStart = this.ctx.currentTime;
+    this.frozen = true;
+  }
+
+  resumeClock() {
+    this.wallStart = Date.now();
+    this.frozen = false;
+  }
 
   empty(): DeckState {
     return { playing: false, loaded: false, info: null, tempoFactor: 1, loopPattern: false, loopOrder: -1 };
@@ -51,6 +71,7 @@ class FakeMixer implements MixerPort {
   }
   crossfade(from: DeckId, to: DeckId, start: number, seconds: number) {
     this.fades.push({ from, to, start, seconds });
+    return start + seconds;
   }
   last<T extends MixerCommand['type']>(type: T): Extract<MixerCommand, { type: T }> | undefined {
     return [...this.sent].reverse().find((c) => c.type === type) as Extract<MixerCommand, { type: T }> | undefined;
@@ -170,5 +191,67 @@ describe('Player with Auto DJ', () => {
     expect(p.mix).toBeNull();
     expect(p.index).toBe(2);
     expect(m.gains).toEqual([1, 0]);
+  });
+
+  it('pins the active track when replacing upcoming songs and preloads the new successor', async () => {
+    const m = new FakeMixer();
+    const p = new Player(m);
+    p.setPlaylist(tracks);
+    p.setAutoDj(true);
+    await p.playIndex(0);
+    await flush();
+    const replacement = { ...tracks[2], getData: vi.fn(async () => new ArrayBuffer(8)) };
+    p.setPlaylist([replacement]);
+    expect(p.playlist.map((track) => track.id)).toEqual(['a', 'c']);
+    expect(p.track?.id).toBe('a');
+    await flush();
+    expect(replacement.getData).toHaveBeenCalledOnce();
+    expect(p.nextReady).toBe(true);
+  });
+
+  it('keeps the incoming song and applies the latest queue after the mix', async () => {
+    const m = new FakeMixer();
+    const p = new Player(m);
+    p.setPlaylist(tracks);
+    p.setAutoDj(true);
+    await p.playIndex(0);
+    await flush();
+    p.startMix();
+    const duringMix = p.playlist;
+    p.setPlaylist([]);
+    m.emit({ type: 'started', deck: 1, contextTime: m.ctx.currentTime });
+    p.setPlaylist([tracks[2]]);
+    expect(p.playlist).toBe(duringMix);
+    vi.advanceTimersByTime(16_000);
+    expect(p.track?.id).toBe('b');
+    expect(p.playlist.map((track) => track.id)).toEqual(['b', 'c']);
+  });
+
+  it('freezes crossfade completion and tempo return while the audio clock is suspended', async () => {
+    const m = new FakeMixer();
+    m.bpmByLoad = [125, 131, 125];
+    const p = new Player(m);
+    p.setPlaylist(tracks);
+    p.setAutoDj(true);
+    await p.playIndex(0);
+    await flush();
+    p.startMix();
+    m.emit({ type: 'started', deck: 1, contextTime: m.ctx.currentTime });
+    vi.advanceTimersByTime(6_000);
+    m.freezeClock();
+    vi.advanceTimersByTime(30_000);
+    expect(p.mix?.phase).toBe('fading');
+    expect(p.active).toBe(0);
+
+    m.resumeClock();
+    vi.advanceTimersByTime(10_000);
+    expect(p.track?.id).toBe('b');
+    m.freezeClock();
+    const duringSettle = m.last('tempo');
+    vi.advanceTimersByTime(30_000);
+    expect(m.last('tempo')).toBe(duringSettle);
+    m.resumeClock();
+    vi.advanceTimersByTime(8_500);
+    expect(m.last('tempo')).toMatchObject({ deck: 1, factor: 1 });
   });
 });

@@ -15,6 +15,12 @@ import { exitOrder, rowsPerSecond } from '../dj/tempo';
 
 type RowEvent = Extract<MixerEvent, { type: 'row' }>;
 
+interface Scrub {
+  pointerId: number;
+  length: number;
+  position: number;
+}
+
 interface Glyph {
   deck: DeckId;
   lane: number;
@@ -47,6 +53,8 @@ export class Visualizer {
   private running = false;
   private lastFrame = 0;
   private ctx2d: CanvasRenderingContext2D | null;
+  private timeline = document.createElement('div');
+  private scrub: Scrub | null = null;
 
   constructor(
     private canvas: HTMLCanvasElement,
@@ -57,14 +65,92 @@ export class Visualizer {
     // A 2D context can be dropped by the GPU process; re-acquire it and keep drawing.
     canvas.addEventListener('contextlost', (e) => e.preventDefault());
     canvas.addEventListener('contextrestored', () => (this.ctx2d = canvas.getContext('2d')));
+    this.mountTimeline();
     mixer.on((ev) => {
       if (ev.type === 'row') this.queue.push(ev);
     });
     player.onTrackChange(() => {
+      if (this.scrub) this.endScrub(this.scrub.pointerId);
       this.glyphs = this.glyphs.filter((g) => g.deck !== this.player.active);
     });
+    player.onChange(() => this.updateTimeline());
     document.addEventListener('visibilitychange', () => this.toggle());
     this.toggle();
+  }
+
+  private mountTimeline() {
+    const wrapper = document.createElement('div');
+    wrapper.className = 'visual-wrap';
+    this.canvas.replaceWith(wrapper);
+    wrapper.append(this.canvas, this.timeline);
+    const timeline = this.timeline;
+    timeline.className = 'visual-timeline';
+    timeline.setAttribute('role', 'slider');
+    timeline.setAttribute('aria-label', 'Posizione nel brano');
+    timeline.setAttribute('aria-valuemin', '1');
+    this.updateTimeline();
+
+    timeline.onpointerdown = (ev) => {
+      const state = this.mixer.state[this.player.active];
+      const length = state.info?.length ?? 0;
+      if (ev.button !== 0 || this.scrub || length <= 0) return;
+      timeline.setPointerCapture(ev.pointerId);
+      this.scrub = { pointerId: ev.pointerId, length, position: this.timelinePosition(ev.clientX, length) };
+      this.updateTimeline();
+    };
+    timeline.onpointermove = (ev) => {
+      if (this.scrub?.pointerId !== ev.pointerId) return;
+      this.scrub.position = this.timelinePosition(ev.clientX, this.scrub.length);
+      this.updateTimeline();
+    };
+    timeline.onpointerup = (ev) => {
+      if (this.scrub?.pointerId !== ev.pointerId) return;
+      const position = this.timelinePosition(ev.clientX, this.scrub.length);
+      this.endScrub(ev.pointerId);
+      const order = Math.floor(position);
+      void this.player.seek(order, position - order);
+    };
+    timeline.onpointercancel = (ev) => this.endScrub(ev.pointerId);
+    timeline.onlostpointercapture = (ev) => this.endScrub(ev.pointerId);
+    timeline.onkeydown = (ev) => {
+      const info = this.mixer.state[this.player.active].info;
+      if (!info?.length || this.scrub) return;
+      let order = info.pos;
+      switch (ev.key) {
+        case 'ArrowLeft':
+        case 'ArrowDown': order--; break;
+        case 'ArrowRight':
+        case 'ArrowUp': order++; break;
+        case 'Home': order = 0; break;
+        case 'End': order = info.length - 1; break;
+        default: return;
+      }
+      ev.preventDefault();
+      void this.player.seek(Math.max(0, Math.min(info.length - 1, order)), 0);
+    };
+  }
+
+  private timelinePosition(clientX: number, length: number): number {
+    const { left, width } = this.timeline.getBoundingClientRect();
+    const position = width > 0 ? (clientX - left) / width * length : 0;
+    return Math.max(0, Math.min(length - 0.000001, position));
+  }
+
+  private endScrub(pointerId: number) {
+    if (this.scrub?.pointerId !== pointerId) return;
+    this.scrub = null;
+    if (this.timeline.hasPointerCapture(pointerId)) this.timeline.releasePointerCapture(pointerId);
+    this.updateTimeline();
+  }
+
+  private updateTimeline() {
+    const info = this.mixer.state[this.player.active].info;
+    const length = info?.length ?? 0;
+    const order = this.scrub ? Math.floor(this.scrub.position) : info?.pos ?? 0;
+    this.timeline.tabIndex = length ? 0 : -1;
+    this.timeline.setAttribute('aria-disabled', String(!length));
+    this.timeline.setAttribute('aria-valuemax', String(Math.max(1, length)));
+    this.timeline.setAttribute('aria-valuenow', String(Math.min(Math.max(1, length), Math.max(1, order + 1))));
   }
 
   private toggle() {
@@ -227,7 +313,8 @@ export class Visualizer {
 
   /** One segment per order position; played ones lit, current one with a playhead, Auto DJ exit in amber. */
   private drawOrders(g: CanvasRenderingContext2D, w: number, h: number, stripH: number, dpr: number, autoDj: boolean) {
-    const ev = this.last[this.player.active];
+    const active = this.player.active;
+    const ev = this.last[active] ?? this.mixer.state[active].info;
     const len = ev?.length ?? this.mixer.meta[this.player.active]?.length ?? 0;
     const y = h - stripH;
     g.fillStyle = 'rgba(255,255,255,0.06)';
@@ -247,6 +334,16 @@ export class Visualizer {
     if (autoDj) {
       g.fillStyle = '#ffd166';
       g.fillRect(exitOrder(len, this.player.settings.exitPatterns) * seg, y - 3 * dpr, 2 * dpr, stripH + 3 * dpr);
+    }
+    if (this.scrub) {
+      const target = Math.min(w - dpr, Math.max(dpr, this.scrub.position * seg));
+      g.fillStyle = '#7cf2c4';
+      g.fillRect(target - dpr, y - 6 * dpr, 2 * dpr, stripH + 6 * dpr);
+      g.beginPath();
+      g.moveTo(target - 4 * dpr, y - 6 * dpr);
+      g.lineTo(target + 4 * dpr, y - 6 * dpr);
+      g.lineTo(target, y);
+      g.fill();
     }
   }
 }

@@ -1,7 +1,8 @@
 import './style.css';
 import { Mixer } from './audio/mixer';
-import { Player, type Track } from './dj/player';
+import { Player } from './dj/player';
 import { Library } from './library/library';
+import { LibraryController } from './library/controller';
 import { View } from './ui/view';
 import { icon } from './ui/icons';
 import { AppError } from './errors';
@@ -26,44 +27,34 @@ document.body.append(gate);
 const mixer = new Mixer();
 const player = new Player(mixer);
 const library = new Library();
-let tracks: Track[] = [];
+let notifyUpdateUi = () => {};
+const collection = new LibraryController(library, player, mixer, () => notifyUpdateUi());
 
 // Test hook: ?debug exposes the audio objects to automated browser tests.
-if (new URLSearchParams(location.search).has('debug')) Object.assign(window, { __dj: { mixer, player } });
-
-async function refreshTracks(): Promise<void> {
-  const [set, local] = await Promise.all([library.setTracks(), library.localTracks()]);
-  tracks = [...set, ...local];
-  player.setPlaylist(tracks);
-  view.setTracks(tracks);
+if (new URLSearchParams(location.search).has('debug')) {
+  Object.assign(window, { __dj: { mixer, player, preview: collection.preview } });
 }
 
 const view = new View(app, player, mixer, {
-  async onAddFiles(files) {
-    try {
-      await library.addFiles(files);
-      await refreshTracks();
-    } catch (err) {
-      reportError(err, 'main.onAddFiles', { files: files.map((f) => f.name) });
-    }
-  },
-  async onRemove(track) {
-    try {
-      await library.remove(track.id);
-      await refreshTracks();
-    } catch (err) {
-      reportError(new AppError('STORAGE_FAILED', `${track.name} could not be removed`, { cause: err }), 'main.onRemove', { track: track.id });
-    }
-  },
+  onAddFiles: (files) => void collection.addFiles(files),
+  onRemove: (track) => collection.removeFromQueue(track.id),
+  onOpenLibrary: (opener) => collection.open(opener),
+});
+
+let shownPlaylist = player.playlist;
+player.onChange(() => {
+  if (shownPlaylist === player.playlist) return;
+  shownPlaylist = player.playlist;
+  view.setTracks([...shownPlaylist]);
 });
 
 function setupMediaSession() {
   if (!('mediaSession' in navigator)) return;
   const ms = navigator.mediaSession;
-  ms.setActionHandler('play', () => player.togglePlay());
-  ms.setActionHandler('pause', () => player.togglePlay());
-  ms.setActionHandler('nexttrack', () => player.next());
-  ms.setActionHandler('previoustrack', () => player.prev());
+  ms.setActionHandler('play', () => { if (!collection.preview.busy && !player.playing) player.togglePlay(); });
+  ms.setActionHandler('pause', () => { if (!collection.preview.busy && player.playing) player.togglePlay(); });
+  ms.setActionHandler('nexttrack', () => { if (!collection.preview.busy) player.next(); });
+  ms.setActionHandler('previoustrack', () => { if (!collection.preview.busy) player.prev(); });
   player.onTrackChange(() => {
     const meta = mixer.meta[player.active];
     ms.metadata = new MediaMetadata({
@@ -83,13 +74,13 @@ document.addEventListener('pointerdown', () => void mixer.unlock(), { passive: t
 startBtn.onclick = async () => {
   await mixer.unlock();
   gate.hidden = true;
-  if (player.index < 0 && tracks.length) await player.playIndex(0);
+  if (player.index < 0 && player.playlist.length) await player.playIndex(0);
 };
 
 (async () => {
   try {
     await mixer.init();
-    await refreshTracks();
+    await collection.init().catch((err) => reportError(err, 'main.library'));
     setupMediaSession();
     startBtn.disabled = false;
   } catch (err) {
@@ -108,7 +99,7 @@ startBtn.onclick = async () => {
 
 // PWA updates (src/update/updater.ts): version.json is checked at start, every 15 minutes, when the app
 // returns to the foreground and when back online; the service worker downloads the new version in the
-// background and the user applies it from the banner (or it starts at the next app launch).
+// background and the user applies it from the banner while playback is paused.
 if ('serviceWorker' in navigator && !import.meta.env.DEV) {
   void import('virtual:pwa-register').then(({ registerSW }) => {
     let registration: ServiceWorkerRegistration | undefined;
@@ -124,7 +115,16 @@ if ('serviceWorker' in navigator && !import.meta.env.DEV) {
         await registration.update();
         return !!(registration.installing || registration.waiting);
       },
-      applyUpdate: () => updateSW(true),
+      applyUpdate: async () => {
+        if (player.playing || collection.preview.busy) return;
+        // A page not controlled yet (first visit) or a worker that already activated: a plain reload loads it.
+        if (!registration?.waiting || !navigator.serviceWorker.controller) {
+          location.reload();
+          return;
+        }
+        await updateSW(true); // tells the waiting worker to take over, then reloads
+        setTimeout(() => location.reload(), 3000); // safety net if the reload event never comes
+      },
     });
     const updateSW = registerSW({
       immediate: true,
@@ -136,7 +136,13 @@ if ('serviceWorker' in navigator && !import.meta.env.DEV) {
       onRegisterError: (err) => reportError(err, 'main.serviceWorker'),
     });
     const top = document.querySelector<HTMLElement>('.top');
-    if (top) mountUpdateUi(top, updater);
+    if (top) mountUpdateUi(top, updater, {
+      get playing() { return player.playing || collection.preview.busy; },
+      onChange(listener) {
+        notifyUpdateUi = listener;
+        return player.onChange(listener);
+      },
+    });
     Object.assign(window, { __djUpdater: updater });
   });
 }

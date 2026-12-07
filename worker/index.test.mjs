@@ -1,0 +1,130 @@
+import assert from 'node:assert/strict';
+import test from 'node:test';
+import { createWorker } from './index.ts';
+
+const ORIGIN = 'https://tatosgames.github.io';
+const SECOND_ORIGIN = 'http://localhost:5173';
+const SOURCE = 'https://gifx.co/music/Game%20MIDI/Sonic/Sonicboom.mid';
+const NOW = 1750000000000;
+const midi = Uint8Array.from([77, 84, 104, 100, 0, 0, 0, 6, 0, 0, 0, 1, 0, 96]);
+const allow = { limit: async () => ({ success: true }) };
+const sample = { song_id: 'zGhsTVqj', file: 'Game MIDI/Sonic/Sonicboom.mid', href: SOURCE };
+
+function harness(audio = () => new Response(midi), items = [sample]) {
+  const calls = [];
+  let time = NOW;
+  const env = {
+    ALLOWED_ORIGINS: `${ORIGIN},${SECOND_ORIGIN}`,
+    AUDIO_TICKET_SECRET: 'example-test-only-ticket-secret-that-is-long-enough',
+    SEARCH_LIMIT: allow,
+    AUDIO_LIMIT: allow,
+  };
+  const worker = createWorker(async (input, options) => {
+    const url = new URL(input);
+    calls.push({ url, options });
+    if (url.hostname === 'chiptune.app') return Response.json({ items, total: items.length });
+    assert.equal(url.href, SOURCE);
+    return audio();
+  }, () => time);
+  return {
+    calls,
+    env,
+    advance(ms) { time += ms; },
+    get(path, { origin = ORIGIN, ...init } = {}) {
+      return worker.fetch(new Request(`https://test.workers.dev${path}`, { ...init, headers: { Origin: origin } }), env);
+    },
+  };
+}
+
+async function firstTicket(worker) {
+  const reply = await worker.get('/search?q=Sonic');
+  const { items } = await reply.json();
+  return items[0].ticket;
+}
+
+test('search normalizes catalog items, deduplicates IDs, and only signs compatible approved URLs', async () => {
+  const worker = harness(undefined, [
+    sample,
+    { ...sample, file: 'Another listing/Sonicboom.mid' },
+    { ...sample, song_id: 'console', file: 'Sonic.vgz', href: 'https://gifx.co/music/Sonic.vgz' },
+    { ...sample, song_id: 'external', href: 'https://modland.com/pub/modules/Sonicboom.mid' },
+    { ...sample, song_id: 'wrong-origin', href: 'https://gifx.co.example/music/Sonicboom.mid' },
+    { ...sample, song_id: 'wrong-path', href: 'https://gifx.co/private/Sonicboom.mid' },
+    { ...sample, song_id: 'wrong-extension', href: 'https://gifx.co/music/Sonicboom.exe' },
+    { ...sample, song_id: 'encoded-separator', href: 'https://gifx.co/music/folder%2FSonicboom.mid' },
+    { ...sample, song_id: '../not-an-id' },
+  ]);
+  const response = await worker.get('/search?q=%20Sonic%20%20CD%20%26%20friends%20');
+  assert.equal(response.status, 200);
+  assert.equal(response.headers.get('Access-Control-Allow-Origin'), ORIGIN);
+  const { items, total } = await response.json();
+  assert.equal(worker.calls[0].url.origin, 'https://chiptune.app');
+  assert.equal(worker.calls[0].url.pathname, '/api/search');
+  assert.equal(worker.calls[0].url.searchParams.get('query'), 'Sonic CD & friends');
+  assert.equal(worker.calls[0].url.searchParams.get('limit'), '30');
+  assert.equal(worker.calls[0].options.redirect, 'manual');
+  assert.equal(total, 9);
+  assert.equal(items.length, 7);
+  const [{ ticket, ...first }] = items;
+  assert.ok(ticket);
+  assert.deepEqual(first, {
+    id: 'zGhsTVqj', name: 'Sonicboom.mid', file: sample.file, ext: 'MID', page: 'https://chiptune.app/?play=zGhsTVqj',
+  });
+  assert.ok(items.slice(1).every((item) => !item.ticket));
+});
+
+test('downloads a signed, origin-bound track and blocks altered, expired or cross-origin tickets', async () => {
+  const worker = harness();
+  const ticket = await firstTicket(worker);
+  const path = `/audio?ticket=${encodeURIComponent(ticket)}`;
+  const response = await worker.get(path);
+  assert.equal(response.status, 200);
+  assert.equal(response.headers.get('Content-Type'), 'application/octet-stream');
+  assert.deepEqual(new Uint8Array(await response.arrayBuffer()), midi);
+  assert.equal(worker.calls[1].options.redirect, 'manual');
+  assert.equal((await worker.get(path, { origin: SECOND_ORIGIN })).status, 400);
+  const invalid = ticket.replace(/^./, ticket.startsWith('A') ? 'B' : 'A');
+  assert.equal((await worker.get(`/audio?ticket=${invalid}`)).status, 400);
+  worker.advance(15 * 60 * 1000);
+  assert.equal((await worker.get(path)).status, 410);
+  assert.equal(worker.calls.length, 2);
+});
+
+test('enforces CORS, routes, methods, rates and query size', async () => {
+  const worker = harness();
+  const blocked = await worker.get('/search?q=Sonic', { origin: 'https://unrelated.example' });
+  assert.equal(blocked.status, 403);
+  assert.equal(blocked.headers.get('Access-Control-Allow-Origin'), null);
+  assert.equal((await worker.get('/audio', { method: 'OPTIONS' })).status, 204);
+  assert.equal((await worker.get('/audio', { method: 'POST' })).status, 405);
+  assert.equal((await worker.get('/anything')).status, 404);
+  assert.equal((await worker.get('/search?q=S')).status, 400);
+  assert.equal((await worker.get(`/search?q=${'S'.repeat(101)}`)).status, 400);
+  worker.env.SEARCH_LIMIT = { limit: async () => ({ success: false }) };
+  const retry = await worker.get('/search?q=Sonic');
+  assert.equal(retry.status, 429);
+  assert.equal(retry.headers.get('Retry-After'), '60');
+  assert.equal(worker.calls.length, 0);
+});
+
+test('rejects upstream redirects, text responses and oversized audio', async () => {
+  for (const [status, response] of [
+    [502, Response.redirect('https://unrelated.example/file.mid')],
+    [502, new Response('<html>not an audio file</html>')],
+    [413, new Response(midi, { headers: { 'Content-Length': String(8 * 1024 * 1024 + 1) } })],
+    [413, new Response(new Uint8Array(8 * 1024 * 1024 + 1))],
+  ]) {
+    const worker = harness(() => response);
+    const ticket = await firstTicket(worker);
+    assert.equal((await worker.get(`/audio?ticket=${ticket}`)).status, status);
+    assert.equal(worker.calls.length, 2);
+  }
+});
+
+test('propagates upstream throttling without converting it into a generic error', async () => {
+  const worker = harness(() => new Response(null, { status: 429, headers: { 'Retry-After': '20' } }));
+  const ticket = await firstTicket(worker);
+  const reply = await worker.get(`/audio?ticket=${ticket}`);
+  assert.equal(reply.status, 429);
+  assert.equal(reply.headers.get('Retry-After'), '20');
+});

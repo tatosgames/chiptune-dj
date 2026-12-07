@@ -1,0 +1,487 @@
+import { filterCollection, type CollectionTrack } from '../library/collection';
+import { icon, type IconName } from './icons';
+import './library.css';
+
+type Mode = 'tracks' | 'favorites' | 'online';
+
+export interface LibraryViewHandlers {
+  onClose(): void;
+  onLike(track: CollectionTrack): void;
+  onSelect(track: CollectionTrack): void;
+  onPreview(track: CollectionTrack): void;
+  onStopPreview(): void;
+  onQueue(mode: 'append' | 'replace'): void;
+  onOnlineSearch(query: string): void;
+  onOnlineImport(track: CollectionTrack): void;
+  onAddFiles(files: File[]): void;
+  onExport(): void;
+  onImport(file: File): void;
+}
+
+export interface LibraryViewState {
+  tracks: readonly CollectionTrack[];
+  favorites: readonly CollectionTrack[];
+  online: readonly CollectionTrack[];
+  favoriteIds: readonly string[];
+  selectedIds: readonly string[];
+  referenceBpm: number | null;
+  previewId: string | null;
+  previewLoading: boolean;
+  onlineAvailable: boolean;
+  onlineLoading: boolean;
+  onlineTotal: number;
+  message?: string;
+}
+
+const EMPTY: LibraryViewState = {
+  tracks: [], favorites: [], online: [], favoriteIds: [], selectedIds: [],
+  referenceBpm: null, previewId: null, previewLoading: false,
+  onlineAvailable: false, onlineLoading: false, onlineTotal: 0,
+};
+
+const MODES = { tracks: 'Brani', favorites: 'Preferiti', online: 'Online' } as const;
+const PLATFORM_NAMES: Record<string, string> = {
+  NES: 'Nintendo NES', SNS: 'Super Nintendo', N64: 'Nintendo 64', GBY: 'Game Boy',
+  GEN: 'Mega Drive', SEG: 'Sega', PSX: 'PlayStation', ARC: 'Arcade',
+  DOS: 'DOS', WIN: 'Windows', MID: 'MIDI', TRK: 'Tracker', UNK: 'Sconosciuta',
+};
+const bpmNumber = new Intl.NumberFormat('it', { maximumFractionDigits: 1 });
+
+function el<K extends keyof HTMLElementTagNameMap>(tag: K, className = '', value = ''): HTMLElementTagNameMap[K] {
+  const element = document.createElement(tag);
+  if (className) element.className = className;
+  if (value) element.textContent = value;
+  return element;
+}
+
+function button(label: string, className = '', glyph?: IconName | 'heart'): HTMLButtonElement {
+  const element = el('button', className);
+  element.type = 'button';
+  if (glyph) {
+    const shape = glyph === 'heart' ? el('span', 'library-heart', '♡') : icon(glyph);
+    shape.setAttribute('aria-hidden', 'true');
+    element.append(shape);
+    element.setAttribute('aria-label', label);
+  } else {
+    element.textContent = label;
+  }
+  return element;
+}
+
+function setPressed(element: HTMLButtonElement, value: boolean) {
+  element.setAttribute('aria-pressed', String(value));
+}
+
+function tempoLabel(track: CollectionTrack): string {
+  if (!track.bpm) return 'BPM ND';
+  const min = bpmNumber.format(track.bpm.min);
+  const max = bpmNumber.format(track.bpm.max);
+  return `${track.estimated ? '≈ ' : ''}${min === max ? min : `${min}–${max}`} BPM`;
+}
+
+function httpsLink(value?: string): URL | undefined {
+  if (!value) return;
+  try {
+    const url = new URL(value);
+    if (url.protocol === 'https:') return url;
+  } catch {
+    return;
+  }
+}
+
+export class LibraryView {
+  private readonly dialog = el('dialog', 'library-dialog');
+  private readonly modeButtons = new Map<Mode, HTMLButtonElement>();
+  private readonly search = el('input', 'library-search');
+  private readonly submit = button('Cerca', 'library-submit');
+  private readonly platforms = el('div', 'library-platforms');
+  private readonly match = button('BPM simili', 'library-match');
+  private readonly details = el('span', 'library-count');
+  private readonly message = el('p', 'library-message');
+  private readonly results = el('ul', 'library-results');
+  private readonly empty = el('p', 'library-empty');
+  private readonly scroll = el('div', 'library-scroll');
+  private readonly bottom = el('footer', 'library-bottom');
+  private readonly preview = el('div', 'library-preview');
+  private readonly previewTitle = el('strong');
+  private readonly selection = el('div', 'library-selection');
+  private readonly selectedCount = el('span');
+  private readonly favoritesActions = el('div', 'library-actions');
+  private readonly localActions = el('div', 'library-actions');
+  private readonly platformSelection = new Set<string>();
+  private mode: Mode = 'tracks';
+  private opener?: HTMLElement;
+  private state = EMPTY;
+  private localQuery = '';
+  private onlineQuery = '';
+  private searchedOnline = false;
+  private matching = false;
+  private rowKey = '';
+  private chipKey = '';
+
+  constructor(private readonly handlers: LibraryViewHandlers) {
+    this.dialog.setAttribute('aria-labelledby', 'library-title');
+    this.dialog.addEventListener('cancel', (event) => {
+      event.preventDefault();
+      this.close();
+    });
+
+    const frame = el('div', 'library-frame');
+    const header = el('header', 'library-header');
+    const heading = el('div', 'library-heading');
+    const title = el('h1', '', 'Libreria');
+    title.id = 'library-title';
+    const back = button('Torna al player', 'library-back', 'patternBack');
+    back.onclick = () => this.close();
+    heading.append(back, title);
+
+    const tabs = el('nav', 'library-tabs');
+    tabs.setAttribute('aria-label', 'Sezioni della libreria');
+    for (const [mode, label] of Object.entries(MODES) as [Mode, string][]) {
+      const tab = button(label, 'library-tab');
+      tab.onclick = () => this.setMode(mode);
+      this.modeButtons.set(mode, tab);
+      tabs.append(tab);
+    }
+
+    const form = el('form', 'library-search-form');
+    this.search.type = 'search';
+    this.search.autocomplete = 'off';
+    this.search.maxLength = 100;
+    this.search.setAttribute('aria-label', 'Cerca brani');
+    this.search.addEventListener('input', () => {
+      if (this.mode === 'online') this.onlineQuery = this.search.value;
+      else {
+        this.localQuery = this.search.value;
+        this.refreshResults();
+      }
+      this.refreshSearch();
+    });
+    this.submit.type = 'submit';
+    form.append(this.search, this.submit);
+    form.onsubmit = (event) => {
+      event.preventDefault();
+      if (this.mode !== 'online' || this.submit.disabled) return;
+      this.searchedOnline = true;
+      this.scroll.scrollTop = 0;
+      this.handlers.onOnlineSearch(this.onlineQuery.trim());
+    };
+
+    this.platforms.setAttribute('role', 'group');
+    this.platforms.setAttribute('aria-label', 'Filtra per console');
+    this.match.onclick = () => {
+      this.matching = !this.matching;
+      this.refreshResults();
+    };
+    const filters = el('div', 'library-filter-row');
+    filters.append(this.platforms, this.match);
+    const headingActions = el('div', 'library-heading-actions');
+    const importLocal = button('Aggiungi file', 'library-text-action');
+    const tracksInput = this.fileInput(true, '', (files) => this.handlers.onAddFiles(files));
+    importLocal.onclick = () => tracksInput.click();
+    this.localActions.append(importLocal, tracksInput);
+    const exportFavorites = button('Esporta JSON', 'library-text-action');
+    exportFavorites.onclick = () => this.handlers.onExport();
+    const importFavorites = button('Importa JSON', 'library-text-action');
+    const favoritesInput = this.fileInput(false, '.json,application/json', ([file]) => this.handlers.onImport(file));
+    importFavorites.onclick = () => favoritesInput.click();
+    this.favoritesActions.append(importFavorites, exportFavorites, favoritesInput);
+    headingActions.append(this.localActions, this.favoritesActions);
+    heading.append(headingActions);
+    header.append(heading, tabs, form, filters);
+
+    this.message.setAttribute('role', 'status');
+    this.results.setAttribute('aria-label', 'Elenco brani');
+    this.scroll.append(this.details, this.message, this.results, this.empty);
+
+    const stop = button('Ferma anteprima', 'library-stop', 'remove');
+    stop.onclick = () => this.handlers.onStopPreview();
+    this.preview.setAttribute('aria-label', 'Anteprima');
+    this.preview.append(icon('solo'), this.previewTitle, stop);
+    const append = button('Aggiungi in fondo', 'library-append');
+    append.onclick = () => this.handlers.onQueue('append');
+    const replace = button('Sostituisci i prossimi', 'library-replace');
+    replace.onclick = () => this.handlers.onQueue('replace');
+    this.selectedCount.setAttribute('aria-live', 'polite');
+    this.selection.append(this.selectedCount, append, replace);
+    this.bottom.append(this.preview, this.selection);
+    frame.append(header, this.scroll, this.bottom);
+    this.dialog.append(frame);
+    document.body.append(this.dialog);
+    this.setMode('tracks');
+  }
+
+  open(opener: HTMLElement): void {
+    if (this.dialog.open) return;
+    this.opener = opener;
+    this.dialog.showModal();
+    this.dialog.querySelector<HTMLButtonElement>('.library-back')?.focus();
+    this.refreshResults();
+  }
+
+  close(): void {
+    if (!this.dialog.open) return;
+    this.dialog.close();
+    this.opener?.focus();
+    this.opener = undefined;
+    this.handlers.onClose();
+  }
+
+  showFavorites(): void {
+    this.setMode('favorites');
+  }
+
+  render(state: LibraryViewState): void {
+    this.state = state;
+    if (this.dialog.open) this.refreshResults();
+  }
+
+  private fileInput(multiple: boolean, accept: string, onFiles: (files: File[]) => void): HTMLInputElement {
+    const input = el('input');
+    input.type = 'file';
+    input.hidden = true;
+    input.multiple = multiple;
+    input.accept = accept;
+    input.onchange = () => {
+      const files = Array.from(input.files ?? []);
+      input.value = '';
+      if (files.length) onFiles(files);
+    };
+    return input;
+  }
+
+  private setMode(mode: Mode): void {
+    this.mode = mode;
+    for (const [key, tab] of this.modeButtons) {
+      if (key === mode) tab.setAttribute('aria-current', 'page');
+      else tab.removeAttribute('aria-current');
+    }
+    this.localActions.hidden = mode !== 'tracks';
+    this.favoritesActions.hidden = mode !== 'favorites';
+    this.search.value = mode === 'online' ? this.onlineQuery : this.localQuery;
+    this.search.placeholder = mode === 'online' ? 'Cerca su Chiptune.app' : 'Titolo, gioco o autore';
+    this.search.setAttribute('aria-label', mode === 'online' ? 'Cerca su Chiptune.app' : 'Cerca brani');
+    this.scroll.scrollTop = 0;
+    this.refreshResults();
+  }
+
+  private refreshSearch(): void {
+    const online = this.mode === 'online';
+    this.search.disabled = online && !this.state.onlineAvailable;
+    this.submit.hidden = !online;
+    this.submit.disabled = !this.state.onlineAvailable || this.onlineQuery.trim().length < 2;
+  }
+
+  private refreshPlatforms(tracks: readonly CollectionTrack[]): void {
+    const platforms = Array.from(new Set([
+      ...tracks.map((track) => track.platform ?? 'UNK'),
+      ...this.platformSelection,
+    ])).sort();
+    const key = platforms.join('|');
+    if (key !== this.chipKey) {
+      this.chipKey = key;
+      this.platforms.replaceChildren(...platforms.map((platform) => {
+        const chip = button(platform, 'library-platform');
+        chip.setAttribute('aria-label', PLATFORM_NAMES[platform] ?? platform);
+        chip.title = PLATFORM_NAMES[platform] ?? platform;
+        chip.dataset.platform = platform;
+        chip.onclick = () => {
+          if (this.platformSelection.has(platform)) this.platformSelection.delete(platform);
+          else this.platformSelection.add(platform);
+          this.refreshResults();
+        };
+        return chip;
+      }));
+    }
+    for (const chip of this.platforms.querySelectorAll<HTMLButtonElement>('[data-platform]')) {
+      setPressed(chip, this.platformSelection.has(chip.dataset.platform ?? ''));
+    }
+  }
+
+  private refreshResults(): void {
+    const s = this.state;
+    const source = this.mode === 'online' ? s.online : this.mode === 'favorites' ? s.favorites : s.tracks;
+    this.refreshSearch();
+    this.refreshPlatforms(source);
+    if (s.referenceBpm === null) this.matching = false;
+    this.match.disabled = s.referenceBpm === null;
+    setPressed(this.match, this.matching);
+    const matchLabel = this.matching && s.referenceBpm !== null
+      ? `${bpmNumber.format(s.referenceBpm)} BPM` : 'BPM simili';
+    if (this.match.textContent !== matchLabel) this.match.textContent = matchLabel;
+    this.match.setAttribute('aria-label', this.matching ? `BPM simili a ${matchLabel}` : 'BPM simili al brano corrente');
+
+    const tracks = filterCollection([...source], {
+      query: this.mode === 'online' ? '' : this.localQuery,
+      platforms: Array.from(this.platformSelection),
+      bpm: this.matching ? s.referenceBpm : null,
+    });
+    const count = tracks.length;
+    const onlineTotal = this.mode === 'online' && s.onlineTotal > source.length ? ` · ${s.onlineTotal} online` : '';
+    const countText = `${count} ${count === 1 ? 'brano' : 'brani'}${onlineTotal}`;
+    if (this.details.textContent !== countText) this.details.textContent = countText;
+    const message = s.message ?? '';
+    if (this.message.textContent !== message) this.message.textContent = message;
+    this.message.hidden = !message;
+    this.results.hidden = count === 0;
+    this.scroll.setAttribute('aria-busy', String(this.mode === 'online' && s.onlineLoading));
+    this.empty.hidden = count > 0;
+    if (count === 0) this.empty.textContent = this.emptyText();
+
+    const favorites = new Set(s.favoriteIds);
+    const selected = new Set(s.selectedIds);
+    const available = new Map(s.tracks.map((track) => [track.id, track]));
+    const rows = tracks.map((track) => ({
+      track,
+      liked: favorites.has(track.id),
+      selected: selected.has(track.id),
+      playing: s.previewId === track.id,
+      available: available.has(track.id),
+    }));
+    const rowsKey = JSON.stringify([this.mode, rows]);
+    if (rowsKey !== this.rowKey) {
+      const focused = document.activeElement;
+      const focusKey = focused instanceof HTMLElement ? focused.dataset.libraryFocus : undefined;
+      const previousIndex = focusKey
+        ? Array.from(this.results.children).indexOf(focused?.closest('.library-track') ?? this.results) : -1;
+      this.rowKey = rowsKey;
+      this.results.replaceChildren(...rows.map((row) =>
+        this.trackRow(row.track, row.liked, row.selected, row.playing, row.available),
+      ));
+      if (focusKey) {
+        const buttons = Array.from(this.results.querySelectorAll<HTMLButtonElement>('button:not(:disabled)'));
+        const replacement = buttons.find((element) => element.dataset.libraryFocus === focusKey);
+        const nearby = this.results.children[Math.min(previousIndex, count - 1)]
+          ?.querySelector<HTMLButtonElement>('button:not(:disabled)');
+        (replacement ?? nearby ?? this.modeButtons.get(this.mode))?.focus({ preventScroll: true });
+      }
+    }
+
+    const active = s.previewId !== null || s.previewLoading;
+    this.preview.hidden = !active;
+    this.selection.hidden = selected.size === 0;
+    this.bottom.hidden = !active && selected.size === 0;
+    const selectedText = selected.size === 1 ? '1 selezionato' : `${selected.size} selezionati`;
+    if (this.selectedCount.textContent !== selectedText) this.selectedCount.textContent = selectedText;
+    const current = [...s.tracks, ...s.favorites, ...s.online].find((track) => track.id === s.previewId);
+    const previewTitle = s.previewLoading ? 'Caricamento anteprima…' : (current?.name ?? 'Anteprima in corso');
+    if (this.previewTitle.textContent !== previewTitle) this.previewTitle.textContent = previewTitle;
+  }
+
+  private emptyText(): string {
+    if (this.mode === 'online') {
+      if (!this.state.onlineAvailable) return 'La ricerca online non è disponibile.';
+      if (this.state.onlineLoading) return 'Ricerca in corso…';
+      if (!this.searchedOnline && this.state.online.length === 0) return 'Cerca un titolo o un gioco.';
+    }
+    if (this.mode === 'favorites' && !this.state.favorites.length) return 'Metti un like per ritrovare qui un brano.';
+    if (this.mode === 'tracks' && !this.state.tracks.length) return 'Aggiungi un file per iniziare.';
+    return 'Nessun brano corrispondente.';
+  }
+
+  private trackRow(track: CollectionTrack, liked: boolean, selected: boolean, previewing: boolean, available: boolean): HTMLLIElement {
+    const item = el('li', 'library-track');
+    item.classList.toggle('is-selected', selected);
+    item.classList.toggle('is-previewing', previewing);
+    const swipeIndicator = el('span', 'library-swipe-icon');
+    swipeIndicator.setAttribute('aria-hidden', 'true');
+    const face = el('div', 'library-track-face');
+    const content = el('div', 'library-track-content');
+    const title = el('strong', 'library-track-title', track.name);
+    const metadata = el('div', 'library-track-meta');
+    metadata.append(el('span', 'library-track-platform', track.platform ?? track.ext));
+    if (track.game && track.game !== track.name) metadata.append(el('span', 'library-track-game', track.game));
+    if (track.ext && track.platform) metadata.append(el('span', 'library-track-format', track.ext));
+    metadata.append(el('span', 'library-track-bpm', tempoLabel(track)));
+    content.append(title, metadata);
+    const publicPage = httpsLink(track.page);
+    const canPlay = !track.unavailable && track.playable && (available || !!publicPage);
+    if (!canPlay) {
+      const reason = track.description ?? (!available && track.source !== 'online'
+        ? 'File non disponibile' : !track.playable ? 'Ascolto non supportato' : 'Importazione non disponibile');
+      content.append(el('small', 'library-track-note', reason));
+    }
+
+    const actions = el('div', 'library-track-actions');
+    const play = button(previewing ? `Ferma anteprima di ${track.name}` : `Ascolta ${track.name}`, 'library-track-action', previewing ? 'pause' : 'play');
+    play.dataset.libraryFocus = `preview:${track.id}`;
+    play.disabled = !canPlay;
+    play.onclick = () => previewing ? this.handlers.onStopPreview() : this.handlers.onPreview(track);
+    const heart = button(liked ? `Togli like a ${track.name}` : `Metti like a ${track.name}`, 'library-track-action library-like', 'heart');
+    heart.dataset.libraryFocus = `like:${track.id}`;
+    setPressed(heart, liked);
+    const glyph = heart.querySelector('.library-heart');
+    if (glyph && liked) glyph.textContent = '♥';
+    heart.onclick = () => this.handlers.onLike(track);
+    const select = button(selected ? `Deseleziona ${track.name}` : `Seleziona ${track.name}`, 'library-track-action library-select', selected ? 'check' : 'add');
+    select.dataset.libraryFocus = `select:${track.id}`;
+    select.disabled = !canPlay || !available;
+    setPressed(select, selected);
+    select.onclick = () => this.handlers.onSelect(track);
+    actions.append(play, heart, select);
+    face.append(content, actions);
+
+    if (publicPage && !available) {
+      const onlineActions = el('div', 'library-track-links');
+      if (canPlay && track.source === 'online') {
+        const download = button('Importa', 'library-text-action');
+        download.dataset.libraryFocus = `import:${track.id}`;
+        download.setAttribute('aria-label', `Importa ${track.name}`);
+        download.onclick = () => this.handlers.onOnlineImport(track);
+        onlineActions.append(download);
+      }
+      const link = el('a', 'library-source-page', 'Apri fonte');
+      link.href = publicPage.href;
+      link.target = '_blank';
+      link.rel = 'noopener noreferrer';
+      onlineActions.append(link);
+      face.append(onlineActions);
+    }
+    item.append(swipeIndicator, face);
+    this.bindSwipe(item, face, swipeIndicator, () => heart.click(), select.disabled ? undefined : () => select.click());
+    return item;
+  }
+
+  private bindSwipe(item: HTMLLIElement, face: HTMLElement, indicator: HTMLElement,
+    like: () => void, select?: () => void): void {
+    let start: { id: number; x: number; y: number; horizontal: boolean } | undefined;
+    const reset = () => {
+      start = undefined;
+      item.removeAttribute('data-swipe');
+      face.style.removeProperty('--library-offset');
+    };
+    item.onpointerdown = (event) => {
+      if (event.pointerType !== 'touch' || !event.isPrimary
+        || (event.target instanceof Element && event.target.closest('button, a'))) return;
+      start = { id: event.pointerId, x: event.clientX, y: event.clientY, horizontal: false };
+    };
+    item.onpointermove = (event) => {
+      if (!start || event.pointerId !== start.id) return;
+      const dx = event.clientX - start.x;
+      const dy = event.clientY - start.y;
+      if (!start.horizontal) {
+        if (Math.abs(dy) > 10 && Math.abs(dy) >= Math.abs(dx)) return reset();
+        if (Math.abs(dx) < 14 || Math.abs(dx) <= Math.abs(dy) * 1.4) return;
+        start.horizontal = true;
+        item.setPointerCapture(event.pointerId);
+      }
+      if (dx > 0 && !select) {
+        item.removeAttribute('data-swipe');
+        face.style.removeProperty('--library-offset');
+        return;
+      }
+      const direction = dx < 0 ? 'like' : 'select';
+      if (item.dataset.swipe !== direction) indicator.textContent = dx < 0 ? '♥' : '+';
+      item.dataset.swipe = direction;
+      face.style.setProperty('--library-offset', `${Math.max(-80, Math.min(80, dx * 0.8))}px`);
+    };
+    item.onpointerup = (event) => {
+      if (!start || event.pointerId !== start.id) return;
+      const dx = event.clientX - start.x;
+      const action = start.horizontal && Math.abs(dx) >= 64 ? (dx < 0 ? like : select) : undefined;
+      reset();
+      action?.();
+    };
+    item.onpointercancel = reset;
+  }
+}
