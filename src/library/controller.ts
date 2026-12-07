@@ -71,7 +71,15 @@ export class LibraryController {
         cause: failed.reason,
       }), 'library.init');
     }
-    this.updateFiles(imported.status === 'fulfilled' ? imported.value : []);
+    const files = imported.status === 'fulfilled' ? imported.value : [];
+    // First visit, or nothing queued yet: start with the whole default collection plus the user's own files.
+    // Only the queue entry of the saved state changes; imported files and favorites are never removed.
+    if (this.state.queue.length === 0) {
+      const all = [...this.catalog, ...files].filter((t) => t.playable).map((t) => t.id);
+      this.state = { ...this.state, queue: [...new Set(all)] };
+      if (all.length && this.stateLoaded) this.persist();
+    }
+    this.updateFiles(files);
   }
 
   open(opener: HTMLElement): void {
@@ -89,9 +97,17 @@ export class LibraryController {
 
   async addFiles(files: File[]): Promise<void> {
     try {
+      const known = new Set(this.local.keys());
       const added = await this.library.addFiles(files);
-      this.message = added ? `File aggiunti: ${added}` : 'Nessun file aggiunto.';
-      this.updateFiles(await this.library.localTracks());
+      this.message = added ? `${added} ${added === 1 ? 'file' : 'files'} added.` : 'No files added.';
+      const imported = await this.library.localTracks();
+      // Files added with "+" go straight into the queue and stay there.
+      const fresh = imported.filter((t) => !known.has(t.id) && t.playable).map((t) => t.id);
+      if (fresh.length) {
+        this.state = { ...this.state, queue: [...new Set([...this.state.queue, ...fresh])] };
+        this.persist();
+      }
+      this.updateFiles(imported);
     } catch (error) {
       this.showError(error, 'library.addFiles');
     }
@@ -124,9 +140,9 @@ export class LibraryController {
     this.render();
   }
 
-  private asPlayerTrack(track: CollectionTrack, getData: Track['getData']): Track {
+  private asPlayerTrack(track: CollectionTrack & Pick<LibraryTrack, 'getCompanions'>, getData: Track['getData']): Track {
     return {
-      id: track.id, name: track.name, ext: track.ext, bpm: track.bpm, getData,
+      id: track.id, name: track.name, ext: track.ext, bpm: track.bpm, getData, getCompanions: track.getCompanions,
       source: track.source === 'local' ? 'local' : 'set',
     };
   }
@@ -182,14 +198,14 @@ export class LibraryController {
     const incoming = this.player.mix && !this.player.mix.seek ? this.player.playlist[this.player.index + 1]?.id : undefined;
     const selected = [...this.selection].filter((id) => id !== current && id !== incoming && this.local.get(id)?.playable);
     if (!selected.length) {
-      this.message = 'Seleziona un brano diverso da quelli in riproduzione.';
+      this.message = 'Select a track that is not already playing.';
       this.render();
       return;
     }
     const queue = updateQueue(this.state.queue, selected, mode);
     this.state = { ...this.state, queue };
     this.selection.clear();
-    this.message = 'Scaletta aggiornata.';
+    this.message = 'Queue updated.';
     this.persist();
     this.syncQueue();
     this.render();
@@ -240,7 +256,7 @@ export class LibraryController {
     if (!track.playable || this.local.has(track.id)) return;
     try {
       await this.library.importOnline(track, await this.online.download(track));
-      this.message = 'Brano salvato sul dispositivo.';
+      this.message = 'Track saved on this device.';
       this.updateFiles(await this.library.localTracks());
     } catch (error) {
       this.showError(error, 'library.onlineImport');
@@ -264,7 +280,7 @@ export class LibraryController {
       const merged = new Map(this.state.favorites.map((track) => [track.id, track]));
       for (const imported of tracks) if (!merged.has(imported.id)) merged.set(imported.id, imported);
       this.state = { ...this.state, favorites: [...merged.values()] };
-      this.message = 'Preferiti importati.';
+      this.message = 'Favorites imported.';
       this.persist();
       this.render();
       this.screen.showFavorites();
