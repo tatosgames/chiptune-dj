@@ -1,4 +1,5 @@
 import { filterCollection, type CollectionTrack } from '../library/collection';
+import { camelotLabel, keyColor, keyCompatibility, keyName } from '../dj/key';
 import { icon, type IconName } from './icons';
 import './library.css';
 
@@ -25,6 +26,8 @@ export interface LibraryViewState {
   favoriteIds: readonly string[];
   selectedIds: readonly string[];
   referenceBpm: number | null;
+  /** Key of the playing track (src/dj/key.ts), or null when unknown. */
+  referenceKey?: number | null;
   previewId: string | null;
   previewLoading: boolean;
   onlineAvailable: boolean;
@@ -96,7 +99,7 @@ export class LibraryView {
   private readonly submit = button('Search', 'library-submit');
   private readonly filters = el('div', 'library-filter-row');
   private readonly platforms = el('div', 'library-platforms');
-  private readonly match = button('Similar BPM', 'library-match');
+  private readonly match = button('Matching songs', 'library-match');
   private readonly details = el('span', 'library-count');
   private readonly message = el('p', 'library-message');
   private readonly results = el('ul', 'library-results');
@@ -321,15 +324,19 @@ export class LibraryView {
     if (s.referenceBpm === null) this.matching = false;
     this.match.disabled = s.referenceBpm === null;
     setPressed(this.match, this.matching);
+    const refKey = s.referenceKey ?? null;
     const matchLabel = this.matching && s.referenceBpm !== null
-      ? `${bpmNumber.format(s.referenceBpm)} BPM` : 'Similar BPM';
+      ? `${bpmNumber.format(s.referenceBpm)} BPM${refKey !== null ? ` · ${camelotLabel(refKey)}` : ''}` : 'Matching songs';
     if (this.match.textContent !== matchLabel) this.match.textContent = matchLabel;
-    this.match.setAttribute('aria-label', this.matching ? `BPM close to ${matchLabel}` : 'Match the current track’s BPM');
+    this.match.style.setProperty('--key-color', refKey !== null && this.matching ? keyColor(refKey) : 'transparent');
+    this.match.setAttribute('aria-label', this.matching
+      ? `Songs close to ${matchLabel}, harmonic keys first` : 'Show songs that match the current track’s BPM and key');
 
     const tracks = online ? source : filterCollection([...source], {
       query: this.localQuery,
       platforms: Array.from(this.platformSelection),
       bpm: this.matching ? s.referenceBpm : null,
+      key: this.matching ? refKey : null,
     });
     const count = tracks.length;
     const onlineTotal = online && s.onlineTotal > source.length ? ` · ${s.onlineTotal} online` : '';
@@ -395,6 +402,17 @@ export class LibraryView {
     return 'No matching tracks.';
   }
 
+  /** Camelot code on the key's wheel colour; outlined when it mixes harmonically with the playing track. */
+  private keyChip(key: number): HTMLElement {
+    const chip = el('span', 'library-track-key', camelotLabel(key));
+    chip.style.setProperty('--key-color', keyColor(key));
+    const ref = this.state.referenceKey;
+    const harmonic = ref !== null && ref !== undefined && keyCompatibility(ref, key) >= 0.9;
+    chip.classList.toggle('is-harmonic', harmonic);
+    chip.title = `${keyName(key)}${harmonic ? ', mixes harmonically with the playing track' : ''}`;
+    return chip;
+  }
+
   private trackRow(track: CollectionTrack, liked: boolean, selected: boolean, previewing: boolean, available: boolean): HTMLLIElement {
     const item = el('li', 'library-track');
     item.classList.toggle('is-selected', selected);
@@ -409,6 +427,7 @@ export class LibraryView {
     if (track.game && track.game !== track.name) metadata.append(el('span', 'library-track-game', track.game));
     if (track.ext && track.platform) metadata.append(el('span', 'library-track-format', track.ext));
     metadata.append(el('span', 'library-track-bpm', tempoLabel(track)));
+    if (track.key !== undefined) metadata.append(this.keyChip(track.key));
     content.append(title, metadata);
     const publicPage = httpsLink(track.page);
     const canPlay = !track.unavailable && track.playable && (available || !!publicPage);

@@ -27,6 +27,8 @@ export class LibraryController {
   private onlineRequest: AbortController | null = null;
   private writes = Promise.resolve();
   private referenceBpm: number | null = null;
+  private referenceKey: number | null = null;
+  private keys = loadKeyCache();
   private opened = false;
   private message = '';
 
@@ -129,10 +131,11 @@ export class LibraryController {
     for (const track of [...this.catalog, ...imported]) {
       const previous = this.local.get(track.id);
       this.local.set(track.id, previous ? {
-        ...previous, ...track, bpm: track.bpm ?? previous.bpm, platform: track.platform ?? previous.platform,
+        ...previous, ...track, bpm: track.bpm ?? previous.bpm, key: track.key ?? previous.key ?? this.keys[track.id],
+        platform: track.platform ?? previous.platform,
         game: track.game ?? previous.game, description: track.description ?? previous.description,
         getCompanions: previous.getCompanions ?? track.getCompanions,
-      } : track);
+      } : track.key === undefined && this.keys[track.id] !== undefined ? { ...track, key: this.keys[track.id] } : track);
     }
     this.syncQueue();
     this.render();
@@ -149,10 +152,28 @@ export class LibraryController {
     const deck = this.mixer.state[this.player.active];
     const bpm = deck.info && deck.loaded ? perceivedBpm(deck.info.bpm, deck.info.speed, deck.tempoFactor) : null;
     const reference = bpm && Number.isFinite(bpm) && bpm > 0 ? Math.round(bpm * 10) / 10 : null;
-    if (reference === this.referenceBpm) return false;
+    const key = deck.loaded ? this.mixer.meta[this.player.active]?.analysis?.key?.key ?? null : null;
+    this.rememberKey(key);
+    if (reference === this.referenceBpm && key === this.referenceKey) return false;
     this.referenceBpm = reference;
+    this.referenceKey = key;
     return true;
   }
+
+  /** Keys found when a track is played are kept, so local and imported files can be matched later too. */
+  private rememberKey(key: number | null): void {
+    const id = this.player.track?.id;
+    if (key === null || !id || this.keys[id] === key) return;
+    this.keys[id] = key;
+    const entry = this.local.get(id);
+    if (entry && entry.key === undefined) this.local.set(id, { ...entry, key });
+    try {
+      localStorage.setItem(KEY_CACHE, JSON.stringify(this.keys));
+    } catch {
+      // Storage full or unavailable: the key is only remembered for this session.
+    }
+  }
+
 
   private render(): void {
     if (!this.opened) return;
@@ -166,6 +187,7 @@ export class LibraryController {
       favoriteIds: this.state.favorites.map(({ id }) => id),
       selectedIds: [...this.selection],
       referenceBpm: this.referenceBpm,
+      referenceKey: this.referenceKey,
       previewId: this.preview.id,
       previewLoading: this.preview.loading,
       onlineAvailable: this.online.available,
@@ -302,5 +324,17 @@ export class LibraryController {
     const info = reportError(error, where);
     this.message = info.message;
     this.render();
+  }
+}
+
+const KEY_CACHE = 'chiptune-dj.keys';
+
+function loadKeyCache(): Record<string, number> {
+  try {
+    const raw = JSON.parse(localStorage.getItem(KEY_CACHE) ?? '{}') as unknown;
+    if (!raw || typeof raw !== 'object') return {};
+    return Object.fromEntries(Object.entries(raw).filter(([, v]) => Number.isInteger(v) && v >= 0 && v < 24)) as Record<string, number>;
+  } catch {
+    return {};
   }
 }

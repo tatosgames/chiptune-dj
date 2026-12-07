@@ -21,7 +21,7 @@ class FakeMixer implements MixerPort {
   state: [DeckState, DeckState] = [this.empty(), this.empty()];
   meta: [ModuleMeta | null, ModuleMeta | null] = [null, null];
   sent: MixerCommand[] = [];
-  fades: { from: DeckId; to: DeckId; start: number; seconds: number }[] = [];
+  fades: { from: DeckId; to: DeckId; start: number; seconds: number; kind?: string }[] = [];
   transportFades: { target: 0 | 1; seconds: number }[] = [];
   gains: [number, number] = [1, 0];
   bpmByLoad: number[] = [];
@@ -79,8 +79,8 @@ class FakeMixer implements MixerPort {
     this.transportFades.push({ target, seconds });
     return this.ctx.currentTime + seconds;
   }
-  crossfade(from: DeckId, to: DeckId, start: number, seconds: number) {
-    this.fades.push({ from, to, start, seconds });
+  crossfade(from: DeckId, to: DeckId, start: number, seconds: number, fx?: { kind: string }) {
+    this.fades.push({ from, to, start, seconds, kind: fx?.kind });
     return start + seconds;
   }
   last<T extends MixerCommand['type']>(type: T): Extract<MixerCommand, { type: T }> | undefined {
@@ -306,6 +306,53 @@ describe('Player with Auto DJ', () => {
     vi.advanceTimersByTime((37.68 - 10 + 15.36) * 1000 + 200);
     expect(p.active).toBe(1);
     expect(m.last('loopPattern')).toMatchObject({ deck: 0, enabled: false });
+  });
+
+  it('a cut waits for the end of the music and switches on the beat without overlap', async () => {
+    const m = new FakeMixer();
+    m.analysisByLoad = [analysisOf([...Array(17).fill(4), 1, 0, 0]), analysisOf([0, 1, 1, ...Array(17).fill(4)])];
+    const p = new Player(m);
+    p.setPlaylist(tracks);
+    p.setAutoDj(true);
+    p.setTransition('cut');
+    await p.playIndex(0);
+    await flush();
+    m.emit({ type: 'pattern', deck: 0, pos: 16, contextTime: 30 });
+    expect(p.mix).toBeNull(); // a fade would start here; a cut waits for the last musical pattern
+    m.emit({ type: 'pattern', deck: 0, pos: 17, contextTime: 37.68 });
+    expect(p.mix?.kind).toBe('cut');
+    m.emit({ type: 'started', deck: 1, contextTime: 45.36 });
+    expect(m.fades[0]).toMatchObject({ kind: 'cut' });
+    expect(m.fades[0].seconds).toBeLessThan(0.1);
+    expect(p.mix?.extendOrder).toBe(-1);
+  });
+
+  it('a channel swap brings the incoming channels in one by one and leaves both decks unmuted', async () => {
+    const m = new FakeMixer();
+    m.analysisByLoad = [analysisOf([...Array(17).fill(4), 1, 0, 0]), analysisOf([0, 1, 1, ...Array(17).fill(4)])];
+    const p = new Player(m);
+    p.setPlaylist(tracks);
+    p.setAutoDj(true);
+    p.setTransition('swap');
+    await p.playIndex(0);
+    await flush();
+    m.emit({ type: 'pattern', deck: 0, pos: 16, contextTime: 30 });
+    expect(p.mix?.kind).toBe('swap');
+    const masks = () => m.sent.filter((c): c is Extract<MixerCommand, { type: 'muteMask' }> => c.type === 'muteMask');
+    expect(masks().at(-1)).toMatchObject({ deck: 1, muted: [true, true, true, true] });
+    m.emit({ type: 'started', deck: 1, contextTime: 37.68 });
+    expect(m.fades[0]).toMatchObject({ kind: 'swap' });
+    vi.advanceTimersByTime((37.68 - 10 + m.fades[0].seconds / 2) * 1000);
+    const midway = masks().filter((c) => c.deck === 1).at(-1)!;
+    expect(midway.muted.filter(Boolean).length).toBeGreaterThan(0);
+    expect(midway.muted.filter(Boolean).length).toBeLessThan(4);
+    vi.advanceTimersByTime(m.fades[0].seconds * 1000);
+    expect(p.active).toBe(1);
+    const last = masks().slice(-2);
+    expect(last).toEqual([
+      { type: 'muteMask', deck: 0, muted: [false, false, false, false] },
+      { type: 'muteMask', deck: 1, muted: [false, false, false, false] },
+    ]);
   });
 
   it('only crossfades when tempos are too far apart', async () => {

@@ -139,6 +139,7 @@ body:has(.library-dialog[open]) { overflow: hidden; }
   background: #23463d;
   color: #a4ffda;
 }
+.library-dialog .library-match[aria-pressed='true'] { box-shadow: inset 4px 0 0 var(--key-color, transparent); }
 .library-dialog .library-match[aria-pressed='true'] {
   border-color: var(--accent-2);
   background: #42371c;
@@ -226,6 +227,12 @@ body:has(.library-dialog[open]) { overflow: hidden; }
 .library-track-platform { color: #a4ffda; font-weight: 700; }
 .library-track-format { font-weight: 650; }
 .library-track-bpm { color: #ffd98a; font-variant-numeric: tabular-nums; white-space: nowrap; }
+/* Musical key as a Camelot code on the key's colour of the wheel; outlined when it mixes with the playing track. */
+.library-track-key {
+  padding: 0 6px; border-radius: 999px; font-variant-numeric: tabular-nums; white-space: nowrap;
+  color: #0b0b14; background: var(--key-color); font-weight: 700; line-height: 1.5;
+}
+.library-track-key.is-harmonic { box-shadow: 0 0 0 2px #fff; }
 .library-track-note {
   display: block;
   margin-top: 5px;

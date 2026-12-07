@@ -4,6 +4,16 @@ import { perceivedBpm } from '../dj/tempo';
 import { Visualizer } from './visualizer';
 import { icon, type IconName } from './icons';
 import { onError } from '../error-center';
+import { camelotLabel, keyColor, keyName } from '../dj/key';
+import { TRANSITION_LABELS, TRANSITION_MODES, type TransitionKind, type TransitionMode } from '../dj/transitions';
+
+const TRANSITION_ICONS: Record<TransitionMode, IconName> = {
+  auto: 'transitionAuto', fade: 'transitionFade', filter: 'transitionFilter',
+  echo: 'transitionEcho', cut: 'transitionCut', swap: 'transitionSwap',
+};
+const TRANSITION_SETTING = 'chiptune-dj.transition';
+/** Hold time on the DJ button that opens the transition menu instead of toggling Auto DJ. */
+const HOLD_MS = 450;
 
 const NOTE_NAMES = ['C-', 'C#', 'D-', 'D#', 'E-', 'F-', 'F#', 'G-', 'G#', 'A-', 'A#', 'B-'];
 
@@ -47,6 +57,13 @@ export class View {
   private title = el('div', 'title');
   private trackMeta = el('div', 'tag');
   private mixBanner = el('div', 'mix');
+  private mixIcon = el('span', 'mix-icon');
+  private mixText = el('span', 'mix-text');
+  private shownMixKind: TransitionKind | null = null;
+  private keyChip = el('span', 'key-chip');
+  private transitionBadge = el('span', 'transition-badge');
+  private transitionMenu = el('div', 'transition-menu');
+  private shownTransition: TransitionMode | null = null;
   private visual = el('canvas', 'visual');
   private playBtn = iconButton('play', 'play', 'Play');
   private autoBtn = iconButton('autodj', 'autoDj', 'Auto DJ', true);
@@ -90,14 +107,123 @@ export class View {
     this.update();
   }
 
+  /**
+   * DJ button: a tap toggles Auto DJ; holding it (touch) or a right click opens the transition menu.
+   * The chosen style is remembered on this device.
+   */
+  private buildTransitionMenu(top: HTMLElement) {
+    try {
+      const saved = localStorage.getItem(TRANSITION_SETTING) as TransitionMode | null;
+      if (saved && TRANSITION_MODES.includes(saved)) this.player.setTransition(saved);
+    } catch {
+      // No storage: start from the default.
+    }
+    this.autoBtn.append(this.transitionBadge);
+    this.autoBtn.setAttribute('aria-haspopup', 'menu');
+    this.autoBtn.title = 'Tap: Auto DJ on/off · Hold or right-click: transition';
+    const menu = this.transitionMenu;
+    menu.setAttribute('role', 'menu');
+    menu.setAttribute('aria-label', 'Transition');
+    menu.hidden = true;
+    for (const mode of TRANSITION_MODES) {
+      const item = el('button', 'transition-item');
+      item.setAttribute('role', 'menuitemradio');
+      item.dataset.mode = mode;
+      item.append(icon(TRANSITION_ICONS[mode]), el('span', '', TRANSITION_LABELS[mode]));
+      item.onclick = () => {
+        this.player.setTransition(mode);
+        try {
+          localStorage.setItem(TRANSITION_SETTING, mode);
+        } catch {
+          // Not remembered, still applied.
+        }
+        this.closeTransitionMenu(true);
+      };
+      menu.append(item);
+    }
+    menu.addEventListener('keydown', (e) => {
+      const items = [...menu.querySelectorAll<HTMLButtonElement>('.transition-item')];
+      const i = items.indexOf(document.activeElement as HTMLButtonElement);
+      if (e.key === 'Escape') this.closeTransitionMenu(true);
+      else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+        e.preventDefault();
+        items[(i + (e.key === 'ArrowDown' ? 1 : items.length - 1)) % items.length]?.focus();
+      }
+    });
+    top.append(menu);
+
+    let holdTimer: ReturnType<typeof setTimeout> | null = null;
+    let held = false;
+    const cancelHold = () => {
+      if (holdTimer) clearTimeout(holdTimer);
+      holdTimer = null;
+    };
+    this.autoBtn.addEventListener('pointerdown', (e) => {
+      if (e.button !== 0) return;
+      held = false;
+      cancelHold();
+      holdTimer = setTimeout(() => {
+        held = true;
+        holdTimer = null;
+        navigator.vibrate?.(12);
+        this.openTransitionMenu();
+      }, HOLD_MS);
+    });
+    for (const type of ['pointerup', 'pointerleave', 'pointercancel'] as const) this.autoBtn.addEventListener(type, cancelHold);
+    this.autoBtn.addEventListener('contextmenu', (e) => {
+      // Right click, or the long-press menu some mobile browsers fire: open ours instead.
+      e.preventDefault();
+      cancelHold();
+      held = true;
+      this.openTransitionMenu();
+    });
+    this.autoBtn.onclick = () => {
+      if (held) {
+        held = false; // the hold opened the menu; this click is its release
+        return;
+      }
+      this.player.setAutoDj(!this.player.autoDj);
+    };
+    document.addEventListener('pointerdown', (e) => {
+      if (!menu.hidden && !menu.contains(e.target as Node) && !this.autoBtn.contains(e.target as Node)) this.closeTransitionMenu(false);
+    });
+  }
+
+  private openTransitionMenu() {
+    this.transitionMenu.hidden = false;
+    this.autoBtn.setAttribute('aria-expanded', 'true');
+    const current = this.transitionMenu.querySelector<HTMLButtonElement>(`[data-mode="${this.player.settings.transition}"]`);
+    current?.focus();
+  }
+
+  private closeTransitionMenu(restoreFocus: boolean) {
+    this.transitionMenu.hidden = true;
+    this.autoBtn.setAttribute('aria-expanded', 'false');
+    if (restoreFocus) this.autoBtn.focus();
+  }
+
+  private syncTransition() {
+    const mode = this.player.settings.transition;
+    if (mode === this.shownTransition) return;
+    this.shownTransition = mode;
+    this.transitionBadge.replaceChildren(icon(TRANSITION_ICONS[mode]));
+    this.autoBtn.setAttribute('aria-description', `Transition: ${TRANSITION_LABELS[mode]}`);
+    for (const item of this.transitionMenu.querySelectorAll<HTMLButtonElement>('.transition-item')) {
+      item.setAttribute('aria-checked', String(item.dataset.mode === mode));
+    }
+  }
+
   private build() {
     const top = el('div', 'top');
     top.append(el('h1', '', 'CHIPTUNE DJ'), this.autoBtn);
     this.autoBtn.setAttribute('aria-pressed', 'false');
-    this.autoBtn.onclick = () => this.player.setAutoDj(!this.player.autoDj);
+    this.buildTransitionMenu(top);
 
     const now = el('section', 'card now');
-    now.append(this.title, this.trackMeta, this.visual, this.mixBanner);
+    const meta = el('div', 'now-meta');
+    meta.append(this.trackMeta, this.keyChip);
+    this.mixBanner.append(this.mixIcon, this.mixText);
+    now.append(this.title, meta, this.visual, this.mixBanner);
 
     const transport = el('div', 'row transport');
     const prev = iconButton('', 'prev', 'Previous track');
@@ -186,10 +312,27 @@ export class View {
 
     if (v.mix) {
       const nextMeta = this.mixer.meta[v.mix.to];
-      this.mixBanner.textContent = `→ ${nextMeta?.title || this.tracks[v.index + 1]?.name || ''}`;
+      this.mixText.textContent = `→ ${nextMeta?.title || this.tracks[v.index + 1]?.name || ''}`;
+      const kind = v.mix.kind ?? 'fade';
+      if (kind !== this.shownMixKind) {
+        this.mixIcon.replaceChildren(icon(TRANSITION_ICONS[kind]));
+        this.mixIcon.setAttribute('aria-label', TRANSITION_LABELS[kind]);
+        this.shownMixKind = kind;
+      }
     } else {
-      this.mixBanner.textContent = '\u00a0';
+      this.mixText.textContent = '\u00a0';
+      this.mixIcon.replaceChildren();
+      this.shownMixKind = null;
     }
+    const key = meta?.analysis?.key?.key;
+    this.keyChip.hidden = key === undefined;
+    if (key !== undefined && this.keyChip.dataset.key !== String(key)) {
+      this.keyChip.dataset.key = String(key);
+      this.keyChip.textContent = camelotLabel(key);
+      this.keyChip.style.setProperty('--key-color', keyColor(key));
+      this.keyChip.title = `Key ${keyName(key)}`;
+    }
+    this.syncTransition();
     this.mixBanner.classList.toggle('on', !!v.mix);
 
     const channels = info?.channels ?? 0;

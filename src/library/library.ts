@@ -111,10 +111,20 @@ export class Library {
     }
   }
 
+  /** Keys precomputed by `npm run catalog:keys` (scripts/analyze-keys.ts); optional, the list works without them. */
+  private async catalogKeys(base: string): Promise<Record<string, { key: number } | undefined>> {
+    try {
+      const res = await fetch(`${base}keys.json`);
+      return res.ok ? await res.json() as Record<string, { key: number }> : {};
+    } catch {
+      return {};
+    }
+  }
+
   async catalogTracks(): Promise<LibraryTrack[]> {
     const base = `${import.meta.env.BASE_URL}song/`;
     try {
-      const res = await fetch(`${base}catalog.json`);
+      const [res, keys] = await Promise.all([fetch(`${base}catalog.json`), this.catalogKeys(base)]);
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const { tracks, dependencies, musicdisks } = await res.json() as { tracks: {
         id: string; file?: string; name: string; platform?: string; game?: string;
@@ -146,6 +156,7 @@ export class Library {
           page: chiptunePage(track.id),
           bpm: track.bpm ?? (estimate ? { min: estimate, max: estimate } : undefined),
           estimated: !!estimate && !track.bpm,
+          key: keys[file]?.key,
           getData: async () => this.fetchAudio(id, catalogFileUrl(base, file), 'This track could not be downloaded'),
           getCompanions: companionPaths?.length ? async () => {
             const folder = file.slice(0, file.lastIndexOf('/') + 1);

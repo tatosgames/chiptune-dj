@@ -1,5 +1,6 @@
 import { AppError } from '../errors';
 import { DEFAULT_AUTODJ } from '../dj/player';
+import { keyCompatibility } from '../dj/key';
 import type { TempoRange } from './midi-tempo';
 
 export interface CollectionTrack {
@@ -10,6 +11,8 @@ export interface CollectionTrack {
   game?: string;
   artist?: string;
   bpm?: TempoRange;
+  /** Musical key 0..23 (src/dj/key.ts), from the notes of tracker and MIDI files. */
+  key?: number;
   estimated?: boolean;
   playable: boolean;
   source: 'catalog' | 'set' | 'local' | 'online';
@@ -44,7 +47,7 @@ function tempoDistance(reference: number, range: TempoRange): number {
 
 export function filterCollection(
   tracks: CollectionTrack[],
-  options: { query: string; platforms: readonly string[]; bpm: number | null },
+  options: { query: string; platforms: readonly string[]; bpm: number | null; key?: number | null },
 ): CollectionTrack[] {
   const words = normalize(options.query).trim().split(/\s+/).filter(Boolean);
   const platforms = new Set(options.platforms);
@@ -56,9 +59,11 @@ export function filterCollection(
     if (!words.every((word) => searchText.includes(word))) return [];
     const distance = reference === null ? 0 : track.bpm ? tempoDistance(reference, track.bpm) : Infinity;
     if (distance > DEFAULT_AUTODJ.maxDeviation + Number.EPSILON) return [];
-    return [{ track, distance }];
+    // Matching songs, like djay: a harmonic key move is worth as much as a 12% tempo difference.
+    const score = reference === null ? 0 : distance + (1 - keyCompatibility(options.key ?? undefined, track.key)) * DEFAULT_AUTODJ.maxDeviation;
+    return [{ track, score }];
   });
-  if (reference !== null) matching.sort((a, b) => a.distance - b.distance);
+  if (reference !== null) matching.sort((a, b) => a.score - b.score);
   return matching.map(({ track }) => track);
 }
 

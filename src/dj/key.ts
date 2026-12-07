@@ -10,13 +10,21 @@ export type Key = number;
 
 export interface KeyResult {
   key: Key;
-  /** Pearson correlation of the winning profile, -1..1. Below ~0.5 the key is a weak guess. */
+  /** Mean Pearson correlation with the winning profiles, -1..1. Below ~0.5 the key is a weak guess. */
   confidence: number;
 }
 
-// Albrecht & Shanahan (2013) profiles: better than Krumhansl-Kessler on note-count data from scores.
-const MAJOR = [0.238, 0.006, 0.111, 0.006, 0.137, 0.094, 0.016, 0.214, 0.009, 0.080, 0.008, 0.081];
-const MINOR = [0.220, 0.006, 0.104, 0.123, 0.019, 0.103, 0.012, 0.214, 0.062, 0.022, 0.061, 0.052];
+// Three published key profiles, averaged: Albrecht & Shanahan (2013) weigh tonic and fifth almost equally, so on
+// their own they mistake a tonic pedal for a dominant (E-heavy "At Doom's Gate" came out A minor); Krumhansl-Kessler
+// (1982) and Temperley (1999) emphasise the tonic. The average picks E minor there and agrees with each elsewhere.
+const PROFILES: [number[], number[]][] = [
+  [[0.238, 0.006, 0.111, 0.006, 0.137, 0.094, 0.016, 0.214, 0.009, 0.080, 0.008, 0.081],
+    [0.220, 0.006, 0.104, 0.123, 0.019, 0.103, 0.012, 0.214, 0.062, 0.022, 0.061, 0.052]],
+  [[6.35, 2.23, 3.48, 2.33, 4.38, 4.09, 2.52, 5.19, 2.39, 3.66, 2.29, 2.88],
+    [6.33, 2.68, 3.52, 5.38, 2.60, 3.53, 2.54, 4.75, 3.98, 2.69, 3.34, 3.17]],
+  [[5, 2, 3.5, 2, 4.5, 4, 2, 4.5, 2, 3.5, 1.5, 4],
+    [5, 2, 3.5, 4.5, 2, 4, 2, 4.5, 3.5, 2, 1.5, 4]],
+];
 
 const NAMES = ['C', 'C#', 'D', 'Eb', 'E', 'F', 'F#', 'G', 'Ab', 'A', 'Bb', 'B'];
 
@@ -44,8 +52,12 @@ export function detectKey(histogram: readonly number[]): KeyResult | undefined {
   for (let tonic = 0; tonic < 12; tonic++) {
     // Rotate the histogram so the candidate tonic sits at index 0.
     const rotated = Array.from({ length: 12 }, (_, i) => histogram[(i + tonic) % 12]);
-    const major = correlation(rotated, MAJOR);
-    const minor = correlation(rotated, MINOR);
+    let major = 0;
+    let minor = 0;
+    for (const [maj, min] of PROFILES) {
+      major += correlation(rotated, maj) / PROFILES.length;
+      minor += correlation(rotated, min) / PROFILES.length;
+    }
     if (major > best.confidence) best = { key: tonic, confidence: major };
     if (minor > best.confidence) best = { key: 12 + tonic, confidence: minor };
   }
@@ -86,11 +98,13 @@ export function keyCompatibility(a: Key | undefined, b: Key | undefined): number
   return 0;
 }
 
-/** Hue of a key on the Camelot wheel, the colour convention of harmonic-mixing tools; minor keys are darker. */
+/** Hue of a key on the Camelot wheel, the colour convention of harmonic-mixing tools; minor keys are a little darker. */
 export function keyColor(key: Key, alpha = 1): string {
   const c = camelot(key);
   const hue = Math.round(((c.number - 1) * 30 + 0) % 360);
-  return `hsla(${hue}, ${c.letter === 'B' ? 80 : 65}%, ${c.letter === 'B' ? 62 : 48}%, ${alpha})`;
+  // Light enough for dark text on every hue (blue and violet are the darkest at equal lightness).
+  const light = (c.letter === 'B' ? 72 : 62) + (hue >= 210 && hue <= 300 ? 8 : 0);
+  return `hsla(${hue}, ${c.letter === 'B' ? 85 : 70}%, ${light}%, ${alpha})`;
 }
 
 /** Accumulates weighted notes per instrument, then drops percussion-like instruments before detecting the key. */

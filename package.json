@@ -12,7 +12,8 @@
     "preview": "vite preview --host",
     "test": "vitest run",
     "catalog:import": "node scripts/import-chiptune-catalog.mjs",
-    "build:wasm": "bash native/build.sh"
+    "build:wasm": "bash native/build.sh",
+    "catalog:keys": "vite-node scripts/analyze-keys.ts"
   },
   "devDependencies": {
     "@types/node": "^22.20.7",

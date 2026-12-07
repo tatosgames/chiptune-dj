@@ -1,0 +1,206 @@
+{
+ "it/DOS - Unreal Tourn.it": {
+  "key": 22,
+  "confidence": 0.4
+ },
+ "mid/DOS - Backgammon Pro.mid": {
+  "key": 7,
+  "confidence": 0.85
+ },
+ "mid/DOS - Chip's Challenge.mid": {
+  "key": 12,
+  "confidence": 0.68
+ },
+ "mid/DOS - Doom - 01 Intro.mid": {
+  "key": 10,
+  "confidence": 0.4
+ },
+ "mid/DOS - Doom - 02 At Doom's Gate.mid": {
+  "key": 16,
+  "confidence": 0.61
+ },
+ "mid/DOS - Doom - 03 The Imp's Song.mid": {
+  "key": 18,
+  "confidence": 0.67
+ },
+ "mid/DOS - Doom - 05 Kitchen Ace.mid": {
+  "key": 11,
+  "confidence": 0.68
+ },
+ "mid/DOS - Doom - 11 I Sawed The Demons.mid": {
+  "key": 16,
+  "confidence": 0.82
+ },
+ "mid/DOS - Doom 2.mid": {
+  "key": 16,
+  "confidence": 0.72
+ },
+ "mid/DOS - Duke Nukem 3D - 02 Episode 1 - Stalke.mid": {
+  "key": 18,
+  "confidence": 0.54
+ },
+ "mid/DOS - Duke Nukem 3D - Tune - Duke Nukem 3d.mid": {
+  "key": 18,
+  "confidence": 0.76
+ },
+ "mid/DOS - Theme Hospital.mid": {
+  "key": 7,
+  "confidence": 0.75
+ },
+ "mid/MID - Addinsell.mid": {
+  "key": 16,
+  "confidence": 0.62
+ },
+ "mid/MID - Audiotrix Pro.mid": {
+  "key": 2,
+  "confidence": 0.63
+ },
+ "mid/MID - Erroll Garner - All My Loves Are You.mid": {
+  "key": 20,
+  "confidence": 0.57
+ },
+ "mid/MID - Erroll Garner - Fandango.mid": {
+  "key": 7,
+  "confidence": 0.82
+ },
+ "mid/MID - Jazz - 2ndtime.mid": {
+  "key": 10,
+  "confidence": 0.68
+ },
+ "mid/MID - Jazz - 4brosrvg.mid": {
+  "key": 8,
+  "confidence": 0.82
+ },
+ "mid/MID - Jazz - mwv_blues.mid": {
+  "key": 17,
+  "confidence": 0.64
+ },
+ "mid/MID - MidiSoft Session - blues1.mid": {
+  "key": 10,
+  "confidence": 0.68
+ },
+ "mid/MID - MidiSoft Session - CSSAMP1.mid": {
+  "key": 9,
+  "confidence": 0.87
+ },
+ "mid/MID - MidiSoft Session - fnkngrvn.mid": {
+  "key": 10,
+  "confidence": 0.76
+ },
+ "mid/MID - MidiSoft Session - onestop.mid": {
+  "key": 17,
+  "confidence": 0.76
+ },
+ "mid/MID - MidiSoft Session - prtytime.mid": {
+  "key": 7,
+  "confidence": 0.95
+ },
+ "mid/MID - POWER! SC-55.mid": {
+  "key": 3,
+  "confidence": 0.74
+ },
+ "mid/MID - Rick Astley - Never Gonna Give You.mid": {
+  "key": 1,
+  "confidence": 0.86
+ },
+ "mid/MID - Rick Astley - Never Gonna v2.mid": {
+  "key": 1,
+  "confidence": 0.86
+ },
+ "mid/MID - Roland Jazz.mid": {
+  "key": 17,
+  "confidence": 0.8
+ },
+ "mid/MID - Roland SC-55 - 01 Star Games.mid": {
+  "key": 5,
+  "confidence": 0.79
+ },
+ "mid/MID - Roland SC-55 - 02 Jazz Lagoon.mid": {
+  "key": 5,
+  "confidence": 0.74
+ },
+ "mid/MID - Roland SC-55 - 03 Sorcery.mid": {
+  "key": 13,
+  "confidence": 0.73
+ },
+ "mid/MID - Weird Al.mid": {
+  "key": 12,
+  "confidence": 0.87
+ },
+ "mid/N64 - Mario Kart 64 - 01 Main Theme.mid": {
+  "key": 7,
+  "confidence": 0.55
+ },
+ "mid/N64 - Mario Kart 64 - 02 Setup and Kart.mid": {
+  "key": 15,
+  "confidence": 0.57
+ },
+ "mid/N64 - Mario Kart 64 - 03 3 Raceways, Wario.mid": {
+  "key": 19,
+  "confidence": 0.35
+ },
+ "mid/N64 - Zelda Ocarina - 001 Title Theme.mid": {
+  "key": 0,
+  "confidence": 0.88
+ },
+ "mid/N64 - Zelda Ocarina - 002 File Menu.mid": {
+  "key": 19,
+  "confidence": 0.71
+ },
+ "mid/PSX - Choro Q2.mid": {
+  "key": 22,
+  "confidence": 0.74
+ },
+ "mid/PSX - Chrono Cross.mid": {
+  "key": 22,
+  "confidence": 0.69
+ },
+ "mid/PSX - Thunder Force V.mid": {
+  "key": 12,
+  "confidence": 0.84
+ },
+ "mid/WIN - 3D Ultra Pinball.mid": {
+  "key": 16,
+  "confidence": 0.81
+ },
+ "mid/WIN - Windows 3.11 - ALMONDS.mid": {
+  "key": 2,
+  "confidence": 0.67
+ },
+ "mid/WIN - Windows 3.11 - CANYON.mid": {
+  "key": 7,
+  "confidence": 0.83
+ },
+ "mid/WIN - Windows 3.11 - PASSPORT.mid": {
+  "key": 12,
+  "confidence": 0.67
+ },
+ "mid/WIN - Windows 7 - flourish.mid": {
+  "key": 10,
+  "confidence": 0.79
+ },
+ "mid/WIN - Windows 7 - town.mid": {
+  "key": 11,
+  "confidence": 0.85
+ },
+ "mid/WIN - Windows 95.mid": {
+  "key": 7,
+  "confidence": 0.83
+ },
+ "s3m/TRK - 2ND_PM.s3m": {
+  "key": 8,
+  "confidence": 0.5
+ },
+ "xm/TRK - Down the Street.xm": {
+  "key": 1,
+  "confidence": 0.84
+ },
+ "xm/TRK - unreal superhero.xm": {
+  "key": 0,
+  "confidence": 0.87
+ },
+ "xm/TRK - Unreeeal Hero 3.xm": {
+  "key": 17,
+  "confidence": 0.76
+ }
+}
