@@ -174,6 +174,9 @@ export class MidiEngine implements DeckEngine {
     if (seq.isFinished) {
       // Behave like a tracker module: wrap to the start and count the loop (Auto DJ uses it as "song ended").
       this.loops++;
+      // spessasynth only clears isFinished when a new sequence is loaded; left set, every later render would
+      // restart the song and retrigger its first notes every 32 frames (a loud buzz and an endless 'ended' flood).
+      seq.isFinished = false;
       seq.currentTime = 0;
       seq.play();
     }

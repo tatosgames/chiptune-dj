@@ -90,5 +90,9 @@ describe('transitions', () => {
     expect(masks[0].inMuted.filter((m) => !m).length).toBeGreaterThan(0);
     expect(masks[3].outMuted.every(Boolean)).toBe(true);
     expect(masks[3].inMuted.some(Boolean)).toBe(false);
+    // Never fewer channels sounding than at either end: a single incoming channel enters at the first step.
+    const one = swapMasks(6, 1, 6);
+    expect(one[0].inMuted).toEqual([false]);
+    expect(one[0].outMuted.filter(Boolean)).toHaveLength(1);
   });
 });

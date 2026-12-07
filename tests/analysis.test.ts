@@ -1,7 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { analyzePatterns, planTransition, shouldTriggerMix, type PatternSource } from '../src/dj/analysis';
+import { analyzePatterns, cutPoint, planTransition, shouldTriggerMix, type PatternSource } from '../src/dj/analysis';
 
-type Ev = [number, number, number, number, number, number];
 const ROWS = 16;
 const CH = 4;
 
@@ -10,20 +9,20 @@ const CH = 4;
  * optional silent rows at the start, and optional effects on the last row.
  */
 function song(orders: { density: number; silentRows?: number; fx?: [number, number]; fxRow?: number }[], opts: Partial<PatternSource> = {}): PatternSource {
-  const events = new Map<string, Ev>();
-  orders.forEach((o, pat) => {
+  // One 8-byte libxmp event per row and channel: note, instrument, volume, effect, parameter, effect 2, parameter, flags.
+  const tracks = orders.map((o) => Array.from({ length: CH }, (_, ch) => {
+    const t = new Uint8Array(ROWS * 8);
     for (let r = 0; r < ROWS; r++) {
-      for (let ch = 0; ch < CH; ch++) {
-        const note = r >= (o.silentRows ?? 0) && ch < o.density && r % 2 === 0 ? 49 : 0;
-        const fx = o.fx && r === (o.fxRow ?? ROWS - 1) && ch === 0 ? o.fx : [0, 0];
-        events.set(`${pat}:${r}:${ch}`, [note, note ? 1 : 0, fx[0], fx[1], 0, 0]);
-      }
+      const note = r >= (o.silentRows ?? 0) && ch < o.density && r % 2 === 0 ? 49 : 0;
+      const fx = o.fx && r === (o.fxRow ?? ROWS - 1) && ch === 0 ? o.fx : [0, 0];
+      t.set([note, note ? 1 : 0, 0, fx[0], fx[1], 0, 0, 0], r * 8);
     }
-  });
+    return t;
+  }));
   return {
     length: orders.length, channels: CH, numPatterns: orders.length, entryOrder: 0, initialSpeed: 6, initialBpm: 125,
     orderPattern: (o) => o, patternRows: () => ROWS,
-    event: (p, r, c) => events.get(`${p}:${r}:${c}`) ?? [0, 0, 0, 0, 0, 0],
+    track: (p, c) => tracks[p][c],
     ...opts,
   };
 }
@@ -116,5 +115,28 @@ describe('transition plan', () => {
     expect(planTransition(a, incoming(1), 1, 1, 10, 30).seconds).toBe(10);
     expect(planTransition(a, incoming(1), 1, 1, 0.1, 0.2).seconds).toBe(0.2);
     expect(planTransition(a, undefined, 0, 1, 2, 30).seconds).toBe(30);
+  });
+});
+
+describe('cut on the beat', () => {
+  const ROWS64 = 64;
+  /** A song whose last pattern has its last note on row `lastNote` (64-row patterns). */
+  function ending(lastNote: number): PatternSource {
+    const full = (ch: number) => { const t = new Uint8Array(ROWS64 * 8); if (ch === 0) for (let r = 0; r < ROWS64; r += 2) t[r * 8] = 49; return t; };
+    const last = (ch: number) => { const t = new Uint8Array(ROWS64 * 8); if (ch === 0) for (let r = 0; r <= lastNote; r += 2) t[r * 8] = 49; return t; };
+    return {
+      length: 3, channels: 1, numPatterns: 3, entryOrder: 0, initialSpeed: 6, initialBpm: 125,
+      orderPattern: (o) => o, patternRows: () => ROWS64, track: (p, c) => (p === 2 ? last(c) : full(c)),
+    };
+  }
+
+  it('lands two beats after the beat of the last note, not at the end of a mostly silent pattern', () => {
+    expect(cutPoint(analyzePatterns(ending(10)))).toEqual({ order: 2, row: 16 });
+  });
+
+  it('falls back to the pattern boundary when the music runs to the end', () => {
+    expect(cutPoint(analyzePatterns(ending(62)))).toBeNull();
+    const a = analyzePatterns(ending(62));
+    expect([0, 1, 2].filter((o) => shouldTriggerMix(a, o, true))).toEqual([2]);
   });
 });

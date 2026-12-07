@@ -82,16 +82,17 @@ export function swapOrder(channels: number): number[] {
 }
 
 /**
- * Swap schedule: step k (0-based) of `steps` happens at k/steps of the transition. Each step mutes the next outgoing
- * channel and unmutes the next incoming one; the last outgoing channels go silent at the end of the fade.
+ * Swap schedule: mask k (0-based) applies at (k + 1)/steps of the transition. Incoming channels are unmuted a step ahead
+ * of outgoing ones being muted; the last mask has every outgoing channel muted and every incoming one open.
  */
 export function swapMasks(outChannels: number, inChannels: number, steps: number): { outMuted: boolean[]; inMuted: boolean[] }[] {
   const outOrder = swapOrder(outChannels);
   const inOrder = swapOrder(inChannels).reverse();
   const masks: { outMuted: boolean[]; inMuted: boolean[] }[] = [];
   for (let k = 1; k <= steps; k++) {
-    const outCount = Math.round((outChannels * k) / steps);
-    const inCount = Math.round((inChannels * k) / steps);
+    // Incoming channels enter a little ahead of the outgoing ones leaving, so the texture never thins to a gap.
+    const outCount = Math.floor((outChannels * k) / steps);
+    const inCount = Math.ceil((inChannels * k) / steps);
     const outMuted = new Array(outChannels).fill(false);
     const inMuted = new Array(inChannels).fill(true);
     for (let i = 0; i < outCount; i++) outMuted[outOrder[i]] = true;

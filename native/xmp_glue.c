@@ -126,17 +126,21 @@ EXPORT(dj_pattern_rows) int dj_pattern_rows(Deck *d, int pat) {
 
 /* ---- Pattern data for the Auto DJ analysis (read once per load, see src/dj/analysis.ts) ---- */
 
-/* Event at (pattern, row, channel) packed as note | ins << 8 | fxt << 16 | fxp << 24; 0 when out of range. */
-EXPORT(dj_event) int dj_event(Deck *d, int pat, int row, int ch) {
+/* Events of one channel of a pattern, read straight from wasm memory by src/audio/xmp-engine.ts: a struct xmp_event
+ * array (8 bytes per row: note, ins, vol, fxt, fxp, f2t, f2p, flags) of dj_track_rows() rows. 0 when out of range. */
+static struct xmp_track *track_of(Deck *d, int pat, int ch) {
   struct xmp_module_info mi; xmp_get_module_info(d->ctx, &mi);
   struct xmp_module *m = mi.mod;
-  if (pat < 0 || pat >= m->pat || ch < 0 || ch >= m->chn) return 0;
-  struct xmp_pattern *p = m->xxp[pat];
-  if (row < 0 || row >= p->rows) return 0;
-  struct xmp_track *t = m->xxt[p->index[ch]];
-  if (!t || row >= t->rows) return 0;
-  struct xmp_event *e = &t->event[row];
-  return e->note | (e->ins << 8) | (e->fxt << 16) | ((unsigned)e->fxp << 24);
+  if (pat < 0 || pat >= m->pat || ch < 0 || ch >= m->chn || !m->xxp[pat]) return 0;
+  return m->xxt[m->xxp[pat]->index[ch]];
+}
+EXPORT(dj_track_events) struct xmp_event *dj_track_events(Deck *d, int pat, int ch) {
+  struct xmp_track *t = track_of(d, pat, ch);
+  return t ? t->event : 0;
+}
+EXPORT(dj_track_rows) int dj_track_rows(Deck *d, int pat, int ch) {
+  struct xmp_track *t = track_of(d, pat, ch);
+  return t ? t->rows : 0;
 }
 
 /* Sounding pitch in semitones (0 = C-0) of note (1-based, as in pattern events) played by instrument ins (1-based):
@@ -153,19 +157,6 @@ EXPORT(dj_note_pitch) int dj_note_pitch(Deck *d, int ins, int note) {
   if (s->sid < 0 || s->sid >= m->smp || m->xxs[s->sid].len <= 2) return -1;
   int fin = s->fin >= 0 ? (s->fin + 64) / 128 : -((-s->fin + 64) / 128);
   return key + xi->map[key].xpo + s->xpo + fin;
-}
-
-/* Second effect and volume column: f2t | f2p << 8 | vol << 16. */
-EXPORT(dj_event2) int dj_event2(Deck *d, int pat, int row, int ch) {
-  struct xmp_module_info mi; xmp_get_module_info(d->ctx, &mi);
-  struct xmp_module *m = mi.mod;
-  if (pat < 0 || pat >= m->pat || ch < 0 || ch >= m->chn) return 0;
-  struct xmp_pattern *p = m->xxp[pat];
-  if (row < 0 || row >= p->rows) return 0;
-  struct xmp_track *t = m->xxt[p->index[ch]];
-  if (!t || row >= t->rows) return 0;
-  struct xmp_event *e = &t->event[row];
-  return e->f2t | (e->f2p << 8) | (e->vol << 16);
 }
 
 /* Initial speed | initial bpm << 16, and the entry point of the first sequence. */

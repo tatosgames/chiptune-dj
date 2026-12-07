@@ -110,7 +110,13 @@ describe('MidiEngine (spessasynth_core + GXSCC)', () => {
     e.load(midi, RATE);
     e.setTempoRelative(0.25);
     play(e, 6);
-    expect(e.head()[8]).toBeGreaterThanOrEqual(1);
+    // Exactly one wrap: the song must play on from the start, not restart on every render.
+    expect(e.head()[8]).toBe(1);
+    const before = e.info();
+    play(e, 0.5);
+    const after = e.info();
+    expect(after.loopCount).toBe(1);
+    expect(after.pos * 16 + after.row).toBeGreaterThan(before.pos * 16 + before.row);
   });
 
   it('seeks to a row within a bar using the destination tempo', () => {

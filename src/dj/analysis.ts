@@ -12,6 +12,8 @@
 import { PitchHistogram, type KeyResult } from './key';
 
 export const MAX_STEPS = 1024;
+const ROWS_PER_BEAT = 4;
+const CUT_AFTER_BEATS = 2;
 /** Longest a single note counts for in the key histogram, in rows (sixteenths). */
 const MAX_NOTE_ROWS = 16;
 const MAX_INTRO_STEPS = 4;
@@ -76,8 +78,11 @@ export interface PatternSource {
   initialBpm: number;
   orderPattern(order: number): number;
   patternRows(pattern: number): number;
-  /** note (1..120, 0 none), ins, fxt, fxp, f2t, f2p */
-  event(pattern: number, row: number, channel: number): [number, number, number, number, number, number];
+  /**
+   * Events of one channel of a pattern as libxmp stores them: 8 bytes per row (note 1..120 or 0, instrument, volume,
+   * effect type, parameter, second effect type, parameter, flags). Rows beyond its length are empty.
+   */
+  track(pattern: number, channel: number): Uint8Array;
   /** Sounding pitch in semitones of a note on an instrument (sample transpose applied), or -1. Optional. */
   pitch?(instrument: number, note: number): number;
 }
@@ -91,6 +96,7 @@ const FX_IT_BREAK = 0x8e;
 const FX_S3M_SPEED = 0xa3;
 const FX_S3M_BPM = 0xab;
 const MARK_SKIP = 0xfe;
+const EVENT_BYTES = 8;
 
 export type RawStep = Omit<SongStep, 'energy'>;
 
@@ -140,13 +146,18 @@ export function analyzePatterns(src: PatternSource): TrackAnalysis {
     let nextOrder = order + 1;
     let nextRow = 0;
     let endRow = rows;
+    const tracks = Array.from({ length: src.channels }, (_, ch) => src.track(pattern, ch));
 
     for (let r = startRow; r < rows; r++) {
       let jump = -1;
       let brk = -1;
       let rowHasNote = false;
       for (let ch = 0; ch < src.channels; ch++) {
-        const [note, ins, fxt, fxp, f2t, f2p] = src.event(pattern, r, ch);
+        const t = tracks[ch];
+        const e = r * EVENT_BYTES;
+        if (e + EVENT_BYTES > t.length) continue;
+        const note = t[e];
+        const ins = t[e + 1];
         if (ins > 0) lastIns[ch] = ins;
         if (note > 120) release(ch); // key off, cut or fade
         if (note > 0 && note <= 120) {
@@ -159,15 +170,17 @@ export function analyzePatterns(src: PatternSource): TrackAnalysis {
           active.add(ch);
           rowHasNote = true;
         }
-        for (const [t, p] of [[fxt, fxp], [f2t, f2p]]) {
-          if (t === FX_SPEED && p > 0) {
+        for (let f = e + 3; f <= e + 5; f += 2) {
+          const type = t[f];
+          const p = t[f + 1];
+          if (type === FX_SPEED && p > 0) {
             if (p < 0x20) speed = p;
             else bpm = p;
-          } else if (t === FX_S3M_SPEED && p > 0) speed = p;
-          else if ((t === FX_S3M_BPM || t === FX_IT_BPM) && p >= 0x20) bpm = p;
-          else if (t === FX_JUMP) jump = p;
-          else if (t === FX_BREAK) brk = (p >> 4) * 10 + (p & 0x0f);
-          else if (t === FX_IT_BREAK) brk = p;
+          } else if (type === FX_S3M_SPEED && p > 0) speed = p;
+          else if ((type === FX_S3M_BPM || type === FX_IT_BPM) && p >= 0x20) bpm = p;
+          else if (type === FX_JUMP) jump = p;
+          else if (type === FX_BREAK) brk = (p >> 4) * 10 + (p & 0x0f);
+          else if (type === FX_IT_BREAK) brk = p;
         }
       }
       if (rowHasNote) {
@@ -301,19 +314,23 @@ function lastMusicalStep(a: TrackAnalysis): number {
 }
 
 /**
- * Orders whose start should trigger the mix: the step before the outro (the incoming deck then starts on the next
- * pattern boundary, which is the outro start) and every later step, in case a trigger was missed.
+ * Whether the start of `order` should trigger the mix: from the step before the outro (the incoming deck then starts on
+ * the next pattern boundary, the outro start), or for a cut from the last musical step. Later steps trigger too, in
+ * case a trigger was missed.
  */
-export function shouldTriggerMix(a: TrackAnalysis, order: number): boolean {
-  const from = Math.max(0, a.outro.start.step - 1);
+export function shouldTriggerMix(a: TrackAnalysis, order: number, cut = false): boolean {
+  const from = cut ? lastMusicalStep(a) : Math.max(0, a.outro.start.step - 1);
   return a.steps.some((step, index) => index >= from && step.order === order);
 }
 
 /**
- * Trigger for a cut on the beat: the start of the last musical step, so the incoming deck takes over on the next
- * pattern boundary, right where the outgoing music ends (or loops back).
+ * Where a cut on the beat lands: two beats after the beat of the last note, inside the last musical step (a full bar
+ * left an audible gap after short final notes). Null when that is past the step's end; the cut then happens on the
+ * step's boundary (shouldTriggerMix with cut).
  */
-export function shouldTriggerCut(a: TrackAnalysis, order: number): boolean {
-  const from = lastMusicalStep(a);
-  return a.steps.some((step, index) => index >= from && step.order === order);
+export function cutPoint(a: TrackAnalysis): { order: number; row: number } | null {
+  const step = a.steps[lastMusicalStep(a)];
+  if (!step || step.lastSoundRow < 0) return null;
+  const row = step.lastSoundRow - (step.lastSoundRow % ROWS_PER_BEAT) + CUT_AFTER_BEATS * ROWS_PER_BEAT;
+  return row < step.endRow ? { order: step.order, row } : null;
 }

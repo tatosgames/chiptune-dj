@@ -27,8 +27,8 @@ interface XmpExports {
   dj_ins_name(d: number, i: number): number;
   dj_order(d: number, i: number): number;
   dj_pattern_rows(d: number, pat: number): number;
-  dj_event(d: number, pat: number, row: number, ch: number): number;
-  dj_event2(d: number, pat: number, row: number, ch: number): number;
+  dj_track_events(d: number, pat: number, ch: number): number;
+  dj_track_rows(d: number, pat: number, ch: number): number;
   dj_initial_tempo(d: number): number;
   dj_entry_point(d: number): number;
   dj_num_patterns(d: number): number;
@@ -93,6 +93,8 @@ function readCString(mem: WebAssembly.Memory, ptr: number, max = 256): string {
 }
 
 /** One libxmp player instance (one deck). Each deck owns its own WASM instance and memory. */
+const EMPTY_TRACK = new Uint8Array(0);
+
 export class XmpEngine implements DeckEngine {
   readonly kind = 'tracker' as const;
   readonly jumpBeforeBoundary = true;
@@ -228,6 +230,7 @@ export class XmpEngine implements DeckEngine {
     const d = this.deck;
     const info = this.info();
     const tempo = ex.dj_initial_tempo(d);
+    const pitches = new Map<number, number>();
     return analyzePatterns({
       length: info.length,
       channels: info.channels,
@@ -237,11 +240,16 @@ export class XmpEngine implements DeckEngine {
       initialBpm: tempo >>> 16,
       orderPattern: (o) => ex.dj_order(d, o),
       patternRows: (p) => ex.dj_pattern_rows(d, p),
-      pitch: (ins, note) => ex.dj_note_pitch(d, ins, note),
-      event: (p, r, c) => {
-        const a = ex.dj_event(d, p, r, c);
-        const b = ex.dj_event2(d, p, r, c);
-        return [a & 0xff, (a >> 8) & 0xff, (a >> 16) & 0xff, (a >>> 24) & 0xff, b & 0xff, (b >> 8) & 0xff];
+      pitch: (ins, note) => {
+        const id = ins * 256 + note;
+        let p = pitches.get(id);
+        if (p === undefined) pitches.set(id, p = ex.dj_note_pitch(d, ins, note));
+        return p;
+      },
+      // A view into the module's own event array: no copy, one call per channel and pattern.
+      track: (p, c) => {
+        const ptr = ex.dj_track_events(d, p, c);
+        return ptr ? new Uint8Array(ex.memory.buffer, ptr, ex.dj_track_rows(d, p, c) * 8) : EMPTY_TRACK;
       },
     });
   }

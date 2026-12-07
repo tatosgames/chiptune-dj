@@ -327,6 +327,28 @@ describe('Player with Auto DJ', () => {
     expect(p.mix?.extendOrder).toBe(-1);
   });
 
+  it('a cut lands on the beat two beats after the last note when the last pattern is mostly silent', async () => {
+    const m = new FakeMixer();
+    const a = analysisOf([...Array(17).fill(4), 1, 0, 0]);
+    a.steps[17].lastSoundRow = 10; // last note on row 10: cut on row 16 (beat of row 8, plus two beats)
+    m.analysisByLoad = [a, analysisOf([0, 1, 1, ...Array(17).fill(4)])];
+    const p = new Player(m);
+    p.setPlaylist(tracks);
+    p.setAutoDj(true);
+    p.setTransition('cut');
+    await p.playIndex(0);
+    await flush();
+    m.emit({ type: 'pattern', deck: 0, pos: 17, contextTime: 37.68 });
+    expect(p.mix).toBeNull(); // not on the pattern boundary: the row events decide
+    const row = (r: number) => m.emit({ type: 'row', deck: 0, pos: 17, row: r, numRows: 64, length: 20, bpm: 125, speed: 6,
+      tempoFactor: 1, channels: 4, newRow: true, notes: [], contextTime: 38 });
+    row(8);
+    expect(p.mix).toBeNull();
+    row(12);
+    expect(p.mix?.kind).toBe('cut');
+    expect(m.last('play')).toMatchObject({ deck: 1, syncTo: 0, quantize: 'beat' });
+  });
+
   it('a channel swap brings the incoming channels in one by one and leaves both decks unmuted', async () => {
     const m = new FakeMixer();
     m.analysisByLoad = [analysisOf([...Array(17).fill(4), 1, 0, 0]), analysisOf([0, 1, 1, ...Array(17).fill(4)])];
