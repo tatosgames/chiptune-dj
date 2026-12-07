@@ -1,0 +1,137 @@
+import workletUrl from './dj-worklet.ts?worker&url';
+import type { DeckId, DeckState, MixerCommand, MixerEvent } from './protocol';
+import type { ModuleMeta } from './xmp-engine';
+import { crossfadeGains } from '../dj/tempo';
+
+type Listener = (ev: MixerEvent) => void;
+
+/**
+ * Owns the AudioContext and the audio graph:
+ * worklet (deck A, deck B) -> per-deck gain -> master gain -> limiter -> analyser -> speakers.
+ */
+export class Mixer {
+  readonly ctx: AudioContext;
+  readonly analyser: AnalyserNode;
+  private node: AudioWorkletNode | null = null;
+  private deckGain: [GainNode, GainNode];
+  private master: GainNode;
+  private listeners = new Set<Listener>();
+  readonly state: [DeckState, DeckState] = [emptyState(), emptyState()];
+  readonly meta: [ModuleMeta | null, ModuleMeta | null] = [null, null];
+  private loadSeq = 0;
+  private pendingLoads = new Map<number, { resolve: (m: ModuleMeta) => void; reject: (e: Error) => void }>();
+
+  constructor() {
+    this.ctx = new AudioContext({ latencyHint: 'playback' });
+    this.deckGain = [this.ctx.createGain(), this.ctx.createGain()];
+    this.master = this.ctx.createGain();
+    const limiter = this.ctx.createDynamicsCompressor();
+    limiter.threshold.value = -3;
+    limiter.knee.value = 0;
+    limiter.ratio.value = 20;
+    limiter.attack.value = 0.002;
+    limiter.release.value = 0.1;
+    this.analyser = this.ctx.createAnalyser();
+    this.analyser.fftSize = 2048;
+    this.deckGain[0].connect(this.master);
+    this.deckGain[1].connect(this.master);
+    this.master.connect(limiter).connect(this.analyser).connect(this.ctx.destination);
+    this.deckGain[1].gain.value = 0;
+  }
+
+  async init(): Promise<void> {
+    const [wasm] = await Promise.all([
+      WebAssembly.compileStreaming(fetch(`${import.meta.env.BASE_URL}xmp.wasm`)),
+      this.ctx.audioWorklet.addModule(workletUrl),
+    ]);
+    this.node = new AudioWorkletNode(this.ctx, 'dj-mixer', {
+      numberOfInputs: 0,
+      numberOfOutputs: 2,
+      outputChannelCount: [2, 2],
+      processorOptions: { module: wasm },
+    });
+    this.node.connect(this.deckGain[0], 0);
+    this.node.connect(this.deckGain[1], 1);
+    await new Promise<void>((resolve, reject) => {
+      this.node!.port.onmessage = (e: MessageEvent<MixerEvent>) => {
+        if (e.data.type === 'ready') resolve();
+        else if (e.data.type === 'error' && e.data.id === undefined) reject(new Error(e.data.message));
+        this.onEvent(e.data);
+      };
+    });
+  }
+
+  /** Must be called from a user gesture on mobile browsers. */
+  async unlock(): Promise<void> {
+    if (this.ctx.state !== 'running') await this.ctx.resume();
+  }
+
+  on(fn: Listener): () => void {
+    this.listeners.add(fn);
+    return () => this.listeners.delete(fn);
+  }
+
+  send(cmd: MixerCommand): void {
+    if (!this.node) throw new Error('Mixer not initialised');
+    this.node.port.postMessage(cmd, cmd.type === 'load' ? [cmd.data] : []);
+  }
+
+  /** Loads bytes on a deck; resolves with the module metadata or rejects if libxmp refuses the file. */
+  load(deck: DeckId, data: ArrayBuffer): Promise<ModuleMeta> {
+    const id = ++this.loadSeq;
+    return new Promise((resolve, reject) => {
+      this.pendingLoads.set(id, { resolve, reject });
+      this.send({ type: 'load', deck, id, data: data.slice(0) });
+    });
+  }
+
+  /** Cancels any automation and sets a deck's gain at once. */
+  setDeckGain(deck: DeckId, value: number): void {
+    const g = this.deckGain[deck].gain;
+    g.cancelScheduledValues(this.ctx.currentTime);
+    g.setValueAtTime(value, this.ctx.currentTime);
+  }
+
+  /** Equal-power crossfade from one deck to the other, starting at `startTime` (AudioContext seconds). */
+  crossfade(from: DeckId, to: DeckId, startTime: number, seconds: number): void {
+    const steps = 64;
+    const out = new Float32Array(steps);
+    const inn = new Float32Array(steps);
+    for (let i = 0; i < steps; i++) {
+      const g = crossfadeGains(i / (steps - 1));
+      out[i] = g.out;
+      inn[i] = g.in;
+    }
+    const start = Math.max(startTime, this.ctx.currentTime + 0.005);
+    const dur = Math.max(0.05, seconds);
+    for (const [deck, curve] of [[from, out], [to, inn]] as const) {
+      const g = this.deckGain[deck].gain;
+      g.cancelScheduledValues(0);
+      g.setValueAtTime(curve[0], this.ctx.currentTime);
+      g.setValueCurveAtTime(curve, start, dur);
+    }
+  }
+
+  setMasterVolume(v: number): void {
+    this.master.gain.setTargetAtTime(v, this.ctx.currentTime, 0.02);
+  }
+
+  private onEvent(ev: MixerEvent) {
+    if (ev.type === 'state') this.state[ev.deck] = ev.state;
+    if (ev.type === 'loaded') {
+      this.meta[ev.deck] = ev.meta;
+      this.pendingLoads.get(ev.id)?.resolve(ev.meta);
+      this.pendingLoads.delete(ev.id);
+    }
+    if (ev.type === 'error' && ev.id !== undefined) {
+      this.meta[ev.deck] = null;
+      this.pendingLoads.get(ev.id)?.reject(new Error(ev.message));
+      this.pendingLoads.delete(ev.id);
+    }
+    for (const fn of this.listeners) fn(ev);
+  }
+}
+
+function emptyState(): DeckState {
+  return { playing: false, loaded: false, info: null, tempoFactor: 1, loopPattern: false, loopOrder: -1 };
+}

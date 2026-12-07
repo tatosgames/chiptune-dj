@@ -1,0 +1,81 @@
+# Lucatronico Chiptune DJ (spike)
+
+Mobile-first web player for 8/16-bit tracker music, with DJ controls: per-channel mute and solo, quantized pattern jumps and loops, and an **Auto DJ** that mixes from one track to the next with beat-matched tempo, like Apple Music AutoMix.
+
+PRD and stack: Claude Doc "Lucatronico Chiptune DJ: PRD e stack tecnologico".
+
+## Run
+
+```bash
+npm install
+npm run dev        # http://localhost:5173, also reachable from the phone on the same Wi-Fi (--host)
+npm test           # unit + engine tests (Node, no browser)
+npm run build      # type-check + production build in dist/ (PWA, offline after first load)
+npm run preview    # serve dist/ (add ?debug to expose window.__dj for automated tests)
+```
+
+AudioWorklet and the service worker need a secure context: `localhost` works; from the phone use `npm run build && npm run preview` behind HTTPS (for example a tunnel) or install the PWA from a deployed HTTPS URL.
+
+## GitHub Pages
+
+GitHub Actions runs the tests, builds the PWA and deploys `dist/` on pushes to `main`. The published set starts empty. Use **+ File** to import tracker modules. For an authorized bundled set, add its files and update `public/set/index.json`.
+
+## Controls
+
+| Control | Action |
+|---|---|
+| ▶ (gate) | Unlocks audio and starts the first track |
+| ⏮ ▶ ⏭ | Previous (restart if past 3 s), play/pause, next (with Auto DJ: mix in on the next beat) |
+| ◀ Pat / Pat ▶ | Jump one order position back or forward, landing at the end of the current pattern |
+| ⟲ Loop | Repeat the current pattern until turned off (switches seamlessly at pattern end) |
+| Channel strip | Tap to mute/unmute; **S** to solo (tap S again to restore the previous mutes) |
+| Auto DJ | Preloads the next track and mixes it in near the end of the current one |
+| + File | Adds files from the phone; they stay in the app (IndexedDB) |
+
+## How it works
+
+```
+main thread                         audio thread (AudioWorklet "dj-mixer")
+Player (single owner of decisions)  ──commands──▶  deck A: libxmp WASM instance ──▶ output 0
+  playlist, mute/solo, Auto DJ      ◀──events───   deck B: libxmp WASM instance ──▶ output 1
+Mixer: gains, crossfade, limiter
+  output 0 ─▶ gain A ─┐
+  output 1 ─▶ gain B ─┴▶ master ─▶ limiter ─▶ analyser (scope) ─▶ speakers
+```
+
+- **Engine:** [libxmp](https://github.com/libxmp/libxmp) 4.7.4 compiled to WebAssembly with wasi-sdk 25 (`native/build.sh`, wrapper in `native/xmp_glue.c`). Plays MOD, XM, S3M, IT and about 90 other tracker formats; ProWizard-packed Amiga formats included, archive depackers disabled.
+- **Both decks in one worklet:** sync between decks is sample-accurate. The worklet renders in 32-frame slices and checks the tracker position between slices.
+- **Quantized actions:** jumps and loops are applied on the *last tick* of the row, beat or pattern, so the next row heard is already the new one (verified in `tests/engine.test.ts`).
+- **Auto DJ** (`src/dj/player.ts`):
+  1. while track A plays, track B is loaded on the idle deck;
+  2. when A reaches its exit point (4 patterns before the end of the order list, yellow mark on the progress bar) or wraps around, B gets a tempo factor that matches A's row rate (also at half or double time) and waits;
+  3. B starts exactly when A begins its next pattern; an equal-power crossfade lasts 2 patterns of A;
+  4. B then glides back to its own tempo over 8 s and becomes the reference for the next mix.
+  If the tempos differ by more than 12%, Auto DJ only crossfades.
+- **Tempo:** tracker tempo is rows per second = `bpm / (2.5 × speed)`; displayed BPM assumes 4 rows per beat.
+
+Settings live in `DEFAULT_AUTODJ` (`src/dj/player.ts`): `exitPatterns`, `fadePatterns`, `maxDeviation`, `settleSeconds`.
+
+## Rebuild the WASM engine
+
+```bash
+# wasi-sdk 25: https://github.com/WebAssembly/wasi-sdk/releases (x86_64 or arm64 Linux/macOS)
+git clone --depth 1 https://github.com/libxmp/libxmp.git ../libxmp
+WASI_SDK=/path/to/wasi-sdk-25.0-x86_64-linux LIBXMP=../libxmp npm run build:wasm
+```
+
+## Files
+
+```
+native/xmp_glue.c     C wrapper exported to JS (dj_* functions)
+native/build.sh       wasi-sdk build of public/xmp.wasm
+public/xmp.wasm       prebuilt engine (626 KB)
+public/set/           bundled set manifest and any redistributable modules
+src/audio/            WASI shim, engine binding, AudioWorklet, mixer, message protocol
+src/dj/               tempo math, Player (playlist, mute/solo, jumps, Auto DJ)
+src/library/          bundled set + local files in IndexedDB
+src/ui/view.ts        plain DOM UI (no framework)
+tests/                Vitest: tempo math, engine on real modules, Player/Auto DJ with a fake mixer
+```
+
+See `NOTES.md` for status, tests performed and known limitations, `LICENSES.md` for third-party code and music.

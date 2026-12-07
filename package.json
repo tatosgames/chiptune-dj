@@ -1,0 +1,21 @@
+{
+  "name": "chiptune-dj",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "description": "Lucatronico Chiptune DJ: mobile-first tracker module DJ player (spike)",
+  "scripts": {
+    "dev": "vite --host",
+    "build": "tsc --noEmit && vite build",
+    "preview": "vite preview --host",
+    "test": "vitest run",
+    "build:wasm": "bash native/build.sh"
+  },
+  "devDependencies": {
+    "@types/node": "^22.20.7",
+    "typescript": "^5.9.3",
+    "vite": "^6.4.6",
+    "vite-plugin-pwa": "^1.3.0",
+    "vitest": "^3.2.7"
+  }
+}

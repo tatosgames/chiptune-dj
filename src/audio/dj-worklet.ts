@@ -1,0 +1,241 @@
+/// <reference lib="webworker" />
+/**
+ * AudioWorklet that hosts both decks. Keeping them in one processor makes sync sample-accurate:
+ * a deck can start, jump or loop exactly on the other deck's row, beat or pattern boundary.
+ * Output 0 = deck A, output 1 = deck B (stereo each); gain and crossfade live in the Web Audio graph.
+ */
+import { XmpEngine } from './xmp-engine';
+import type { DeckId, DeckState, MixerCommand, MixerEvent, Quantize } from './protocol';
+
+declare const sampleRate: number;
+declare const currentTime: number;
+declare class AudioWorkletProcessor {
+  readonly port: MessagePort;
+  constructor(options?: unknown);
+}
+declare function registerProcessor(name: string, ctor: unknown): void;
+
+/** Frames rendered between boundary checks; a tick is ~900 frames, so 32 keeps quantized actions inside one tick. */
+const SUB_CHUNK = 32;
+const STATE_INTERVAL_S = 0.06;
+
+// Indexes into XmpEngine.head()
+const H_POS = 0, H_ROW = 2, H_NUMROWS = 3, H_SPEED = 4, H_LOOP = 8, H_FRAME = 12;
+
+interface PendingJump { order: number; quantize: Quantize }
+interface PendingStart { syncTo: DeckId; quantize: Quantize }
+
+class Deck {
+  engine: XmpEngine | null = null;
+  playing = false;
+  loaded = false;
+  tempoFactor = 1;
+  loopPattern = false;
+  loopOrder = -1;
+  pendingJump: PendingJump | null = null;
+  pendingStart: PendingStart | null = null;
+  lastPos = -1;
+  lastRow = -1;
+  lastLoopCount = 0;
+  lastStateAt = -1;
+  /** True during the last tick of the current row, beat or pattern (computed once per sub-chunk). */
+  edge: Record<Exclude<Quantize, 'now'>, boolean> = { row: false, beat: false, pattern: false };
+}
+
+function lastTickEdges(h: Int32Array) {
+  const lastTick = h[H_FRAME] >= h[H_SPEED] - 1;
+  const row = h[H_ROW];
+  return {
+    row: lastTick,
+    beat: lastTick && (row + 1) % 4 === 0,
+    pattern: lastTick && row >= h[H_NUMROWS] - 1,
+  };
+}
+
+class DjMixerProcessor extends AudioWorkletProcessor {
+  private decks: [Deck, Deck] = [new Deck(), new Deck()];
+  private ready = false;
+  private queue: MixerCommand[] = [];
+
+  constructor(options: { processorOptions: { module: WebAssembly.Module } }) {
+    super();
+    const module = options.processorOptions.module;
+    this.port.onmessage = (e: MessageEvent<MixerCommand>) => {
+      if (this.ready) this.handle(e.data);
+      else this.queue.push(e.data);
+    };
+    Promise.all([XmpEngine.create(module), XmpEngine.create(module)])
+      .then(([a, b]) => {
+        this.decks[0].engine = a;
+        this.decks[1].engine = b;
+        this.ready = true;
+        this.emit({ type: 'ready' });
+        for (const c of this.queue.splice(0)) this.handle(c);
+      })
+      .catch((err) => this.emit({ type: 'error', deck: 0, message: String(err) }));
+  }
+
+  private emit(ev: MixerEvent) {
+    this.port.postMessage(ev);
+  }
+
+  private handle(cmd: MixerCommand) {
+    const d = this.decks[cmd.deck];
+    const engine = d.engine!;
+    switch (cmd.type) {
+      case 'load': {
+        try {
+          d.playing = false;
+          const meta = engine.load(new Uint8Array(cmd.data), sampleRate);
+          d.loaded = true;
+          d.tempoFactor = 1;
+          d.loopPattern = false;
+          d.loopOrder = -1;
+          d.pendingJump = null;
+          d.pendingStart = null;
+          d.lastPos = -1;
+          d.lastRow = -1;
+          d.lastLoopCount = 0;
+          this.emit({ type: 'loaded', deck: cmd.deck, id: cmd.id, meta });
+        } catch (err) {
+          d.loaded = false;
+          this.emit({ type: 'error', deck: cmd.deck, id: cmd.id, message: (err as Error).message });
+        }
+        break;
+      }
+      case 'play':
+        if (!d.loaded) break;
+        if (cmd.syncTo !== undefined && cmd.quantize && cmd.quantize !== 'now' && this.decks[cmd.syncTo].playing) {
+          d.pendingStart = { syncTo: cmd.syncTo, quantize: cmd.quantize };
+        } else {
+          d.playing = true;
+          d.pendingStart = null;
+          this.emit({ type: 'started', deck: cmd.deck, contextTime: currentTime });
+        }
+        break;
+      case 'pause':
+        d.playing = false;
+        d.pendingStart = null;
+        break;
+      case 'muteMask':
+        if (d.loaded) cmd.muted.forEach((m, ch) => engine.setMute(ch, m));
+        break;
+      case 'jump':
+        if (!d.loaded) break;
+        if (cmd.quantize === 'now' || !d.playing) {
+          engine.setPosition(cmd.order);
+          d.pendingJump = null;
+        } else {
+          d.pendingJump = { order: cmd.order, quantize: cmd.quantize };
+        }
+        break;
+      case 'loopPattern':
+        d.loopPattern = cmd.enabled;
+        d.loopOrder = cmd.enabled && d.loaded ? engine.head()[H_POS] : -1;
+        break;
+      case 'tempo':
+        d.tempoFactor = cmd.factor;
+        if (d.loaded) engine.setTempoRelative(cmd.factor);
+        break;
+      case 'unload':
+        d.playing = false;
+        d.loaded = false;
+        break;
+    }
+    this.sendState(cmd.deck, true);
+  }
+
+  private sendState(id: DeckId, force = false) {
+    const d = this.decks[id];
+    if (!force && currentTime - d.lastStateAt < STATE_INTERVAL_S) return;
+    d.lastStateAt = currentTime;
+    const state: DeckState = {
+      playing: d.playing,
+      loaded: d.loaded,
+      info: d.loaded ? d.engine!.info() : null,
+      tempoFactor: d.tempoFactor,
+      loopPattern: d.loopPattern,
+      loopOrder: d.loopOrder,
+    };
+    this.emit({ type: 'state', deck: id, state });
+  }
+
+  /** Applies quantized actions that are due on the edges computed for this sub-chunk. */
+  private applyEdges(id: DeckId) {
+    const d = this.decks[id];
+    const engine = d.engine!;
+    if (d.pendingJump && d.pendingJump.quantize !== 'now' && d.edge[d.pendingJump.quantize]) {
+      engine.setPosition(d.pendingJump.order);
+      if (d.loopPattern) d.loopOrder = d.pendingJump.order;
+      d.pendingJump = null;
+    } else if (d.loopPattern && d.loopOrder >= 0 && d.edge.pattern) {
+      engine.setPosition(d.loopOrder);
+    }
+  }
+
+  /** Emits boundary events and starts a deck that waits for this one, right after the boundary was crossed. */
+  private trackBoundaries(id: DeckId, time: number) {
+    const d = this.decks[id];
+    const h = d.engine!.head();
+    const pos = h[H_POS], row = h[H_ROW];
+    const newRow = h[H_FRAME] === 0 && (row !== d.lastRow || pos !== d.lastPos);
+    const crossed = { row: newRow, beat: newRow && row % 4 === 0, pattern: newRow && row === 0 };
+    if (crossed.pattern) this.emit({ type: 'pattern', deck: id, pos, contextTime: time });
+    if (h[H_LOOP] > d.lastLoopCount) {
+      d.lastLoopCount = h[H_LOOP];
+      this.emit({ type: 'ended', deck: id, contextTime: time });
+    }
+    if (newRow) {
+      d.lastPos = pos;
+      d.lastRow = row;
+    }
+    // The waiting deck begins its row 0 within one sub-chunk (< 1 ms) of our new row.
+    const otherId: DeckId = id === 0 ? 1 : 0;
+    const other = this.decks[otherId];
+    const ps = other.pendingStart;
+    if (ps && ps.syncTo === id && ps.quantize !== 'now' && crossed[ps.quantize]) {
+      other.pendingStart = null;
+      other.playing = true;
+      this.emit({ type: 'started', deck: otherId, contextTime: time });
+    }
+  }
+
+  process(_inputs: Float32Array[][], outputs: Float32Array[][]): boolean {
+    if (!this.ready) return true;
+    const frames = outputs[0][0].length;
+    for (let offset = 0; offset < frames; offset += SUB_CHUNK) {
+      const n = Math.min(SUB_CHUNK, frames - offset);
+      const time = currentTime + offset / sampleRate;
+      // Edges first for both decks, so sync decisions use the same instant.
+      for (const id of [0, 1] as DeckId[]) {
+        const d = this.decks[id];
+        if (d.loaded && d.playing) {
+          const e = lastTickEdges(d.engine!.head());
+          d.edge.row = e.row; d.edge.beat = e.beat; d.edge.pattern = e.pattern;
+        } else {
+          d.edge.row = d.edge.beat = d.edge.pattern = false;
+        }
+      }
+      for (const id of [0, 1] as DeckId[]) {
+        const d = this.decks[id];
+        const out = outputs[id];
+        if (!out || out.length < 2) continue;
+        if (!d.loaded || !d.playing) {
+          out[0].fill(0, offset, offset + n);
+          out[1].fill(0, offset, offset + n);
+          continue;
+        }
+        this.applyEdges(id);
+        const { left, right } = d.engine!.render(n);
+        out[0].set(left, offset);
+        out[1].set(right, offset);
+        this.trackBoundaries(id, time + n / sampleRate);
+      }
+    }
+    this.sendState(0);
+    this.sendState(1);
+    return true;
+  }
+}
+
+registerProcessor('dj-mixer', DjMixerProcessor);

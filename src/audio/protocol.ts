@@ -1,0 +1,44 @@
+import type { FrameInfo, ModuleMeta } from './xmp-engine';
+
+export type DeckId = 0 | 1;
+
+/**
+ * When a deck action takes effect.
+ * - now: immediately
+ * - row / beat / pattern: on the last tick of the current row, of the current beat (4 rows) or of the current pattern,
+ *   so the next row heard is already the new one (no half-played rows).
+ */
+export type Quantize = 'now' | 'row' | 'beat' | 'pattern';
+
+export type MixerCommand =
+  | { type: 'load'; deck: DeckId; id: number; data: ArrayBuffer }
+  /** Starts the deck. With `syncTo`, it starts exactly when that deck crosses the next `quantize` boundary. */
+  | { type: 'play'; deck: DeckId; syncTo?: DeckId; quantize?: Quantize }
+  | { type: 'pause'; deck: DeckId }
+  | { type: 'muteMask'; deck: DeckId; muted: boolean[] }
+  | { type: 'jump'; deck: DeckId; order: number; quantize: Quantize }
+  | { type: 'loopPattern'; deck: DeckId; enabled: boolean }
+  | { type: 'tempo'; deck: DeckId; factor: number }
+  | { type: 'unload'; deck: DeckId };
+
+export interface DeckState {
+  playing: boolean;
+  loaded: boolean;
+  info: FrameInfo | null;
+  tempoFactor: number;
+  loopPattern: boolean;
+  /** Order position the pattern loop holds, or -1. */
+  loopOrder: number;
+}
+
+export type MixerEvent =
+  | { type: 'ready' }
+  | { type: 'loaded'; deck: DeckId; id: number; meta: ModuleMeta }
+  | { type: 'error'; deck: DeckId; id?: number; message: string }
+  | { type: 'state'; deck: DeckId; state: DeckState }
+  /** A deck started an order position at row 0. `contextTime` is when that row became audible. */
+  | { type: 'pattern'; deck: DeckId; pos: number; contextTime: number }
+  /** A deck that waited for a sync boundary actually started. */
+  | { type: 'started'; deck: DeckId; contextTime: number }
+  /** The song reached its end and wrapped to its restart position. */
+  | { type: 'ended'; deck: DeckId; contextTime: number };

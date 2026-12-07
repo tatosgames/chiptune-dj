@@ -1,0 +1,213 @@
+import { createWasiImports } from './wasi-shim';
+
+/** Raw exports of xmp.wasm (see native/xmp_glue.c). Pointers are numbers. */
+interface XmpExports {
+  memory: WebAssembly.Memory;
+  _initialize(): void;
+  dj_malloc(n: number): number;
+  dj_free(p: number): void;
+  dj_create(): number;
+  dj_destroy(d: number): void;
+  dj_load(d: number, data: number, len: number, rate: number): number;
+  dj_render(d: number, frames: number): number;
+  dj_left(d: number): number;
+  dj_right(d: number): number;
+  dj_info(d: number): number;
+  dj_mute(d: number, ch: number, val: number): number;
+  dj_set_position(d: number, pos: number): number;
+  dj_set_row(d: number, row: number): number;
+  dj_seek_ms(d: number, ms: number): number;
+  dj_set_tempo_rel(d: number, f: number): number;
+  dj_name(d: number): number;
+  dj_type(d: number): number;
+  dj_num_ins(d: number): number;
+  dj_ins_name(d: number, i: number): number;
+  dj_order(d: number, i: number): number;
+  dj_pattern_rows(d: number, pat: number): number;
+}
+
+export interface ChannelState {
+  volume: number;
+  note: number;
+  instrument: number;
+}
+
+export interface FrameInfo {
+  pos: number;
+  pattern: number;
+  row: number;
+  numRows: number;
+  speed: number;
+  bpm: number;
+  timeMs: number;
+  totalMs: number;
+  loopCount: number;
+  channels: number;
+  length: number;
+  restart: number;
+  /** Current tick inside the row (0 .. speed-1). */
+  frame: number;
+  channel: ChannelState[];
+}
+
+export interface ModuleMeta {
+  title: string;
+  format: string;
+  channels: number;
+  length: number;
+  instruments: string[];
+  /** Rows of the pattern played at each order position. */
+  orderRows: number[];
+  durationMs: number;
+}
+
+const INFO_HEAD = 13;
+const INFO_PER_CH = 4;
+
+export const MAX_RENDER_FRAMES = 4096;
+
+/** Decodes a NUL-terminated 8-bit string (tracker names are Latin-1/CP437, no TextDecoder in worklets). */
+function readCString(mem: WebAssembly.Memory, ptr: number, max = 256): string {
+  if (!ptr) return '';
+  const bytes = new Uint8Array(mem.buffer, ptr, max);
+  let s = '';
+  for (let i = 0; i < max && bytes[i] !== 0; i++) s += String.fromCharCode(bytes[i]);
+  return s.trim();
+}
+
+/** One libxmp player instance (one deck). Each deck owns its own WASM instance and memory. */
+export class XmpEngine {
+  private ex: XmpExports;
+  private deck: number;
+  private loaded = false;
+  private headView: Int32Array | null = null;
+  private headPtr = 0;
+
+  private constructor(ex: XmpExports) {
+    this.ex = ex;
+    this.deck = ex.dj_create();
+    if (!this.deck) throw new Error('dj_create failed');
+  }
+
+  static async create(module: WebAssembly.Module): Promise<XmpEngine> {
+    let memory: WebAssembly.Memory | null = null;
+    const instance = await WebAssembly.instantiate(module, createWasiImports(() => memory!));
+    const ex = instance.exports as unknown as XmpExports;
+    memory = ex.memory;
+    ex._initialize();
+    return new XmpEngine(ex);
+  }
+
+  get isLoaded(): boolean {
+    return this.loaded;
+  }
+
+  /** Loads a module from bytes and starts the player at the given sample rate. Throws on unsupported data. */
+  load(data: Uint8Array, sampleRate: number): ModuleMeta {
+    const ptr = this.ex.dj_malloc(data.length);
+    new Uint8Array(this.ex.memory.buffer, ptr, data.length).set(data);
+    const r = this.ex.dj_load(this.deck, ptr, data.length, sampleRate);
+    this.ex.dj_free(ptr);
+    if (r < 0) {
+      this.loaded = false;
+      throw new Error(`Formato non riconosciuto o file danneggiato (libxmp ${r})`);
+    }
+    this.loaded = true;
+    return this.meta();
+  }
+
+  meta(): ModuleMeta {
+    const d = this.deck;
+    const mem = this.ex.memory;
+    const info = this.info();
+    const instruments: string[] = [];
+    const n = this.ex.dj_num_ins(d);
+    for (let i = 0; i < n; i++) instruments.push(readCString(mem, this.ex.dj_ins_name(d, i), 64));
+    const orderRows: number[] = [];
+    for (let i = 0; i < info.length; i++) {
+      orderRows.push(this.ex.dj_pattern_rows(d, this.ex.dj_order(d, i)));
+    }
+    return {
+      title: readCString(mem, this.ex.dj_name(d), 64),
+      format: readCString(mem, this.ex.dj_type(d), 64),
+      channels: info.channels,
+      length: info.length,
+      instruments,
+      orderRows,
+      durationMs: info.totalMs,
+    };
+  }
+
+  /** Renders `frames` stereo frames and returns views into WASM memory (copy before the next call). */
+  render(frames: number): { left: Float32Array; right: Float32Array } {
+    const n = Math.min(frames, MAX_RENDER_FRAMES);
+    this.ex.dj_render(this.deck, n);
+    const buf = this.ex.memory.buffer;
+    return {
+      left: new Float32Array(buf, this.ex.dj_left(this.deck), n),
+      right: new Float32Array(buf, this.ex.dj_right(this.deck), n),
+    };
+  }
+
+  /**
+   * Cheap position read for the audio thread (no allocations):
+   * returns a live view [pos, pattern, row, numRows, speed, bpm, timeMs, totalMs, loopCount, channels, length, restart, frame].
+   * Valid until the next WASM memory growth.
+   */
+  head(): Int32Array {
+    const p = this.ex.dj_info(this.deck);
+    if (!this.headView || this.headView.buffer !== this.ex.memory.buffer || this.headPtr !== p) {
+      this.headView = new Int32Array(this.ex.memory.buffer, p, INFO_HEAD);
+      this.headPtr = p;
+    }
+    return this.headView;
+  }
+
+  info(): FrameInfo {
+    const p = this.ex.dj_info(this.deck);
+    const a = new Int32Array(this.ex.memory.buffer, p, INFO_HEAD + 64 * INFO_PER_CH);
+    const channels = a[9];
+    const channel: ChannelState[] = [];
+    for (let c = 0; c < channels; c++) {
+      const o = INFO_HEAD + c * INFO_PER_CH;
+      channel.push({ volume: a[o], note: a[o + 1], instrument: a[o + 2] });
+    }
+    return {
+      pos: a[0],
+      pattern: a[1],
+      row: a[2],
+      numRows: a[3],
+      speed: a[4],
+      bpm: a[5],
+      timeMs: a[6],
+      totalMs: a[7],
+      loopCount: a[8],
+      channels,
+      length: a[10],
+      restart: a[11],
+      frame: a[12],
+      channel,
+    };
+  }
+
+  setMute(ch: number, muted: boolean): void {
+    this.ex.dj_mute(this.deck, ch, muted ? 1 : 0);
+  }
+
+  setPosition(pos: number): void {
+    this.ex.dj_set_position(this.deck, pos);
+  }
+
+  seekMs(ms: number): void {
+    this.ex.dj_seek_ms(this.deck, ms);
+  }
+
+  /** Tick duration multiplier: > 1 slows down, < 1 speeds up. libxmp accepts roughly 0.1 to 2.0. */
+  setTempoRelative(factor: number): void {
+    this.ex.dj_set_tempo_rel(this.deck, factor);
+  }
+
+  dispose(): void {
+    this.ex.dj_destroy(this.deck);
+  }
+}
