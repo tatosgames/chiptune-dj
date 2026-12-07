@@ -24,8 +24,17 @@ export interface DeckEngine {
   setTempoRelative(factor: number): void;
 }
 
+/** Offset of the MIDI header ("MThd") in the first 512 bytes, or -1. Handles RMID and MacBinary-wrapped files. */
+export function midiHeaderOffset(data: Uint8Array): number {
+  const end = Math.min(data.length - 4, 512);
+  for (let i = 0; i <= end; i++) {
+    if (data[i] === 0x4d && data[i + 1] === 0x54 && data[i + 2] === 0x68 && data[i + 3] === 0x64) return i;
+  }
+  return -1;
+}
+
 export function isMidi(data: Uint8Array): boolean {
-  const tag = (o: number) => String.fromCharCode(data[o], data[o + 1], data[o + 2], data[o + 3]);
   if (data.length < 12) return false;
-  return tag(0) === 'MThd' || (tag(0) === 'RIFF' && tag(8) === 'RMID');
+  const tag = (o: number) => String.fromCharCode(data[o], data[o + 1], data[o + 2], data[o + 3]);
+  return (tag(0) === 'RIFF' && tag(8) === 'RMID') || midiHeaderOffset(data) >= 0;
 }

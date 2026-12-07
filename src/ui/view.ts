@@ -3,6 +3,7 @@ import type { Player, Track } from '../dj/player';
 import { perceivedBpm } from '../dj/tempo';
 import { Visualizer } from './visualizer';
 import { icon, type IconName } from './icons';
+import { onError } from '../error-center';
 
 const NOTE_NAMES = ['C-', 'C#', 'D-', 'D#', 'E-', 'F-', 'F#', 'G-', 'G#', 'A-', 'A#', 'B-'];
 
@@ -53,6 +54,7 @@ export class View {
   private channels = el('div', 'channels');
   private list = el('ul', 'list');
   private error = el('div', 'error');
+  private lastError = '';
   private strips: { root: HTMLElement; vu: HTMLElement; note: HTMLElement; solo: HTMLButtonElement }[] = [];
   private tracks: Track[] = [];
   private renderedListKey = '';
@@ -67,6 +69,15 @@ export class View {
     mount.append(this.root);
     this.build();
     player.onChange(() => this.update());
+    onError((info) => {
+      const track = typeof info.details.track === 'string' ? `${info.details.track}: ` : '';
+      this.lastError = `${track}${info.message}`;
+      this.update();
+    });
+    player.onTrackChange(() => {
+      this.lastError = '';
+      this.update();
+    });
     new Visualizer(this.visual, mixer, player);
   }
 
@@ -185,7 +196,7 @@ export class View {
       strip.note.textContent = c && c.volume > 0 ? noteName(c.note) : '···';
     }
 
-    this.error.textContent = v.error ?? '';
+    this.error.textContent = v.error ?? this.lastError;
     this.renderList(v.index, v.nextReady);
   }
 

@@ -1,3 +1,5 @@
+import { AppError } from '../errors';
+import { reportError } from '../error-center';
 import type { Track } from '../dj/player';
 import { readMidiTempo } from './midi-tempo';
 
@@ -66,7 +68,8 @@ export class Library {
         ext: extOf(t.file),
         getData: () => this.cached(`set:${t.file}`, async () => (await fetch(`${base}set/${t.file}`)).arrayBuffer()),
       }));
-    } catch {
+    } catch (err) {
+      reportError(new AppError('NETWORK_FAILED', 'The bundled track list could not be loaded', { cause: err, details: { url: `${base}set/index.json` } }), 'library.setTracks');
       return [];
     }
   }
@@ -94,9 +97,14 @@ export class Library {
     const db = await this.database();
     let added = 0;
     for (const file of Array.from(files)) {
-      const data = await file.arrayBuffer();
-      const row: StoredFile = { id: `local:${file.name}:${file.size}`, name: file.name, size: file.size, addedAt: Date.now() + added, data };
-      await tx(db, 'readwrite', (s) => s.put(row));
+      try {
+        const data = await file.arrayBuffer();
+        const row: StoredFile = { id: `local:${file.name}:${file.size}`, name: file.name, size: file.size, addedAt: Date.now() + added, data };
+        await tx(db, 'readwrite', (s) => s.put(row));
+      } catch (err) {
+        reportError(new AppError('STORAGE_FAILED', `${file.name} could not be saved in the app`, { cause: err, details: { fileName: file.name, sizeBytes: file.size } }), 'library.addFiles');
+        continue;
+      }
       added++;
     }
     return added;

@@ -40,6 +40,13 @@
 - Pixel-style packs (pixelarticons, HackerNoon pixel icons) were checked first: neither has previous/next track icons.
 - Tested: tsc, 34/34 tests, headless Chrome 390x844 with two MIDI files and an IT file from `public/song/`, screenshots checked.
 
+### Update 17:55 · Unified error handling
+- Why Luca saw "Formato non riconosciuto (libxmp -3)" on a MIDI file: that text only exists in builds before MIDI support (17:20); the page he used was an older build (GitHub Pages before the 17:42 commit, or a PWA cache). In the current code MIDI goes to the MIDI engine.
+- New `src/errors.ts` (shared with the worklet) and `src/error-center.ts`: every failure becomes an `ErrorInfo` with a code (UNSUPPORTED_FORMAT, CORRUPT_FILE, SOUNDFONT_MISSING, SOUNDFONT_INVALID, ENGINE_INIT_FAILED, AUDIO_INIT_FAILED, AUDIO_PROCESSOR_CRASHED, STORAGE_FAILED, NETWORK_FAILED, UNEXPECTED), a short English UI message, the place it happened and technical details. `reportError` prints a collapsible console group (code, place, time, details table, cause and stack), keeps the last 50 errors in `window.__djErrors` and updates the UI error line. Global `error` and `unhandledrejection` handlers and the worklet `processorerror` go through it too.
+- File load errors include file name, deck, detected format, size, first 16 bytes (hex and ASCII), engine and libxmp error code. A render error stops only the failing deck.
+- MIDI detection now finds "MThd" in the first 512 bytes (MacBinary and other wrappers).
+- Tested: tsc, 39/39 tests (5 new), headless Chrome: wrapped MIDI plays, a fake .mid shows the English message and the full console group.
+
 ### Next
 1. Test on Luca's Android (Chrome), including screen lock and Media Session controls.
 2. MIDI engine (spessasynth_lib, GXSCC-FM GM 0.33 as default SoundFont) behind the same deck interface.

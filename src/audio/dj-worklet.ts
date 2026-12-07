@@ -7,6 +7,7 @@
 import { XmpEngine } from './xmp-engine';
 import { MidiEngine } from './midi-engine';
 import { isMidi, type DeckEngine } from './deck-engine';
+import { AppError, describeBytes, toErrorInfo } from '../errors';
 import type { BasicSoundBank } from 'spessasynth_core';
 import type { DeckId, DeckState, MixerCommand, MixerEvent, Quantize } from './protocol';
 
@@ -79,7 +80,13 @@ class DjMixerProcessor extends AudioWorkletProcessor {
         this.emit({ type: 'ready' });
         for (const c of this.queue.splice(0)) this.handle(c);
       })
-      .catch((err) => this.emit({ type: 'error', deck: 0, message: String(err) }));
+      .catch((err) =>
+        this.emit({
+          type: 'error',
+          deck: 0,
+          error: toErrorInfo(new AppError('ENGINE_INIT_FAILED', 'The audio engines could not start', { cause: err }), 'worklet.init'),
+        }),
+      );
   }
 
   private emit(ev: MixerEvent) {
@@ -92,7 +99,7 @@ class DjMixerProcessor extends AudioWorkletProcessor {
       try {
         soundBank = MidiEngine.parseBank(cmd.data);
       } catch (err) {
-        this.emit({ type: 'error', deck: cmd.deck, id: -1, message: `SoundFont: ${(err as Error).message}` });
+        this.emit({ type: 'error', deck: cmd.deck, error: toErrorInfo(err, 'worklet.soundfont', { sizeBytes: cmd.data.byteLength }) });
       }
       return;
     }
@@ -103,7 +110,7 @@ class DjMixerProcessor extends AudioWorkletProcessor {
           d.playing = false;
           const bytes = new Uint8Array(cmd.data);
           if (isMidi(bytes)) {
-            if (!soundBank) throw new Error('SoundFont non caricata');
+            if (!soundBank) throw new AppError('SOUNDFONT_MISSING', 'MIDI needs a SoundFont, but none is loaded');
             const bank = soundBank;
             engine = new MidiEngine(() => bank);
           } else {
@@ -123,7 +130,14 @@ class DjMixerProcessor extends AudioWorkletProcessor {
           this.emit({ type: 'loaded', deck: cmd.deck, id: cmd.id, meta });
         } catch (err) {
           d.loaded = false;
-          this.emit({ type: 'error', deck: cmd.deck, id: cmd.id, message: (err as Error).message });
+          const bytes = new Uint8Array(cmd.data);
+          const error = toErrorInfo(err, 'worklet.load', {
+            fileName: cmd.name ?? '(unknown)',
+            deck: cmd.deck === 0 ? 'A' : 'B',
+            detected: isMidi(bytes) ? 'MIDI' : 'tracker module (libxmp)',
+            ...describeBytes(bytes),
+          });
+          this.emit({ type: 'error', deck: cmd.deck, id: cmd.id, error });
         }
         break;
       }
@@ -273,11 +287,24 @@ class DjMixerProcessor extends AudioWorkletProcessor {
           out[1].fill(0, offset, offset + n);
           continue;
         }
-        this.applyEdges(id);
-        const { left, right } = d.engine!.render(n);
-        out[0].set(left, offset);
-        out[1].set(right, offset);
-        this.trackBoundaries(id, time + n / sampleRate);
+        try {
+          this.applyEdges(id);
+          const { left, right } = d.engine!.render(n);
+          out[0].set(left, offset);
+          out[1].set(right, offset);
+          this.trackBoundaries(id, time + n / sampleRate);
+        } catch (err) {
+          // Stop only the failing deck; the other keeps playing and the error reaches the console with context.
+          d.playing = false;
+          out[0].fill(0, offset, offset + n);
+          out[1].fill(0, offset, offset + n);
+          const error = toErrorInfo(
+            new AppError('AUDIO_PROCESSOR_CRASHED', 'Playback stopped because of an engine error', { cause: err }),
+            'worklet.process',
+            { deck: id === 0 ? 'A' : 'B', engine: d.engine?.kind ?? 'none', head: Array.from(d.engine?.head() ?? []) },
+          );
+          this.emit({ type: 'error', deck: id, error });
+        }
       }
     }
     this.sendState(0);

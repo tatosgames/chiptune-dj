@@ -2,6 +2,8 @@ import workletUrl from './dj-worklet.ts?worker&url';
 import type { DeckId, DeckState, MixerCommand, MixerEvent } from './protocol';
 import type { ModuleMeta } from './xmp-engine';
 import { crossfadeGains } from '../dj/tempo';
+import { AppError } from '../errors';
+import { reportError } from '../error-center';
 
 type Listener = (ev: MixerEvent) => void;
 
@@ -50,12 +52,14 @@ export class Mixer {
       outputChannelCount: [2, 2],
       processorOptions: { module: wasm },
     });
+    this.node.onprocessorerror = (e) =>
+      reportError(new AppError('AUDIO_PROCESSOR_CRASHED', 'The audio processor crashed; reload the page', { cause: e }), 'mixer.processor');
     this.node.connect(this.deckGain[0], 0);
     this.node.connect(this.deckGain[1], 1);
     await new Promise<void>((resolve, reject) => {
       this.node!.port.onmessage = (e: MessageEvent<MixerEvent>) => {
         if (e.data.type === 'ready') resolve();
-        else if (e.data.type === 'error' && e.data.id === undefined) reject(new Error(e.data.message));
+        else if (e.data.type === 'error' && e.data.error.where === 'worklet.init') reject(AppError.fromInfo(e.data.error));
         this.onEvent(e.data);
       };
     });
@@ -65,10 +69,12 @@ export class Mixer {
   /** Sends a SoundFont to the worklet; MIDI files loaded afterwards use it. */
   async loadSoundFont(url: string): Promise<void> {
     try {
-      const data = await (await fetch(url)).arrayBuffer();
+      const res = await fetch(url);
+      if (!res.ok) throw new Error(`HTTP ${res.status} ${res.statusText}`);
+      const data = await res.arrayBuffer();
       this.node!.port.postMessage({ type: 'soundfont', deck: 0, data }, [data]);
     } catch (err) {
-      console.warn('SoundFont not loaded', err);
+      reportError(new AppError('SOUNDFONT_MISSING', 'The SoundFont could not be downloaded; MIDI files will not play', { cause: err, details: { url } }), 'mixer.loadSoundFont');
     }
   }
 
@@ -88,11 +94,11 @@ export class Mixer {
   }
 
   /** Loads bytes on a deck; resolves with the module metadata or rejects if libxmp refuses the file. */
-  load(deck: DeckId, data: ArrayBuffer): Promise<ModuleMeta> {
+  load(deck: DeckId, data: ArrayBuffer, name?: string): Promise<ModuleMeta> {
     const id = ++this.loadSeq;
     return new Promise((resolve, reject) => {
       this.pendingLoads.set(id, { resolve, reject });
-      this.send({ type: 'load', deck, id, data: data.slice(0) });
+      this.send({ type: 'load', deck, id, data: data.slice(0), name });
     });
   }
 
@@ -134,10 +140,16 @@ export class Mixer {
       this.pendingLoads.get(ev.id)?.resolve(ev.meta);
       this.pendingLoads.delete(ev.id);
     }
-    if (ev.type === 'error' && ev.id !== undefined) {
-      this.meta[ev.deck] = null;
-      this.pendingLoads.get(ev.id)?.reject(new Error(ev.message));
-      this.pendingLoads.delete(ev.id);
+    if (ev.type === 'error') {
+      const pending = ev.id !== undefined ? this.pendingLoads.get(ev.id) : undefined;
+      if (pending) {
+        // The caller (Player) reports it with its own context.
+        this.meta[ev.deck] = null;
+        pending.reject(AppError.fromInfo(ev.error));
+        this.pendingLoads.delete(ev.id!);
+      } else if (ev.error.where !== 'worklet.init') {
+        reportError(AppError.fromInfo(ev.error), ev.error.where);
+      }
     }
     for (const fn of this.listeners) fn(ev);
   }

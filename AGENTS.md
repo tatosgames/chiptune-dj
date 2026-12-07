@@ -21,6 +21,8 @@ Lucatronico Chiptune DJ è un prototipo web mobile-first per riprodurre e mixare
 - Mantieni il precedente stato di mute quando si esce dal solo. Per le modifiche alla libreria, verifica che i file già importati restino accessibili dopo il riavvio della pagina.
 - Per i controlli touch usa la struttura DOM e gli stili esistenti. Preferisci simboli e stati visivi, con nomi accessibili per i pulsanti a icona. Segui l'italiano già usato nell'interfaccia.
 
+- Gli errori passano tutti da `reportError` (`src/error-center.ts`) con un `AppError` di `src/errors.ts`: codice stabile, messaggio breve in inglese per l'interfaccia, dettagli tecnici per la console. Nel worklet crea un `ErrorInfo` con `toErrorInfo` e invialo nell'evento `error`. Non usare `console.error` diretto o messaggi in italiano per gli errori.
+
 ## Comandi e verifica
 
 - `npm ci` installa le dipendenze dal lockfile. `npm run dev` avvia Vite (porta predefinita 5173).

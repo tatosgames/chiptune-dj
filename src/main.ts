@@ -4,6 +4,10 @@ import { Player, type Track } from './dj/player';
 import { Library } from './library/library';
 import { View } from './ui/view';
 import { icon } from './ui/icons';
+import { AppError } from './errors';
+import { installGlobalErrorHandlers, reportError } from './error-center';
+
+installGlobalErrorHandlers();
 
 const app = document.getElementById('app')!;
 const gate = document.createElement('div');
@@ -33,12 +37,20 @@ async function refreshTracks(): Promise<void> {
 
 const view = new View(app, player, mixer, {
   async onAddFiles(files) {
-    await library.addFiles(files);
-    await refreshTracks();
+    try {
+      await library.addFiles(files);
+      await refreshTracks();
+    } catch (err) {
+      reportError(err, 'main.onAddFiles', { files: files.map((f) => f.name) });
+    }
   },
   async onRemove(track) {
-    await library.remove(track.id);
-    await refreshTracks();
+    try {
+      await library.remove(track.id);
+      await refreshTracks();
+    } catch (err) {
+      reportError(new AppError('STORAGE_FAILED', `${track.name} could not be removed`, { cause: err }), 'main.onRemove', { track: track.id });
+    }
   },
 });
 
@@ -80,10 +92,13 @@ startBtn.onclick = async () => {
   } catch (err) {
     startBtn.replaceChildren(icon('remove'));
     view.update();
-    console.error(err);
+    const info = reportError(
+      err instanceof AppError ? err : new AppError('AUDIO_INIT_FAILED', 'Audio could not start in this browser', { cause: err }),
+      'main.init',
+    );
     const msg = document.createElement('div');
     msg.className = 'error';
-    msg.textContent = `Audio non disponibile: ${(err as Error).message}`;
+    msg.textContent = info.message;
     gate.append(msg);
   }
 })();

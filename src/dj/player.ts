@@ -1,3 +1,4 @@
+import { reportError } from '../error-center';
 import type { DeckId, DeckState, MixerCommand, MixerEvent, Quantize } from '../audio/protocol';
 import type { ModuleMeta } from '../audio/xmp-engine';
 import type { TempoRange } from '../library/midi-tempo';
@@ -10,7 +11,7 @@ export interface MixerPort {
   readonly meta: [ModuleMeta | null, ModuleMeta | null];
   on(fn: (ev: MixerEvent) => void): () => void;
   send(cmd: MixerCommand): void;
-  load(deck: DeckId, data: ArrayBuffer): Promise<ModuleMeta>;
+  load(deck: DeckId, data: ArrayBuffer, name?: string): Promise<ModuleMeta>;
   setDeckGain(deck: DeckId, value: number): void;
   crossfade(from: DeckId, to: DeckId, startTime: number, seconds: number): void;
 }
@@ -145,12 +146,13 @@ export class Player {
     this.error = null;
     this.changed();
     try {
-      const meta = await this.mixer.load(this.active, await track.getData());
+      const meta = await this.mixer.load(this.active, await track.getData(), track.name);
       this.resetChannels(meta.channels);
       this.mixer.send({ type: 'play', deck: this.active });
       this.emitTrackChange();
     } catch (err) {
-      this.error = `${track.name}: ${(err as Error).message}`;
+      const info = reportError(err, 'player.playIndex', { track: track.name, source: track.source, ext: track.ext });
+      this.error = `${track.name}: ${info.message}`;
       this.changed();
       return;
     }
@@ -255,13 +257,15 @@ export class Player {
     try {
       const data = await this.tracks[ni].getData();
       if (token !== this.nextLoadToken) return;
-      await this.mixer.load(this.idle, data);
+      await this.mixer.load(this.idle, data, this.tracks[ni].name);
       if (token !== this.nextLoadToken) return;
       this.mixer.setDeckGain(this.idle, 0);
       this.nextReady = true;
     } catch (err) {
       if (token !== this.nextLoadToken) return;
-      this.error = `${this.tracks[ni].name}: ${(err as Error).message}`;
+      const t = this.tracks[ni];
+      const info = reportError(err, 'player.preloadNext', { track: t.name, source: t.source, ext: t.ext });
+      this.error = `${t.name}: ${info.message}`;
     }
     this.changed();
   }

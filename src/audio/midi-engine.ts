@@ -1,5 +1,6 @@
 import { BasicMIDI, SoundBankLoader, SpessaSynthProcessor, SpessaSynthSequencer, type BasicSoundBank } from 'spessasynth_core';
-import type { DeckEngine } from './deck-engine';
+import { midiHeaderOffset, type DeckEngine } from './deck-engine';
+import { AppError } from '../errors';
 import type { FrameInfo, ModuleMeta } from './xmp-engine';
 import { MAX_RENDER_FRAMES } from './xmp-engine';
 
@@ -43,12 +44,27 @@ export class MidiEngine implements DeckEngine {
   constructor(private bank: () => BasicSoundBank) {}
 
   static parseBank(data: ArrayBuffer): BasicSoundBank {
-    return SoundBankLoader.fromArrayBuffer(data);
+    try {
+      return SoundBankLoader.fromArrayBuffer(data);
+    } catch (err) {
+      throw new AppError('SOUNDFONT_INVALID', 'The SoundFont could not be read', { cause: err, details: { sizeBytes: data.byteLength } });
+    }
   }
 
   load(data: Uint8Array, sampleRate: number): ModuleMeta {
-    const buf = data.buffer.slice(data.byteOffset, data.byteOffset + data.byteLength) as ArrayBuffer;
-    const midi = BasicMIDI.fromArrayBuffer(buf);
+    // Skip wrapper bytes before "MThd" (MacBinary and similar); RMID files are parsed whole.
+    const isRmid = data[0] === 0x52 && data[1] === 0x49 && data[2] === 0x46 && data[3] === 0x46;
+    const start = isRmid ? 0 : Math.max(0, midiHeaderOffset(data));
+    const buf = data.buffer.slice(data.byteOffset + start, data.byteOffset + data.byteLength) as ArrayBuffer;
+    let midi: BasicMIDI;
+    try {
+      midi = BasicMIDI.fromArrayBuffer(buf);
+    } catch (err) {
+      throw new AppError('CORRUPT_FILE', 'This MIDI file is damaged or uses an unsupported variant', {
+        cause: err,
+        details: { engine: 'spessasynth_core', midiHeaderOffset: start },
+      });
+    }
     const synth = new SpessaSynthProcessor(sampleRate, { effectsEnabled: true, eventsEnabled: true });
     synth.soundBankManager.addSoundBank(this.bank(), 'main');
     const seq = new SpessaSynthSequencer(synth);

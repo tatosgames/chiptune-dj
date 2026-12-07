@@ -1,5 +1,6 @@
 import type { DeckEngine } from './deck-engine';
 import { createWasiImports } from './wasi-shim';
+import { AppError, LIBXMP_ERRORS } from '../errors';
 
 /** Raw exports of xmp.wasm (see native/xmp_glue.c). Pointers are numbers. */
 interface XmpExports {
@@ -93,7 +94,7 @@ export class XmpEngine implements DeckEngine {
   private constructor(ex: XmpExports) {
     this.ex = ex;
     this.deck = ex.dj_create();
-    if (!this.deck) throw new Error('dj_create failed');
+    if (!this.deck) throw new AppError('ENGINE_INIT_FAILED', 'The tracker engine could not start', { details: { engine: 'libxmp', call: 'dj_create' } });
   }
 
   static async create(module: WebAssembly.Module): Promise<XmpEngine> {
@@ -117,7 +118,12 @@ export class XmpEngine implements DeckEngine {
     this.ex.dj_free(ptr);
     if (r < 0) {
       this.loaded = false;
-      throw new Error(`Formato non riconosciuto o file danneggiato (libxmp ${r})`);
+      const format = r === -3;
+      throw new AppError(
+        format ? 'UNSUPPORTED_FORMAT' : 'CORRUPT_FILE',
+        format ? 'Unsupported file format: not a tracker module or MIDI file' : 'This module is damaged and could not be loaded',
+        { details: { engine: 'libxmp', libxmpCode: r, libxmpError: LIBXMP_ERRORS[-r] ?? 'unknown' } },
+      );
     }
     this.loaded = true;
     return this.meta();

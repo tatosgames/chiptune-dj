@@ -1,4 +1,5 @@
 import type { FrameInfo, ModuleMeta } from './xmp-engine';
+import type { ErrorInfo } from '../errors';
 
 export type DeckId = 0 | 1;
 
@@ -11,7 +12,7 @@ export type DeckId = 0 | 1;
 export type Quantize = 'now' | 'row' | 'beat' | 'pattern';
 
 export type MixerCommand =
-  | { type: 'load'; deck: DeckId; id: number; data: ArrayBuffer }
+  | { type: 'load'; deck: DeckId; id: number; data: ArrayBuffer; name?: string }
   /** SoundFont (SF2/SF3/DLS) used by every MIDI deck loaded afterwards. */
   | { type: 'soundfont'; deck: DeckId; data: ArrayBuffer }
   /** Starts the deck. With `syncTo`, it starts exactly when that deck crosses the next `quantize` boundary. */
@@ -36,7 +37,8 @@ export interface DeckState {
 export type MixerEvent =
   | { type: 'ready' }
   | { type: 'loaded'; deck: DeckId; id: number; meta: ModuleMeta }
-  | { type: 'error'; deck: DeckId; id?: number; message: string }
+  /** `id` is the load request that failed; without it the error is not tied to a load (init, render, SoundFont). */
+  | { type: 'error'; deck: DeckId; id?: number; error: ErrorInfo }
   | { type: 'state'; deck: DeckId; state: DeckState }
   /** A deck started an order position at row 0. `contextTime` is when that row became audible. */
   | { type: 'pattern'; deck: DeckId; pos: number; contextTime: number }
