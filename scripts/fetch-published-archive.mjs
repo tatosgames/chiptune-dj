@@ -17,7 +17,10 @@ const DEFAULT_SITE = 'https://chiptune-dj.risingpixel.workers.dev';
 const PARALLEL = 32;
 const ATTEMPTS = 4;
 
-async function get(url, { optional = false } = {}) {
+/** The Worker's answer for a path that is not an asset (worker/index.ts): what a site without an archive returns. */
+const NOT_AN_ASSET = /Origin not allowed/;
+
+async function get(url, { optional = false, absent = false } = {}) {
   for (let attempt = 1; ; attempt++) {
     let res;
     try {
@@ -28,6 +31,12 @@ async function get(url, { optional = false } = {}) {
       continue;
     }
     if (res.status === 404 && optional) return null;
+    // Only for the manifest: the Worker's own refusal means the file does not exist, not that access is blocked.
+    if (res.status === 403 && absent) {
+      const text = await res.text();
+      if (NOT_AN_ASSET.test(text)) return null;
+      throw new Error(`${url}: HTTP 403 ${text.slice(0, 80)}`);
+    }
     if (res.ok) {
       const body = Buffer.from(await res.arrayBuffer());
       // A missing file can come back as the app's HTML page instead of a 404.
@@ -58,7 +67,7 @@ async function downloadSeries(base, out, prefix, save) {
 
 export async function fetchPublishedArchive(site, dist) {
   const root = `${site.replace(/\/$/, '')}/catalog/chiptune-app/`;
-  const manifestBody = await get(`${root}manifest.json`, { optional: true });
+  const manifestBody = await get(`${root}manifest.json`, { optional: true, absent: true });
   if (!manifestBody) return { snapshot: null };
   const manifest = JSON.parse(manifestBody.toString('utf8'));
   if (manifest.schemaVersion !== 1 || !/^[0-9a-f]{24}$/.test(manifest.snapshot)) throw new Error('Unexpected archive manifest');

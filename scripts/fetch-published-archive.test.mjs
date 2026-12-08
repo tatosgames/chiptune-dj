@@ -8,12 +8,16 @@ import { fetchPublishedArchive } from './fetch-published-archive.mjs';
 
 const SNAPSHOT = 'a'.repeat(24);
 
-/** A published site with an archive of `entries` entry chunks; `missing` paths answer 404, `html` paths the app page. */
-async function site(files, { html = [] } = {}) {
+/**
+ * A published site serving `files`; other paths answer 404, or 403 with the Worker's refusal when `worker` is set (as
+ * the live site does); `html` paths answer the app page and `blocked` paths a 403 from something else.
+ */
+async function site(files, { html = [], worker = false, blocked = [] } = {}) {
   const server = createServer((req, res) => {
     const path = decodeURIComponent(new URL(req.url, 'http://x').pathname);
     if (html.includes(path)) return res.writeHead(200, { 'content-type': 'text/html' }).end('<!DOCTYPE html>');
-    if (!(path in files)) return res.writeHead(404).end();
+    if (blocked.includes(path)) return res.writeHead(403).end('Access denied');
+    if (!(path in files)) return worker ? res.writeHead(403).end('{"error":"Origin not allowed"}') : res.writeHead(404).end();
     res.writeHead(200).end(files[path]);
   });
   await new Promise((r) => server.listen(0, '127.0.0.1', r));
@@ -62,7 +66,7 @@ test('refuses an incomplete archive so the live site is left as it is', async ()
 });
 
 test('a site that never published an archive deploys without one', async () => {
-  for (const options of [{}, { html: ['/catalog/chiptune-app/manifest.json'] }]) {
+  for (const options of [{}, { worker: true }, { html: ['/catalog/chiptune-app/manifest.json'] }]) {
     const s = await site({}, options);
     const dist = await mkdtemp(join(tmpdir(), 'archive-'));
     try {
@@ -72,6 +76,15 @@ test('a site that never published an archive deploys without one', async () => {
       await s.close();
       await rm(dist, { recursive: true, force: true });
     }
+  }
+});
+
+test('a manifest blocked by something other than the Worker stops the deploy', async () => {
+  const s = await site(archive(4), { blocked: ['/catalog/chiptune-app/manifest.json'] });
+  try {
+    await assert.rejects(fetchPublishedArchive(s.url, tmpdir()), /HTTP 403/);
+  } finally {
+    await s.close();
   }
 });
 
