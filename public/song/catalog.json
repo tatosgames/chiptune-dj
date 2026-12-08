@@ -5391,6 +5391,535 @@
           "position": 32
         }
       ]
+    },
+    {
+      "id": "mNPTLT9T",
+      "name": "BotB 23772 m9m - Yama Hana.ay",
+      "catalog_path": "Battle of the Bits/Winter Chip XII [BotB 3242] (2017)/BotB 23772 m9m - Yama Hana.ay",
+      "source": "https://gifx.co/music/Battle%20of%20the%20Bits/Winter%20Chip%20XII%20%5BBotB%203242%5D%20(2017)/BotB%2023772%20m9m%20-%20Yama%20Hana.ay",
+      "expected_bytes": 5997,
+      "charts": [],
+      "file": "ay/ZXS - m9m - Yama Hana - BPM ND.ay",
+      "page": "https://chiptune.app/?play=mNPTLT9T",
+      "status": "verified",
+      "bytes": 5997,
+      "sha256": "c8b26ce8e464b170e2c8194e96d2cee479d05b12cc5c6b0ff7f4054fcf98ce61",
+      "original_file": "ay/BotB 23772 m9m - Yama Hana.ay",
+      "platform": "ZXS",
+      "game": "Yama Hana",
+      "game_short": "m9m",
+      "tempo": {
+        "source": "unknown"
+      }
+    },
+    {
+      "id": "JBQaMrgT",
+      "name": "Unknown.ay",
+      "catalog_path": "Project AY/Spectrum/Demos/Unknown.ay",
+      "source": "https://gifx.co/music/Project%20AY/Spectrum/Demos/Unknown.ay",
+      "expected_bytes": 2090,
+      "charts": [],
+      "file": "ay/ZXS - Spectrum Demos - Unknown - BPM ND.ay",
+      "page": "https://chiptune.app/?play=JBQaMrgT",
+      "status": "verified",
+      "bytes": 2090,
+      "sha256": "16ebdf3ad13468c1aa010a0edb384e2a8378a069a34a0f8aebd13b42d839d5f9",
+      "original_file": "ay/Unknown.ay",
+      "platform": "ZXS",
+      "game": "Spectrum Demos",
+      "game_short": "Spectrum Demos",
+      "tempo": {
+        "source": "unknown"
+      }
+    },
+    {
+      "id": "KwDuD4Oj",
+      "name": "sentinelle.ay",
+      "catalog_path": "Project AY/CPC/Demos/sentinelle.ay",
+      "source": "https://gifx.co/music/Project%20AY/CPC/Demos/sentinelle.ay",
+      "expected_bytes": 7765,
+      "charts": [],
+      "file": "ay/CPC - Sentinelle - BPM ND.ay",
+      "page": "https://chiptune.app/?play=KwDuD4Oj",
+      "status": "verified",
+      "bytes": 7765,
+      "sha256": "bbd02f32f8696cc1ae2875ab4b1dc23839f5c9b3eace0ce8ccd21319e4f260a0",
+      "original_file": "ay/sentinelle.ay",
+      "platform": "CPC",
+      "game": "Sentinelle",
+      "game_short": "Sentinelle",
+      "tempo": {
+        "source": "unknown"
+      }
+    },
+    {
+      "id": "un969S-d",
+      "name": "DMG-AEBE-USA.gbs",
+      "catalog_path": "Nintendo Game Boy/Earthworm Jim - Menace 2 the Galaxy/DMG-AEBE-USA.gbs",
+      "source": "https://gifx.co/music/Nintendo%20Game%20Boy/Earthworm%20Jim%20-%20Menace%202%20the%20Galaxy/DMG-AEBE-USA.gbs",
+      "expected_bytes": 44624,
+      "charts": [],
+      "file": "gbs/GBY - EWJ Menace 2 - BPM ND.gbs",
+      "page": "https://chiptune.app/?play=un969S-d",
+      "status": "verified",
+      "bytes": 44624,
+      "sha256": "5a845d7e6810ebe53d9ae19dd183d604844b1c1e8cfa12ac3760e96e48ede5af",
+      "original_file": "gbs/DMG-AEBE-USA.gbs",
+      "platform": "GBY",
+      "game": "Earthworm Jim - Menace 2 the Galaxy",
+      "game_short": "EWJ Menace 2",
+      "tempo": {
+        "source": "unknown"
+      }
+    },
+    {
+      "id": "1kmKJXrJ",
+      "name": "DMG-B2A.gbs",
+      "catalog_path": "Nintendo Game Boy/Bubble Bobble/DMG-B2A.gbs",
+      "source": "https://gifx.co/music/Nintendo%20Game%20Boy/Bubble%20Bobble/DMG-B2A.gbs",
+      "expected_bytes": 15550,
+      "charts": [],
+      "file": "gbs/GBY - Bubble Bobble - BPM ND.gbs",
+      "page": "https://chiptune.app/?play=1kmKJXrJ",
+      "status": "verified",
+      "bytes": 15550,
+      "sha256": "2ebe8c5f72bff4d294b9720cd150b484d0a612361de67a3be3a4a473f303e299",
+      "original_file": "gbs/DMG-B2A.gbs",
+      "platform": "GBY",
+      "game": "Bubble Bobble",
+      "game_short": "Bubble Bobble",
+      "tempo": {
+        "source": "unknown"
+      }
+    },
+    {
+      "id": "d9YK1oSq",
+      "name": "DMG-VFJ.gbs",
+      "catalog_path": "Nintendo Game Boy/Volley Fire/DMG-VFJ.gbs",
+      "source": "https://gifx.co/music/Nintendo%20Game%20Boy/Volley%20Fire/DMG-VFJ.gbs",
+      "expected_bytes": 25568,
+      "charts": [],
+      "file": "gbs/GBY - Volley Fire - BPM ND.gbs",
+      "page": "https://chiptune.app/?play=d9YK1oSq",
+      "status": "verified",
+      "bytes": 25568,
+      "sha256": "dcea5d3b3281116bda45849a11488f49aa7ae8caa528a2375e4cd4438b5ddf67",
+      "original_file": "gbs/DMG-VFJ.gbs",
+      "platform": "GBY",
+      "game": "Volley Fire",
+      "game_short": "Volley Fire",
+      "tempo": {
+        "source": "unknown"
+      }
+    },
+    {
+      "id": "Oq6ssRSH",
+      "name": "coda_-_die.it",
+      "catalog_path": "modarchive.org/IT/coda/coda_-_die.it",
+      "source": "https://api.modarchive.org/downloads.php?moduleid=205133#coda_-_die.it",
+      "expected_bytes": 196950,
+      "charts": [],
+      "file": "it/TRK - coda - die.it",
+      "page": "https://chiptune.app/?play=Oq6ssRSH",
+      "status": "verified",
+      "bytes": 196950,
+      "sha256": "5a8b239b02ecd0b40f03308e3040aa87c3d8b205982d1313cd53107a8af52d8a",
+      "original_file": "it/coda_-_die.it",
+      "platform": "TRK",
+      "game": "die",
+      "game_short": "coda",
+      "tempo": {
+        "source": "libxmp-live"
+      }
+    },
+    {
+      "id": "p7PMseWI",
+      "name": "haunted_forest_2.it",
+      "catalog_path": "modarchive.org/IT/Wonder/haunted_forest_2.it",
+      "source": "https://api.modarchive.org/downloads.php?moduleid=157103#haunted_forest_2.it",
+      "expected_bytes": 764357,
+      "charts": [],
+      "file": "it/TRK - Haunted Forest 2.it",
+      "page": "https://chiptune.app/?play=p7PMseWI",
+      "status": "verified",
+      "bytes": 764357,
+      "sha256": "76474f7e9aa50df38d041c80ba4f0af573dbde7c91cf5716c84a5eacf202878a",
+      "original_file": "it/haunted_forest_2.it",
+      "platform": "TRK",
+      "game": "Haunted Forest II",
+      "game_short": "Haunted Forest 2",
+      "tempo": {
+        "source": "libxmp-live"
+      }
+    },
+    {
+      "id": "Ad1z1Nw8",
+      "name": "powerln.it",
+      "catalog_path": "modarchive.org/IT/Andy Abstract/powerln.it",
+      "source": "https://api.modarchive.org/downloads.php?moduleid=56218#powerln.it",
+      "expected_bytes": 771567,
+      "charts": [],
+      "file": "it/TRK - Power Lines.it",
+      "page": "https://chiptune.app/?play=Ad1z1Nw8",
+      "status": "verified",
+      "bytes": 771567,
+      "sha256": "565f31f855f39b9cd905a8fc76ca027ab821b4e2b628bbb4ee2a43dd2ee82a9f",
+      "original_file": "it/powerln.it",
+      "platform": "TRK",
+      "game": "playing_under_power_lines",
+      "game_short": "Power Lines",
+      "tempo": {
+        "source": "libxmp-live"
+      }
+    },
+    {
+      "id": "3-n-jTtc",
+      "name": "01 Intro.minigsf",
+      "catalog_path": "Nintendo Game Boy Advance/Mario Kart - Super Circuit/01 Intro.minigsf",
+      "source": "https://gifx.co/music/Nintendo%20Game%20Boy%20Advance/Mario%20Kart%20-%20Super%20Circuit/01%20Intro.minigsf",
+      "expected_bytes": 288,
+      "charts": [],
+      "file": "minigsf/GBA - MK Super Circuit - 01 Intro - BPM ND.minigsf",
+      "page": "https://chiptune.app/?play=3-n-jTtc",
+      "status": "verified",
+      "bytes": 288,
+      "sha256": "9d278710e8c153ae7c6938b0ffbe01913904140a663906f1f1ab86df8c92744e",
+      "dependencies": [
+        "minigsf/AGB-AMKE-USA.gsflib"
+      ],
+      "original_file": "minigsf/01 Intro.minigsf",
+      "platform": "GBA",
+      "game": "Mario Kart Super Circuit",
+      "game_short": "MK Super Circuit",
+      "tempo": {
+        "source": "unknown"
+      }
+    },
+    {
+      "id": "8ZIxNWVJ",
+      "name": "02 Title.minigsf",
+      "catalog_path": "Nintendo Game Boy Advance/Mario Kart - Super Circuit/02 Title.minigsf",
+      "source": "https://gifx.co/music/Nintendo%20Game%20Boy%20Advance/Mario%20Kart%20-%20Super%20Circuit/02%20Title.minigsf",
+      "expected_bytes": 285,
+      "charts": [],
+      "file": "minigsf/GBA - MK Super Circuit - 02 Title - BPM ND.minigsf",
+      "page": "https://chiptune.app/?play=8ZIxNWVJ",
+      "status": "verified",
+      "bytes": 285,
+      "sha256": "fd5ffcbb13d51f939fd03923d9e664d9b95b5fb04736c5de9396a6bc6373a5b1",
+      "dependencies": [
+        "minigsf/AGB-AMKE-USA.gsflib"
+      ],
+      "original_file": "minigsf/02 Title.minigsf",
+      "platform": "GBA",
+      "game": "Mario Kart Super Circuit",
+      "game_short": "MK Super Circuit",
+      "tempo": {
+        "source": "unknown"
+      }
+    },
+    {
+      "id": "b7DBu1eV",
+      "name": "03 Night Intro.minigsf",
+      "catalog_path": "Nintendo Game Boy Advance/Mario Kart - Super Circuit/03 Night Intro.minigsf",
+      "source": "https://gifx.co/music/Nintendo%20Game%20Boy%20Advance/Mario%20Kart%20-%20Super%20Circuit/03%20Night%20Intro.minigsf",
+      "expected_bytes": 294,
+      "charts": [],
+      "file": "minigsf/GBA - MK Super Circuit - 03 Night Intro - BPM ND.minigsf",
+      "page": "https://chiptune.app/?play=b7DBu1eV",
+      "status": "verified",
+      "bytes": 294,
+      "sha256": "8071843106bdc3532fbb51283c6513ff445058d79b9c033bd54396bf8344a59c",
+      "dependencies": [
+        "minigsf/AGB-AMKE-USA.gsflib"
+      ],
+      "original_file": "minigsf/03 Night Intro.minigsf",
+      "platform": "GBA",
+      "game": "Mario Kart Super Circuit",
+      "game_short": "MK Super Circuit",
+      "tempo": {
+        "source": "unknown"
+      }
+    },
+    {
+      "id": "xzKMQWH8",
+      "name": "real_kaoz.mod",
+      "catalog_path": "modarchive.org/MOD/dreamer (de)/real_kaoz.mod",
+      "source": "https://api.modarchive.org/downloads.php?moduleid=92727#real_kaoz.mod",
+      "expected_bytes": 329514,
+      "charts": [],
+      "file": "mod/TRK - real kaoz.mod",
+      "page": "https://chiptune.app/?play=xzKMQWH8",
+      "status": "verified",
+      "bytes": 329514,
+      "sha256": "7155b2c8c26c4abd0822e80ed329d77b9bdfd765c6f4a74285f0f74eed6cbf4d",
+      "original_file": "mod/real_kaoz.mod",
+      "platform": "TRK",
+      "game": "real kaoz",
+      "game_short": "real kaoz",
+      "tempo": {
+        "source": "libxmp-live"
+      }
+    },
+    {
+      "id": "c4W2HDuW",
+      "name": "slc-plastic.mod",
+      "catalog_path": "modarchive.org/MOD/slice/slc-plastic.mod",
+      "source": "https://api.modarchive.org/downloads.php?moduleid=57424#slc-plastic.mod",
+      "expected_bytes": 186198,
+      "charts": [],
+      "file": "mod/TRK - plastic.mod",
+      "page": "https://chiptune.app/?play=c4W2HDuW",
+      "status": "verified",
+      "bytes": 186198,
+      "sha256": "5062e50ff8371a626b57b5df7773c85600a6be4e0ff0113ba0aaeeb54a830343",
+      "original_file": "mod/slc-plastic.mod",
+      "platform": "TRK",
+      "game": "plastic",
+      "game_short": "plastic",
+      "tempo": {
+        "source": "libxmp-live"
+      }
+    },
+    {
+      "id": "ZXuWlHFL",
+      "name": "vedder_-_like_the_eighties.mod",
+      "catalog_path": "modarchive.org/MOD/_unknown/V/vedder_-_like_the_eighties.mod",
+      "source": "https://api.modarchive.org/downloads.php?moduleid=206191#vedder_-_like_the_eighties.mod",
+      "expected_bytes": 119208,
+      "charts": [],
+      "file": "mod/TRK - vedder - like the eighties.mod",
+      "page": "https://chiptune.app/?play=ZXuWlHFL",
+      "status": "verified",
+      "bytes": 119208,
+      "sha256": "9d599d3b808520d7bb186a3f6e9ad8314a1a2b41352ef5ed4b5ca6ddaa829826",
+      "original_file": "mod/vedder_-_like_the_eighties.mod",
+      "platform": "TRK",
+      "game": "like the eighties",
+      "game_short": "vedder",
+      "tempo": {
+        "source": "libxmp-live"
+      }
+    },
+    {
+      "id": "Q27KW0a2",
+      "name": "MUS00029.MUS",
+      "catalog_path": "Game MIDI/Strife (1996)/Original Game Rip/MUS00029.MUS",
+      "source": "https://gifx.co/music/Game%20MIDI/Strife%20(1996)/Original%20Game%20Rip/MUS00029.MUS",
+      "expected_bytes": 28334,
+      "charts": [],
+      "file": "mus/DOS - Strife - MUS00029.mus",
+      "page": "https://chiptune.app/?play=Q27KW0a2",
+      "status": "verified",
+      "bytes": 28334,
+      "sha256": "f749f2db996c43a2448bec022290747b5bd17ccd83420ca7b00c03ff3e00ed6f",
+      "original_file": "mus/MUS00029.MUS",
+      "platform": "DOS",
+      "game": "Strife",
+      "game_short": "Strife",
+      "tempo": {
+        "source": "midi-set-tempo"
+      }
+    },
+    {
+      "id": "yEChzy0C",
+      "name": "cantina2.s3m",
+      "catalog_path": "modarchive.org/S3M/_unknown/C/cantina2.s3m",
+      "source": "https://api.modarchive.org/downloads.php?moduleid=35123#cantina2.s3m",
+      "expected_bytes": 467978,
+      "charts": [],
+      "file": "s3m/TRK - Cantina Band 2.s3m",
+      "page": "https://chiptune.app/?play=yEChzy0C",
+      "status": "verified",
+      "bytes": 467978,
+      "sha256": "771fa1786244818fa522c7a1a4cc86c7ff9765ec0dfaa6d24a147966a0bad46e",
+      "original_file": "s3m/cantina2.s3m",
+      "platform": "TRK",
+      "game": "Cantina Band #2 (arr-PHS)",
+      "game_short": "Cantina Band 2",
+      "tempo": {
+        "source": "libxmp-live"
+      }
+    },
+    {
+      "id": "E1UPBrAw",
+      "name": "my_sleeping_princess.s3m",
+      "catalog_path": "modarchive.org/S3M/xenon/my_sleeping_princess.s3m",
+      "source": "https://api.modarchive.org/downloads.php?moduleid=71607#my_sleeping_princess.s3m",
+      "expected_bytes": 122256,
+      "charts": [],
+      "file": "s3m/TRK - Sleeping Prncss.s3m",
+      "page": "https://chiptune.app/?play=E1UPBrAw",
+      "status": "verified",
+      "bytes": 122256,
+      "sha256": "e1be85da9e8ac3daa322fc61c48fc978f5eb4a8c47819c2fb89f019d08bc103c",
+      "original_file": "s3m/my_sleeping_princess.s3m",
+      "platform": "TRK",
+      "game": "my sleeping princess",
+      "game_short": "Sleeping Prncss",
+      "tempo": {
+        "source": "libxmp-live"
+      }
+    },
+    {
+      "id": "n7AEzYTz",
+      "name": "resurrection.s3m",
+      "catalog_path": "modarchive.org/S3M/Gargoyle/resurrection.s3m",
+      "source": "https://api.modarchive.org/downloads.php?moduleid=69447#resurrection.s3m",
+      "expected_bytes": 386932,
+      "charts": [],
+      "file": "s3m/TRK - Resurrection.s3m",
+      "page": "https://chiptune.app/?play=n7AEzYTz",
+      "status": "verified",
+      "bytes": 386932,
+      "sha256": "d9b4a531e40cd03e8fb31d2602dd1f22f2f59417d09c03bc6981ca516cc68c78",
+      "original_file": "s3m/resurrection.s3m",
+      "platform": "TRK",
+      "game": "Resurrection",
+      "game_short": "Resurrection",
+      "tempo": {
+        "source": "libxmp-live"
+      }
+    },
+    {
+      "id": "93W__Ek1",
+      "name": "002.sid",
+      "catalog_path": "High Voltage SID Collection/MUSICIANS/S/SFR/Worktunes/002.sid",
+      "source": "https://gifx.co/music/High%20Voltage%20SID%20Collection/MUSICIANS/S/SFR/Worktunes/002.sid",
+      "expected_bytes": 3845,
+      "charts": [],
+      "file": "sid/C64 - SFR Worktunes - 002 - BPM ND.sid",
+      "page": "https://chiptune.app/?play=93W__Ek1",
+      "status": "verified",
+      "bytes": 3845,
+      "sha256": "cb95822794e9f856c77bc686b8eab7dc9913b63a5a799195c42c9f01e1560876",
+      "original_file": "sid/002.sid",
+      "platform": "C64",
+      "game": "Worktunes",
+      "game_short": "SFR Worktunes",
+      "tempo": {
+        "source": "unknown"
+      }
+    },
+    {
+      "id": "m-csbEM0",
+      "name": "Attracting_Girls.sid",
+      "catalog_path": "High Voltage SID Collection/MUSICIANS/A/Axl/Attracting_Girls.sid",
+      "source": "https://gifx.co/music/High%20Voltage%20SID%20Collection/MUSICIANS/A/Axl/Attracting_Girls.sid",
+      "expected_bytes": 2519,
+      "charts": [],
+      "file": "sid/C64 - Attracting Girls - BPM ND.sid",
+      "page": "https://chiptune.app/?play=m-csbEM0",
+      "status": "verified",
+      "bytes": 2519,
+      "sha256": "b27c218dae4db3b4d3267e0ce4c0ab8ebc583ea6ca56d8cd95763279b085536d",
+      "original_file": "sid/Attracting_Girls.sid",
+      "platform": "C64",
+      "game": "Attracting Girls",
+      "game_short": "Attracting Girls",
+      "tempo": {
+        "source": "unknown"
+      }
+    },
+    {
+      "id": "vzVzMZ47",
+      "name": "Unbard.sid",
+      "catalog_path": "High Voltage SID Collection/MUSICIANS/G/G-Fellow/Unbard.sid",
+      "source": "https://gifx.co/music/High%20Voltage%20SID%20Collection/MUSICIANS/G/G-Fellow/Unbard.sid",
+      "expected_bytes": 3668,
+      "charts": [],
+      "file": "sid/C64 - Unbard - BPM ND.sid",
+      "page": "https://chiptune.app/?play=vzVzMZ47",
+      "status": "verified",
+      "bytes": 3668,
+      "sha256": "a1be9bdf3d75271bbccf8ceb4c22e21820873e4b02545c46d383607ff9f49daf",
+      "original_file": "sid/Unbard.sid",
+      "platform": "C64",
+      "game": "Unbard",
+      "game_short": "Unbard",
+      "tempo": {
+        "source": "unknown"
+      }
+    },
+    {
+      "id": "XTOLmYU2",
+      "name": "3jagista!.v2m",
+      "catalog_path": "Farbrausch V2/DJ Jag/3jagista!.v2m",
+      "source": "https://gifx.co/music/Farbrausch%20V2/DJ%20Jag/3jagista!.v2m",
+      "expected_bytes": 83411,
+      "charts": [],
+      "file": "v2m/WIN - DJ Jag - 3jagista - BPM ND.v2m",
+      "page": "https://chiptune.app/?play=XTOLmYU2",
+      "status": "verified",
+      "bytes": 83411,
+      "sha256": "f8efa4db8ac837c045733050fc8f3aaf75d1c922639dd4ad716c9b56db352ace",
+      "original_file": "v2m/3jagista!.v2m",
+      "platform": "WIN",
+      "game": "3jagista!",
+      "game_short": "DJ Jag",
+      "tempo": {
+        "source": "unknown"
+      }
+    },
+    {
+      "id": "q7BGjpaT",
+      "name": "hey dude.v2m",
+      "catalog_path": "Farbrausch V2/Quickyman/hey dude.v2m",
+      "source": "https://gifx.co/music/Farbrausch%20V2/Quickyman/hey%20dude.v2m",
+      "expected_bytes": 33022,
+      "charts": [],
+      "file": "v2m/WIN - Quickyman - hey dude - BPM ND.v2m",
+      "page": "https://chiptune.app/?play=q7BGjpaT",
+      "status": "verified",
+      "bytes": 33022,
+      "sha256": "daddc11aea5febb12cb90750137524f6f6a63b772aac885004e17042855a8ec2",
+      "original_file": "v2m/hey dude.v2m",
+      "platform": "WIN",
+      "game": "hey dude",
+      "game_short": "Quickyman",
+      "tempo": {
+        "source": "unknown"
+      }
+    },
+    {
+      "id": "5-L5pi6e",
+      "name": "iOTA - Recover Keys Enterprise 5.0.0.56 crk.v2m",
+      "catalog_path": "keygenmusic.org/iOTA/iOTA - Recover Keys Enterprise 5.0.0.56 crk.v2m",
+      "source": "https://gifx.co/music/keygenmusic.org/iOTA/iOTA%20-%20Recover%20Keys%20Enterprise%205.0.0.56%20crk.v2m",
+      "expected_bytes": 226388,
+      "charts": [],
+      "file": "v2m/WIN - iOTA keygen - Recover Keys - BPM ND.v2m",
+      "page": "https://chiptune.app/?play=5-L5pi6e",
+      "status": "verified",
+      "bytes": 226388,
+      "sha256": "ee5c02e3be39e8466acf0288d9b587bc43a3cc32c6e878052a912f305de5ba24",
+      "original_file": "v2m/iOTA - Recover Keys Enterprise 5.0.0.56 crk.v2m",
+      "platform": "WIN",
+      "game": "Recover Keys Enterprise 5.0.0.56",
+      "game_short": "iOTA keygen",
+      "tempo": {
+        "source": "unknown"
+      }
+    },
+    {
+      "id": "JpGvFlP4",
+      "name": "03 D34D B34T.vgm",
+      "catalog_path": "Contemporary/th4 D34D/Do NPCs Dream of Pixel Sheep/03 D34D B34T.vgm",
+      "source": "https://gifx.co/music/Contemporary/th4%20D34D/Do%20NPCs%20Dream%20of%20Pixel%20Sheep/03%20D34D%20B34T.vgm",
+      "expected_bytes": 335427,
+      "charts": [],
+      "file": "vgm/GEN - th4 D34D - 03 D34D B34T - BPM ND.vgm",
+      "page": "https://chiptune.app/?play=JpGvFlP4",
+      "status": "verified",
+      "bytes": 335427,
+      "sha256": "3db23b6dae2c289be51bdcfad9b720c727ff3f71bca05225dee3fa9ce9dc24b9",
+      "original_file": "vgm/03 D34D B34T.vgm",
+      "platform": "GEN",
+      "game": "Do NPCs Dream of Pixel Sheep",
+      "game_short": "th4 D34D",
+      "tempo": {
+        "source": "unknown"
+      }
     }
   ],
   "dependencies": [
@@ -5404,6 +5933,18 @@
       ],
       "bytes": 1228676,
       "sha256": "e0504b90288e6afbe3109f6a14310ccd3d5d3f473301c3a9bff96b07d95cf95f",
+      "status": "verified"
+    },
+    {
+      "file": "minigsf/AGB-AMKE-USA.gsflib",
+      "source": "https://gifx.co/music/Nintendo%20Game%20Boy%20Advance/Mario%20Kart%20-%20Super%20Circuit/AGB-AMKE-USA.gsflib",
+      "required_by": [
+        "3-n-jTtc",
+        "8ZIxNWVJ",
+        "b7DBu1eV"
+      ],
+      "bytes": 347616,
+      "sha256": "fd02a7bcd7cdb871594ecfadd04af0be43d7c0bac0f8cfb364ccd4ac12f3a146",
       "status": "verified"
     }
   ],

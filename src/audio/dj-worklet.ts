@@ -49,6 +49,35 @@ interface PendingStart { syncTo: DeckId; quantize: Quantize; matchTempo?: boolea
 
 let soundBank: BasicSoundBank | null = null;
 
+/** High resolution clock where the worklet scope has one; Chrome's only offers Date.now(). */
+const perfClock = (globalThis as { performance?: { now(): number } }).performance;
+const now: () => number = perfClock ? () => perfClock.now() : Date.now;
+
+/**
+ * Times process() calls for the diagnostics overlay (?debug). With only a millisecond clock each call reads 0 or 1 ms,
+ * but the sum over a second still averages out to the real cost, so the mean stays usable.
+ */
+class PerfMeter {
+  private quanta = 0;
+  private total = 0;
+  private max = 0;
+  private over = 0;
+  private windowStart = -1;
+
+  add(ms: number, budgetMs: number, at: number): { quanta: number; meanMs: number; maxMs: number; over: number } | null {
+    if (this.windowStart < 0) this.windowStart = at;
+    this.quanta++;
+    this.total += ms;
+    if (ms > this.max) this.max = ms;
+    if (ms > budgetMs) this.over++;
+    if (at - this.windowStart < 1) return null;
+    const report = { quanta: this.quanta, meanMs: this.total / this.quanta, maxMs: this.max, over: this.over };
+    this.quanta = this.total = this.max = this.over = 0;
+    this.windowStart = at;
+    return report;
+  }
+}
+
 class Deck {
   /** Engine playing the loaded file. */
   engine: DeckEngine | null = null;
@@ -130,6 +159,8 @@ class DjMixerProcessor extends AudioWorkletProcessor {
   private decks: [Deck, Deck] = [new Deck(), new Deck()];
   private ready = false;
   private queue: MixerCommand[] = [];
+  /** Set while diagnostics are on (?debug). */
+  private perf: PerfMeter | null = null;
 
   constructor(options: { processorOptions: { module: WebAssembly.Module } }) {
     super();
@@ -169,6 +200,10 @@ class DjMixerProcessor extends AudioWorkletProcessor {
       } catch (err) {
         this.emit({ type: 'error', deck: cmd.deck, error: toErrorInfo(err, 'worklet.soundfont', { sizeBytes: cmd.data.byteLength }) });
       }
+      return;
+    }
+    if (cmd.type === 'perf') {
+      this.perf = cmd.on ? new PerfMeter() : null;
       return;
     }
     // Any command for a deck that is still measuring ahead gets it back at the start first.
@@ -530,6 +565,18 @@ class DjMixerProcessor extends AudioWorkletProcessor {
 
   process(_inputs: Float32Array[][], outputs: Float32Array[][]): boolean {
     if (!this.ready) return true;
+    const perf = this.perf;
+    if (!perf) return this.renderQuantum(outputs);
+    const start = now();
+    this.renderQuantum(outputs);
+    const frames = outputs[0][0].length;
+    const budgetMs = (frames / sampleRate) * 1000;
+    const report = perf.add(now() - start, budgetMs, currentTime);
+    if (report) this.emit({ type: 'perf', ...report, budgetMs, precise: !!perfClock });
+    return true;
+  }
+
+  private renderQuantum(outputs: Float32Array[][]): boolean {
     this.stepAdoptions();
     const frames = outputs[0][0].length;
     for (let offset = 0; offset < frames; offset += SUB_CHUNK) {

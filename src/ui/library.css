@@ -20,6 +20,7 @@ body:has(.library-dialog[open]) { overflow: hidden; }
 
 .library-frame {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   grid-template-rows: auto minmax(0, 1fr) auto;
   width: min(100%, 840px);
   height: 100%;
@@ -28,6 +29,7 @@ body:has(.library-dialog[open]) { overflow: hidden; }
 }
 .library-header {
   display: grid;
+  grid-template-columns: minmax(0, 1fr);
   gap: 8px;
   padding: max(10px, env(safe-area-inset-top)) max(12px, env(safe-area-inset-right)) 8px max(12px, env(safe-area-inset-left));
   background: #191b20;

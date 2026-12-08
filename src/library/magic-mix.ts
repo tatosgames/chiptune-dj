@@ -35,6 +35,10 @@ interface Session extends Insertion {
   prelude: Track[];
 }
 
+interface RepairPolicy {
+  allowProtected: boolean;
+}
+
 interface MagicMixHost {
   changed(): void;
   syncQueue(): void;
@@ -58,7 +62,7 @@ export class MagicMix {
   private automatic?: AbortController;
   private upcomingKey = '';
   private readonly failures = new Set<string>();
-  private readonly repairs = new Map<string, Promise<string | undefined>>();
+  private readonly repairs = new Map<string, { policy: RepairPolicy; result: Promise<CollectionTrack | undefined> }>();
   private failedCurrent?: string;
   private message = '';
 
@@ -327,7 +331,7 @@ export class MagicMix {
     }
   }
 
-  private async replace(id: string, signal: AbortSignal, recovering = false): Promise<CollectionTrack | undefined> {
+  private async replace(id: string, signal: AbortSignal, repair?: RepairPolicy): Promise<CollectionTrack | undefined> {
     const position = this.tracks.findIndex((track) => track.id === id);
     if (position < 0) return;
     const anchor = this.tracks[position - 1] ?? this.host.reference();
@@ -338,39 +342,48 @@ export class MagicMix {
     }
     signal.throwIfAborted();
     const index = this.tracks.findIndex((track) => track.id === id);
-    if (index < 0 || (!recovering && (this.protectedIds().has(id) || index <= (this.session?.cursor ?? -1)))) return;
+    if (index < 0 || (!repair?.allowProtected && (this.protectedIds().has(id) || index <= (this.session?.cursor ?? -1)))) return;
     if (!replacement) throw new AppError('NETWORK_FAILED', 'No replacement track is available.');
-    await this.useTracks(this.tracks.map((track, i) => i === index ? replacement : track), recovering);
+    await this.useTracks(this.tracks.map((track, i) => i === index ? replacement : track), !!repair);
     return replacement;
+  }
+
+  private repair(id: string, signal: AbortSignal, allowProtected = false): Promise<CollectionTrack | undefined> {
+    const pending = this.repairs.get(id);
+    if (pending) {
+      if (allowProtected) pending.policy.allowProtected = true;
+      return pending.result;
+    }
+    this.failures.add(id);
+    const policy = { allowProtected };
+    const result = this.replace(id, this.session?.lifetime.signal ?? signal, policy)
+      .finally(() => this.repairs.delete(id));
+    this.repairs.set(id, { policy, result });
+    return result;
   }
 
   private async playbackFailed(id: string, phase: 'preload' | 'play'): Promise<void> {
     if (!this.session || !this.contains(id)) return;
     const session = this.session;
-    let repair = this.repairs.get(id);
-    if (!repair) {
-      this.failures.add(id);
-      if (!this.host.online()) {
-        this.remove(false);
-        this.message = 'Connection lost. Reconnect or download the mix first.';
-        this.host.changed();
-        return;
-      }
-      repair = this.replace(id, session.lifetime.signal, true).catch((error) => {
+    const online = this.host.online();
+    let replacement: CollectionTrack | undefined;
+    if (online) {
+      try {
+        replacement = await this.repair(id, session.lifetime.signal, phase === 'play');
+      } catch (error) {
         if (!session.lifetime.signal.aborted) this.showError(error, 'replaceFailed');
-        return undefined;
-      }).then((track) => track?.id).finally(() => this.repairs.delete(id));
-      this.repairs.set(id, repair);
+      }
     }
-    const replacement = await repair;
     if (this.session !== session) return;
     if (!replacement) {
+      if (online && (!this.contains(id) || (phase === 'preload' && this.protectedIds().has(id)))) return;
       this.remove(false);
-      this.message = 'The next Magic Mix track could not be loaded.';
+      this.message = online ? 'The next Magic Mix track could not be loaded.'
+        : 'Connection lost. Reconnect or download the mix first.';
       this.host.changed();
     }
     if (phase === 'play' && this.player.track?.id === id) {
-      const index = replacement ? this.player.playlist.findIndex((track) => track.id === replacement) : this.player.index + 1;
+      const index = replacement ? this.player.playlist.findIndex((track) => track.id === replacement.id) : this.player.index + 1;
       if (index >= 0 && index < this.player.playlist.length) {
         this.failedCurrent = id;
         void this.player.playIndex(index);
@@ -398,46 +411,55 @@ export class MagicMix {
     const controller = this.batch = new AbortController();
     this.savingOffline = offline;
     this.message = '';
-    const tracks = offline ? this.tracks : this.remaining().slice(0, 8);
-    if (!offline) this.downloads.retain(new Set(tracks.map(({ id }) => id)));
+    const start = offline ? 0 : (this.session?.cursor ?? -1) + 1;
+    const end = offline ? this.tracks.length : Math.min(start + 8, this.tracks.length);
+    if (!offline) this.downloads.retain(new Set(this.tracks.slice(start, end).map(({ id }) => id)));
+    const prepare = (track: CollectionTrack) => offline
+      ? this.downloads.save(track, controller.signal)
+      : this.downloads.preload(track, 'normal', controller.signal);
     this.host.changed();
     try {
-      let next = 0;
-      let incomplete = false;
+      let next = start;
       const run = async () => {
-        while (next < tracks.length && !controller.signal.aborted) {
-          const track = tracks[next++];
-          const prepare = (item: CollectionTrack) => offline
-            ? this.downloads.save(item, controller.signal)
-            : this.downloads.preload(item, 'normal', controller.signal);
+        while (next < end && !controller.signal.aborted) {
+          const index = next++;
+          const track = this.tracks[index];
           try {
             await prepare(track);
+            const replacement = this.tracks[index];
+            if (!controller.signal.aborted && replacement && replacement.id !== track.id) await prepare(replacement);
           } catch (error) {
             if (controller.signal.aborted) return;
             if (!this.host.online() || (error instanceof AppError && error.code === 'STORAGE_FAILED')) throw error;
-            this.failures.add(track.id);
             try {
-              const repair = this.repairs.get(track.id);
-              const repairedId = await repair;
-              const replacement = repair
-                ? this.tracks.find(({ id }) => id === repairedId)
-                : this.protectedIds().has(track.id) || !this.remaining().some(({ id }) => id === track.id)
-                  ? undefined : await this.replace(track.id, controller.signal, true);
-              if (!replacement) throw error;
+              const replacement = this.repairs.get(track.id)?.result ??
+                (!this.protectedIds().has(track.id) && this.remaining().some(({ id }) => id === track.id)
+                  ? this.repair(track.id, controller.signal) : undefined);
+              const nextTrack = await replacement;
+              if (!nextTrack) throw error;
               if (!offline) this.downloads.retain(new Set(this.remaining().slice(0, 8).map(({ id }) => id)));
-              await prepare(replacement);
+              await prepare(nextTrack);
             } catch (failure) {
               if (controller.signal.aborted) return;
               if (!this.host.online() || (failure instanceof AppError && failure.code === 'STORAGE_FAILED')) throw failure;
               reportError(failure, 'library.magicMix.batchTrack');
-              incomplete = true;
             }
           }
         }
       };
       await Promise.all([run(), run()]);
-      if (!controller.signal.aborted) this.message = incomplete ? 'Some tracks are still missing. Try again to continue.'
-        : offline ? 'Mix saved for offline listening.' : 'Upcoming tracks ready.';
+      if (controller.signal.aborted) return;
+      if (offline) {
+        const saved = new Set(this.downloads.offlineIds());
+        this.message = this.tracks.every(({ id }) => saved.has(id))
+          ? 'Mix saved for offline listening.' : 'Some tracks are still missing. Try again to continue.';
+      } else {
+        const upcoming = this.remaining().slice(0, end - start);
+        const ready = new Set(this.downloads.readyIds());
+        const count = upcoming.filter(({ id }) => ready.has(id)).length;
+        this.message = count === upcoming.length ? 'Upcoming tracks ready.'
+          : `${count} of ${upcoming.length} upcoming tracks ready.`;
+      }
     } catch (error) {
       if (!controller.signal.aborted) this.showError(error, offline ? 'download' : 'preload');
     } finally {

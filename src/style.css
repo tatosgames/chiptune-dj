@@ -290,3 +290,21 @@ button:disabled { opacity: 0.35; cursor: default; transform: none; }
 }
 .gate button { font-size: 22px; padding: 0 28px; min-height: 64px; }
 .gate[hidden] { display: none; }
+
+/* Diagnostics overlay (?debug): small, above everything, out of the way of the controls. */
+.debug-overlay {
+  position: fixed;
+  left: 4px;
+  bottom: 4px;
+  z-index: 1000;
+  max-width: calc(100vw - 8px);
+  margin: 0;
+  padding: 4px 6px;
+  border-radius: 6px;
+  background: rgba(0, 0, 0, 0.78);
+  color: #b8f5d9;
+  font: 10px/1.35 ui-monospace, 'SFMono-Regular', Menlo, Consolas, monospace;
+  white-space: pre-wrap;
+  pointer-events: auto;
+  cursor: pointer;
+}

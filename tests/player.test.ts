@@ -129,6 +129,21 @@ describe('Player with Auto DJ', () => {
   beforeEach(() => vi.useFakeTimers());
   afterEach(() => vi.useRealTimers());
 
+  it('does not skip a Magic Mix track that is still loading at a repeated loop boundary', async () => {
+    const mixer = new FakeMixer();
+    const player = new Player(mixer);
+    const pending = deferredTrack();
+    player.setPlaylist([tracks[0], { ...tracks[1], waitAtEnd: true, getData: () => pending.promise },
+      { ...tracks[2], waitAtEnd: true }]);
+    player.setAutoDj(true);
+    await player.playIndex(0);
+    mixer.emit({ type: 'ended', deck: player.active, contextTime: 50 });
+    mixer.emit({ type: 'ended', deck: player.active, contextTime: 55 });
+    pending.resolve(new ArrayBuffer(8));
+    await flush();
+    expect(player.track?.id).toBe('b');
+  });
+
   it('waits for a Magic Mix download at the track boundary and stops when the mix has no successor', async () => {
     const mixer = new FakeMixer();
     const player = new Player(mixer);

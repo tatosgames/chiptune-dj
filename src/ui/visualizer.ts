@@ -29,10 +29,29 @@ interface Glyph {
   pitch: number;
   text: string;
   trail: string[];
+  /** text + trail, the part of a sprite key that does not depend on the frame. */
+  key: string;
   hue: number;
   y: number;
   speed: number;
-  life: number;
+}
+
+/** Drawing cost over the last second, for the diagnostics overlay (?debug). */
+export interface VisualizerStats {
+  fps: number;
+  drawMs: number;
+  maxDrawMs: number;
+  /** 'full': device pixel ratio up to 2 at the display rate; 'light': ratio 1 at 30 fps, after slow frames. */
+  quality: 'full' | 'light';
+  sprites: number;
+}
+
+/** A note glyph drawn once (text and hex trail) and copied with drawImage afterwards. */
+interface Sprite {
+  canvas: HTMLCanvasElement;
+  /** Offset from the glyph's centre to the sprite's top left corner. */
+  dx: number;
+  dy: number;
 }
 
 const NOTE_NAMES = ['C-', 'C#', 'D-', 'D#', 'E-', 'F-', 'F#', 'G-', 'G#', 'A-', 'A#', 'B-'];
@@ -42,6 +61,14 @@ const STRIP_H = 10;
 const AMBER_HUE = 42;
 
 const hex2 = (n: number) => n.toString(16).toUpperCase().padStart(2, '0');
+const FONT = "ui-monospace, 'SFMono-Regular', Menlo, Consolas, monospace";
+/** Sprites kept; a song reuses a few dozen note, instrument and volume combinations. */
+const MAX_SPRITES = 600;
+/** Mean draw time above which the visualizer switches to the light mode, and below which it goes back. */
+const SLOW_DRAW_MS = 6;
+const FAST_DRAW_MS = 2.5;
+/** Redraw interval while nothing plays and nothing moves. */
+const IDLE_FRAME_MS = 250;
 
 export class Visualizer {
   private queue: RowEvent[] = [];
@@ -56,6 +83,19 @@ export class Visualizer {
   private ctx2d: CanvasRenderingContext2D | null;
   private timeline = document.createElement('div');
   private scrub: Scrub | null = null;
+  private sprites = new Map<string, Sprite>();
+  private quality: VisualizerStats['quality'] = 'full';
+  private lastDraw = 0;
+  private window = { start: 0, frames: 0, drawMs: 0, maxDrawMs: 0 };
+  /** Recent mean draw time, for switching quality. */
+  private drawAvg = 0;
+  /**
+   * Canvas size in CSS pixels, from a ResizeObserver: reading clientWidth in every frame forced a layout of the whole
+   * page, because the channel strips change the DOM many times a second (about 1 ms a frame on a desktop).
+   */
+  private cssSize = { w: 0, h: 0 };
+  /** Updated once a second. */
+  stats: VisualizerStats = { fps: 0, drawMs: 0, maxDrawMs: 0, quality: 'full', sprites: 0 };
 
   constructor(
     private canvas: HTMLCanvasElement,
@@ -63,6 +103,11 @@ export class Visualizer {
     private player: Player,
   ) {
     this.ctx2d = canvas.getContext('2d');
+    this.cssSize = { w: canvas.clientWidth, h: canvas.clientHeight };
+    new ResizeObserver((entries) => {
+      const box = entries[entries.length - 1].contentRect;
+      this.cssSize = { w: box.width, h: box.height };
+    }).observe(canvas);
     // A 2D context can be dropped by the GPU process; re-acquire it and keep drawing.
     canvas.addEventListener('contextlost', (e) => e.preventDefault());
     canvas.addEventListener('contextrestored', () => (this.ctx2d = canvas.getContext('2d')));
@@ -188,20 +233,23 @@ export class Visualizer {
     }
     const rate = rowsPerSecond(ev.bpm, ev.speed) / (ev.tempoFactor || 1);
     const beatSeconds = rate > 0 ? 4 / rate : 0.5;
-    for (let i = 0; i < ev.notes.length; i += 4) {
-      const [ch, note, ins, vol] = ev.notes.slice(i, i + 4);
+    const notes = ev.notes;
+    for (let i = 0; i < notes.length; i += 4) {
+      const ch = notes[i], note = notes[i + 1], ins = notes[i + 2], vol = notes[i + 3];
       if (isActive) this.laneFlash[ch] = Math.max(this.laneFlash[ch] ?? 0, Math.min(1, vol / 64 + 0.25));
+      const text = `${NOTE_NAMES[note % 12]}${Math.floor(note / 12)}`;
+      const trail = [hex2(ins), hex2(Math.min(255, vol))];
       this.glyphs.push({
         deck: ev.deck,
         lane: ch,
         lanes: ev.channels,
         pitch: Math.min(1, Math.max(0, (note - 24) / 72)),
-        text: `${NOTE_NAMES[note % 12]}${Math.floor(note / 12)}`,
-        trail: [hex2(ins), hex2(Math.min(255, vol))],
+        text,
+        trail,
+        key: `${text}|${trail[0]}|${trail[1]}`,
         hue: isActive ? (ins * 67 + 150) % 360 : AMBER_HUE,
         y: 0,
         speed: 1 / (FALL_BEATS * beatSeconds),
-        life: 1,
       });
     }
     if (this.glyphs.length > MAX_GLYPHS) this.glyphs.splice(0, this.glyphs.length - MAX_GLYPHS);
@@ -209,21 +257,90 @@ export class Visualizer {
 
   private frame(now: number) {
     if (!this.running) return;
-    const dt = Math.min(0.1, (now - this.lastFrame) / 1000);
-    this.lastFrame = now;
+    requestAnimationFrame((t) => this.frame(t));
     const heard = this.heardTime();
     while (this.queue.length && this.queue[0].contextTime <= heard) this.consume(this.queue.shift()!);
     if (this.queue.length > 400) this.queue.splice(0, this.queue.length - 400);
+    // Light mode draws every other display frame (30 fps on a 60 Hz screen); an idle view a few times a second.
+    const idle = !this.mixer.state[0].playing && !this.mixer.state[1].playing && !this.glyphs.length && this.pulse[0] + this.pulse[1] < 0.01;
+    const interval = idle ? IDLE_FRAME_MS : this.quality === 'light' ? 1000 / 30 - 4 : 0;
+    if (now - this.lastDraw < interval) return;
+    this.lastDraw = now;
+    const dt = Math.min(0.1, (now - this.lastFrame) / 1000);
+    this.lastFrame = now;
+    const start = performance.now();
     this.draw(dt);
-    requestAnimationFrame((t) => this.frame(t));
+    this.measure(now, performance.now() - start, idle);
+  }
+
+  /** Keeps the stats for the overlay and switches quality when drawing gets slow (with hysteresis). */
+  private measure(now: number, ms: number, idle: boolean) {
+    const w = this.window;
+    if (!w.start) w.start = now;
+    w.frames++;
+    w.drawMs += ms;
+    w.maxDrawMs = Math.max(w.maxDrawMs, ms);
+    if (!idle) this.drawAvg = this.drawAvg * 0.95 + ms * 0.05;
+    if (this.quality === 'full' && this.drawAvg > SLOW_DRAW_MS) this.setQuality('light');
+    else if (this.quality === 'light' && this.drawAvg < FAST_DRAW_MS) this.setQuality('full');
+    if (now - w.start < 1000) return;
+    this.stats = {
+      fps: Math.round(w.frames * 1000 / (now - w.start)),
+      drawMs: w.drawMs / w.frames,
+      maxDrawMs: w.maxDrawMs,
+      quality: this.quality,
+      sprites: this.sprites.size,
+    };
+    this.window = { start: now, frames: 0, drawMs: 0, maxDrawMs: 0 };
+  }
+
+  private setQuality(quality: VisualizerStats['quality']) {
+    this.quality = quality;
+    // Sprites are drawn at the pixel ratio; the cost estimate starts again at the new size.
+    this.sprites.clear();
+    this.drawAvg = quality === 'light' ? (SLOW_DRAW_MS + FAST_DRAW_MS) / 2 : 0;
+  }
+
+  /** A glyph's text and trail at full opacity, cached; the caller fades it with globalAlpha. */
+  private sprite(gl: Glyph, size: number, sat: number, light: number, mainAlpha: number): Sprite {
+    const key = `${gl.key}|${gl.hue}|${sat}|${light}|${mainAlpha}|${size}`;
+    let sp = this.sprites.get(key);
+    if (sp) {
+      // Most recently used last, so the oldest is the first to go.
+      this.sprites.delete(key);
+      this.sprites.set(key, sp);
+      return sp;
+    }
+    const trailSize = Math.round(size * 0.7);
+    const top = (0.35 + gl.trail.length * 0.75) * size + trailSize / 2 + 2;
+    const width = Math.ceil(size * 2.4);
+    const canvas = document.createElement('canvas');
+    canvas.width = width;
+    canvas.height = Math.ceil(top + size / 2 + 4);
+    const g = canvas.getContext('2d')!;
+    const cx = width / 2;
+    g.textAlign = 'center';
+    g.textBaseline = 'middle';
+    g.font = `400 ${trailSize}px ${FONT}`;
+    for (let k = gl.trail.length; k >= 1; k--) {
+      g.fillStyle = `hsla(${gl.hue}, ${sat}%, 60%, ${0.3 - k * 0.1})`;
+      g.fillText(gl.trail[k - 1], cx, top - (0.35 + k * 0.75) * size);
+    }
+    g.font = `700 ${Math.round(size)}px ${FONT}`;
+    g.fillStyle = `hsla(${gl.hue}, ${sat}%, ${light}%, ${mainAlpha})`;
+    g.fillText(gl.text, cx, top);
+    sp = { canvas, dx: -cx, dy: -top };
+    this.sprites.set(key, sp);
+    if (this.sprites.size > MAX_SPRITES) this.sprites.delete(this.sprites.keys().next().value!);
+    return sp;
   }
 
   private draw(dt: number) {
     const c = this.canvas;
     const g = this.ctx2d;
-    const dpr = Math.min(2, window.devicePixelRatio || 1);
-    const w = Math.round(c.clientWidth * dpr);
-    const h = Math.round(c.clientHeight * dpr);
+    const dpr = this.quality === 'light' ? 1 : Math.min(2, window.devicePixelRatio || 1);
+    const w = Math.round(this.cssSize.w * dpr);
+    const h = Math.round(this.cssSize.h * dpr);
     if (!g || w === 0 || h === 0) return;
     if (c.width !== w || c.height !== h) {
       c.width = w;
@@ -273,42 +390,36 @@ export class Visualizer {
     g.strokeStyle = `hsla(${this.pulseHue[active]}, 80%, 70%, 0.35)`;
     g.lineWidth = 1.5 * dpr;
     g.beginPath();
-    for (let i = 0; i < this.scope.length; i++) {
-      const x = (i / (this.scope.length - 1)) * w;
-      const y = rainH / 2 - this.scope[i] * (rainH / 2) * 0.85;
+    // At most one point every two CSS pixels: more is invisible and costs path work.
+    const scope = this.scope;
+    const step = Math.max(1, Math.floor(scope.length / Math.max(16, w / (2 * dpr))));
+    for (let i = 0; i < scope.length; i += step) {
+      const x = (i / (scope.length - 1)) * w;
+      const y = rainH / 2 - scope[i] * (rainH / 2) * 0.85;
       if (i === 0) g.moveTo(x, y);
       else g.lineTo(x, y);
     }
     g.stroke();
 
     // Falling notes with a hex trail.
-    const size = Math.max(9 * dpr, Math.min(16 * dpr, laneW * 0.3));
-    g.textAlign = 'center';
-    g.textBaseline = 'middle';
-    const alive: Glyph[] = [];
+    // Rounded so that a lane width change of a pixel does not make new sprites.
+    const size = Math.round(Math.max(9 * dpr, Math.min(16 * dpr, laneW * 0.3)));
+    let alive = 0;
     for (const gl of this.glyphs) {
       gl.y += gl.speed * dt;
       if (gl.y > 1.05) continue;
-      alive.push(gl);
+      this.glyphs[alive++] = gl;
       const gLaneW = w / Math.max(1, gl.lanes);
       const x = gl.lane * gLaneW + gLaneW * (0.2 + 0.6 * gl.pitch);
       const y = gl.y * rainH;
       const isMuted = gl.deck === active && muted(gl.lane);
-      const fade = 1 - gl.y * 0.75;
-      const sat = isMuted ? 0 : 85;
-      const alpha = isMuted ? 0.25 : 1;
       const incoming = gl.deck !== active;
-      const s = incoming ? size * 0.85 : size;
-      g.font = `400 ${Math.round(s * 0.7)}px ui-monospace, 'SFMono-Regular', Menlo, Consolas, monospace`;
-      for (let k = gl.trail.length; k >= 1; k--) {
-        g.fillStyle = `hsla(${gl.hue}, ${sat}%, 60%, ${alpha * fade * (0.3 - k * 0.1)})`;
-        g.fillText(gl.trail[k - 1], x, y - (0.35 + k * 0.75) * s);
-      }
-      g.font = `700 ${Math.round(s)}px ui-monospace, 'SFMono-Regular', Menlo, Consolas, monospace`;
-      g.fillStyle = `hsla(${gl.hue}, ${sat}%, ${isMuted ? 60 : 72}%, ${alpha * fade * (incoming ? 0.85 : 1)})`;
-      g.fillText(gl.text, x, y);
+      const sp = this.sprite(gl, incoming ? Math.round(size * 0.85) : size, isMuted ? 0 : 85, isMuted ? 60 : 72, incoming ? 0.85 : 1);
+      g.globalAlpha = (isMuted ? 0.25 : 1) * (1 - gl.y * 0.75);
+      g.drawImage(sp.canvas, Math.round(x + sp.dx), Math.round(y + sp.dy));
     }
-    this.glyphs = alive;
+    g.globalAlpha = 1;
+    this.glyphs.length = alive;
 
     this.drawOrders(g, w, h, stripH, dpr, view.autoDj);
   }

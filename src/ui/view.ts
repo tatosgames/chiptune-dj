@@ -90,6 +90,7 @@ export class View {
   private transitionMenu = el('div', 'transition-menu');
   private shownTransition: TransitionMode | null = null;
   private visual = el('canvas', 'visual');
+  readonly visualizer: Visualizer;
   private playBtn = iconButton('play', 'play', 'Play');
   private autoBtn = iconButton('autodj', 'autoDj', 'Auto DJ', true);
   private normalizeBtn = iconButton('normalize', 'volumeMatch', 'Volume matching');
@@ -124,7 +125,7 @@ export class View {
       this.lastError = '';
       this.update();
     });
-    new Visualizer(this.visual, mixer, player);
+    this.visualizer = new Visualizer(this.visual, mixer, player);
   }
 
   setTracks(tracks: Track[]): void {

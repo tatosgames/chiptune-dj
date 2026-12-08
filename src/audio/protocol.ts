@@ -34,6 +34,8 @@ export type MixerCommand =
   | { type: 'adopt'; deck: DeckId; id: number; image: EngineImage; whileIdle?: boolean }
   /** SoundFont (SF2/SF3/DLS) used by every MIDI deck loaded afterwards. */
   | { type: 'soundfont'; deck: DeckId; data: ArrayBuffer }
+  /** Diagnostics (?debug): the worklet times its own process() calls and reports them once a second as `perf`. */
+  | { type: 'perf'; deck: DeckId; on: boolean }
   /** Starts the deck. With `syncTo`, it starts exactly when that deck crosses the next `quantize` boundary. */
   | {
     type: 'play'; deck: DeckId; syncTo?: DeckId; quantize?: Quantize; matchTempo?: boolean;
@@ -95,4 +97,10 @@ export type MixerEvent =
   /** A deck that waited for a sync boundary actually started. */
   | { type: 'started'; deck: DeckId; contextTime: number; tempoFactor?: number }
   /** The song reached its end and wrapped to its restart position. */
-  | { type: 'ended'; deck: DeckId; contextTime: number };
+  | { type: 'ended'; deck: DeckId; contextTime: number }
+  /**
+   * Cost of the audio thread over the last second, reported while diagnostics are on. Times in milliseconds;
+   * `budgetMs` is one render quantum of audio. `precise` is false when the worklet only has a millisecond clock, so
+   * the mean is an estimate and `maxMs` is rounded to whole milliseconds.
+   */
+  | { type: 'perf'; quanta: number; meanMs: number; maxMs: number; over: number; budgetMs: number; precise: boolean };

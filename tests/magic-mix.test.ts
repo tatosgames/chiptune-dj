@@ -60,7 +60,7 @@ function setup() {
     state.index = state.playlist.findIndex((track) => track.id === id);
     mix.trackChanged();
   };
-  return { mix, state, downloads, save, play, online };
+  return { mix, state, downloads, archive, save, play, online };
 }
 
 describe('Magic Mix queue', () => {
@@ -132,6 +132,62 @@ describe('Magic Mix queue', () => {
     expect(tracks[0].id).not.toBe(remote(0).id);
     expect(tracks.slice(1).map(({ id }) => id)).toEqual(Array.from({ length: 63 }, (_, i) => remote(i + 1).id));
     expect(state.track.id).toBe(tracks[0].id);
+  });
+
+  it('shares one repair when playback and an offline download fail on the same slot', async () => {
+    const { mix, state, downloads, archive } = setup();
+    const tracks = Array.from({ length: 64 }, (_, i) => remote(i));
+    await mix.restore(tracks);
+    mix.action('play');
+    let finish!: (tracks: CollectionTrack[]) => void;
+    archive.sampleMagicMix.mockImplementation(() => new Promise((resolve) => { finish = resolve; }));
+    downloads.save.mockRejectedValueOnce(new Error('Missing audio'));
+    mix.action('download');
+    await vi.waitFor(() => expect(archive.sampleMagicMix).toHaveBeenCalledOnce());
+    state.playlist[2].onLoadError?.('preload');
+    expect(archive.sampleMagicMix).toHaveBeenCalledOnce();
+    finish([remote(64)]);
+    await vi.waitFor(() => expect(mix.view().downloading).toBe(false));
+    expect(mix.view()).toMatchObject({ active: true, tracks: [remote(64), ...tracks.slice(1)] });
+    expect(downloads.save).toHaveBeenCalledWith(remote(64), expect.any(AbortSignal));
+  });
+
+  it('continues with the ordinary successor when the next Magic Mix file is missing offline', async () => {
+    const { mix, state, online } = setup();
+    await mix.restore(Array.from({ length: 64 }, (_, i) => remote(i)));
+    mix.action('play');
+    online.mockReturnValue(false);
+    state.index = 2;
+    state.track.onLoadError?.('play');
+    await vi.waitFor(() => expect(state.track.id).toBe('next'));
+    expect(mix.view()).toMatchObject({ active: false, message: expect.stringContaining('Connection lost') });
+    expect(state.autoDj).toBe(false);
+  });
+
+  it('keeps a track that starts playing while its download replacement is being looked up', async () => {
+    const { mix, downloads, archive, play } = setup();
+    const tracks = Array.from({ length: 64 }, (_, i) => remote(i));
+    await mix.restore(tracks);
+    mix.action('play');
+    let finish!: (tracks: CollectionTrack[]) => void;
+    archive.sampleMagicMix.mockImplementation(() => new Promise((resolve) => { finish = resolve; }));
+    downloads.save.mockRejectedValueOnce(new Error('Missing audio'));
+    mix.action('download');
+    await vi.waitFor(() => expect(archive.sampleMagicMix).toHaveBeenCalledOnce());
+    play(tracks[0].id);
+    finish([remote(64)]);
+    await vi.waitFor(() => expect(mix.view().downloading).toBe(false));
+    expect(mix.view()).toMatchObject({ active: true, playingId: tracks[0].id, tracks });
+  });
+
+  it('reports the number of upcoming tracks that fit in the preload buffer', async () => {
+    const { mix, downloads } = setup();
+    const tracks = Array.from({ length: 64 }, (_, i) => remote(i));
+    await mix.restore(tracks);
+    downloads.readyIds.mockReturnValue(tracks.slice(0, 5).map(({ id }) => id));
+    mix.action('preload');
+    await vi.waitFor(() => expect(mix.view().downloading).toBe(false));
+    expect(mix.view().message).toBe('5 of 8 upcoming tracks ready.');
   });
 
   it('plays a saved mix offline and respects a user change to Auto DJ', async () => {

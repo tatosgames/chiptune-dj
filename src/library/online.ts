@@ -40,9 +40,9 @@ export class OnlineLibrary {
   async search(query: string, signal?: AbortSignal): Promise<{ items: CollectionTrack[]; total: number }> {
     const url = this.url('search', 'q', query);
     const response = await fetch(url, { signal });
+    checkRateLimit(response);
     if (!response.ok) {
-      throw new AppError('NETWORK_FAILED', response.status === 429
-        ? 'Too many requests; try again shortly' : 'Chiptune.app search is not available', { details: { url, status: response.status } });
+      throw new AppError('NETWORK_FAILED', 'Chiptune.app search is not available', { details: { url, status: response.status } });
     }
     const data = await response.json() as { items: SearchItem[]; total: number };
     const items = new Map<string, CollectionTrack>();
@@ -125,8 +125,9 @@ export class OnlineLibrary {
           }
           if (response.status === 404) return undefined;
           if (!response.ok) {
-            throw new AppError('NETWORK_FAILED', response.status === 429 ? 'Too many requests; try again shortly'
-              : 'A file this track needs is not available', { details: { path, status: response.status } });
+            throw new AppError('NETWORK_FAILED', 'A file this track needs is not available', {
+              details: { path, status: response.status },
+            });
           }
           return response.arrayBuffer();
         });

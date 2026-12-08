@@ -6,6 +6,7 @@ import { ConsoleEngine } from '../src/audio/console-engine';
 import { consoleDecoder, consoleFormat } from '../src/audio/console-format';
 import type { DeckEngine } from '../src/audio/deck-engine';
 import { isMidi } from '../src/formats/registry';
+import { convertForPlayback } from '../src/formats/convert';
 import { MidiEngine } from '../src/audio/midi-engine';
 import { XmpEngine } from '../src/audio/xmp-engine';
 import { supportedFormat } from '../src/library/library';
@@ -48,7 +49,7 @@ function hasAudibleOutput(engine: Pick<DeckEngine, 'render'>): boolean {
 describe('bundled console catalog', () => {
   const consoleTracks = tracks.filter(({ file }) => consoleDecoder(file.split('.').at(-1)!));
   it('offers every catalog format for playback', () => {
-    expect(consoleTracks).toHaveLength(117);
+    expect(consoleTracks).toHaveLength(133);
     expect(tracks.filter(({ file }) => !supportedFormat(file.split('.').at(-1)!.toUpperCase()))).toEqual([]);
   });
 
@@ -111,7 +112,8 @@ describe('bundled MIDI and tracker catalog', () => {
   const tracksForExistingEngines = tracks.filter(({ file }) => !consoleDecoder(file.split('.').at(-1)!));
 
   it.each(tracksForExistingEngines)('produces audible PCM from $file', async ({ file }) => {
-    const bytes = readTrack(file);
+    // Formats played by another engine (Doom MUS as MIDI) are converted first, as the mixer does.
+    const bytes = convertForPlayback(readTrack(file), file.split('.').at(-1)!.toUpperCase());
     const engine: DeckEngine = isMidi(bytes) ? new MidiEngine(() => bank) : await XmpEngine.create(trackerModule);
     try {
       engine.load(bytes, 48_000);

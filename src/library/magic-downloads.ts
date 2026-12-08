@@ -137,6 +137,11 @@ export class MagicDownloads {
   private async request(track: CollectionTrack, priority: Priority, signal?: AbortSignal, keepReady = true): Promise<MagicAudio> {
     signal?.throwIfAborted();
     const key = keyOf(track);
+    if (!this.ready.has(key) && (!this.offlineHydration || this.stored(track, key))) {
+      const stored = await this.readStored(track, key, priority === 'high' ? 'high' : 'low');
+      signal?.throwIfAborted();
+      if (stored) return stored;
+    }
     const cached = this.ready.get(key);
     if (cached) {
       this.ready.delete(key);
@@ -179,7 +184,7 @@ export class MagicDownloads {
   private async run(key: string, job: Preparation): Promise<void> {
     try {
       const priority = [...job.waiters].some((waiter) => waiter.priority === 'high') ? 'high' : 'low';
-      const audio = await this.load(job, key, priority);
+      const audio = await this.load(job, priority);
       if ([...job.waiters].some(({ keepReady }) => keepReady)) this.remember(key, job.track.id, audio);
       for (const waiter of job.waiters) waiter.resolve(audio);
     } catch (error) {
@@ -193,8 +198,7 @@ export class MagicDownloads {
     }
   }
 
-  private async load(job: Preparation, key: string, priority: RequestPriority): Promise<MagicAudio> {
-    const { track } = job;
+  private async readStored(track: CollectionTrack, key: string, priority: RequestPriority): Promise<MagicAudio | undefined> {
     try {
       await this.offlineHydration;
       if (this.offline.has(key) || !this.offlineHydration) {
@@ -207,6 +211,15 @@ export class MagicDownloads {
         throw new AppError('STORAGE_FAILED', 'This saved Magic Mix track could not be loaded', { cause: error });
       }
     }
+    const local = this.local(track.id);
+    if (local?.source === 'local' && local.playable) {
+      const [data, companions] = await Promise.all([local.getData(priority), local.getCompanions?.(priority)]);
+      return { data, companions };
+    }
+  }
+
+  private async load(job: Preparation, priority: RequestPriority): Promise<MagicAudio> {
+    const { track } = job;
     const local = this.local(track.id);
     if (local?.playable) {
       const [data, companions] = await Promise.all([local.getData(priority), local.getCompanions?.(priority)]);

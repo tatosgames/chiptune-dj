@@ -9,6 +9,7 @@ import { AppError } from './errors';
 import { installGlobalErrorHandlers, reportError } from './error-center';
 import { Updater } from './update/updater';
 import { mountUpdateUi } from './ui/update-ui';
+import { mountDebugOverlay } from './ui/debug-overlay';
 
 installGlobalErrorHandlers();
 console.info(`[Chiptune DJ] build ${__BUILD_ID__} (${__BUILD_TIME__})`);
@@ -40,6 +41,9 @@ const view = new View(app, player, mixer, {
   onClearQueue: () => collection.clearQueue(),
   onOpenLibrary: (opener) => collection.open(opener),
 });
+
+// ?debug also shows the performance diagnostics overlay (src/ui/debug-overlay.ts).
+if (new URLSearchParams(location.search).has('debug')) mountDebugOverlay(mixer, view.visualizer);
 
 let shownPlaylist = player.playlist;
 player.onChange(() => {

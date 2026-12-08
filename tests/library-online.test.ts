@@ -51,6 +51,15 @@ describe('online ticket renewal', () => {
     expect(request).toHaveBeenCalledOnce();
   });
 
+  it('retains Retry-After when a download falls back from an exact lookup to search', async () => {
+    request.mockResolvedValueOnce(new Response(null, { status: 404 }))
+      .mockResolvedValueOnce(new Response(null, { status: 429, headers: { 'Retry-After': '20' } }));
+    await expect(new OnlineLibrary().download(saved)).rejects.toMatchObject({
+      code: 'NETWORK_FAILED', details: { status: 429, retryAfterMs: 20000 },
+    });
+    expect(request.mock.calls.map(([url]) => new URL(url).pathname)).toEqual(['/api/track', '/api/search']);
+  });
+
   it('shares concurrent and recent downloads while giving the audio worklet its own buffer', async () => {
     request.mockResolvedValueOnce(new Response('midi'));
     const library = new OnlineLibrary();

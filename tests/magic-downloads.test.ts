@@ -24,6 +24,36 @@ function deferred<T>() {
 }
 
 describe('Magic Mix audio downloads', () => {
+  it('reads an offline track while both network slots wait on Retry-After', async () => {
+    vi.useFakeTimers();
+    try {
+      const disk = storage();
+      const [saved, first, second] = ['saved', 'first', 'second'].map(track);
+      await disk.saveMagicAudio(JSON.stringify([saved.id, saved.ext]), { data: new ArrayBuffer(4) });
+      const source = {
+        download: vi.fn(async () => { throw new AppError('NETWORK_FAILED', 'Too many requests', {
+          details: { status: 429, retryAfterMs: 60_000 },
+        }); }),
+        companions: vi.fn(async () => ({})),
+      };
+      const downloads = new MagicDownloads(disk, source, () => undefined, () => {});
+      await downloads.setTracks([saved, first, second]);
+      const cancel = new AbortController();
+      const cancelled = [first, second].map((song) => downloads.save(song, cancel.signal).catch(() => undefined));
+      await vi.advanceTimersByTimeAsync(0);
+      expect(downloads.waitingForRateLimit()).toBe(true);
+      let prepared = false;
+      const playback = downloads.prepare(saved, 'high').then(() => { prepared = true; });
+      await vi.advanceTimersByTimeAsync(0);
+      const readyBeforeRetry = prepared;
+      cancel.abort();
+      await Promise.all([...cancelled, playback]);
+      expect(readyBeforeRetry).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('pauses requests during Retry-After and then tries the same song again', async () => {
     vi.useFakeTimers();
     try {
