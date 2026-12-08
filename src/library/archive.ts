@@ -49,7 +49,6 @@ export interface ArchivePage {
 export interface ArchiveFilters {
   query: string;
   format: string;
-  playable: boolean;
 }
 
 const PAGE_SIZE = 48;
@@ -203,9 +202,9 @@ export class LibraryArchive {
   async search(filters: ArchiveFilters, page: number, online: boolean, signal: AbortSignal): Promise<ArchivePage> {
     const { snapshot, chunkSize, counts, search } = await this.loadManifest(signal);
     if (!search) throw new AppError('NETWORK_FAILED', 'Search is unavailable for this catalog version');
-    const key = JSON.stringify([filters.query, filters.format, filters.playable, online]);
+    const key = JSON.stringify([filters.query, filters.format]);
     const { positions, alternatives } = this.lastSearch?.key === key ? this.lastSearch.matches
-      : await this.searchMatches(snapshot, search, filters, online, signal);
+      : await this.searchMatches(snapshot, search, filters, signal);
     signal.throwIfAborted();
     this.lastSearch = { key, matches: { positions, alternatives } };
     const pages = Math.max(1, Math.ceil(positions.length / PAGE_SIZE));
@@ -238,7 +237,7 @@ export class LibraryArchive {
   }
 
   private async searchMatches(snapshot: string, search: NonNullable<ArchiveManifest['search']>,
-    filters: ArchiveFilters, online: boolean, signal: AbortSignal): Promise<ArchiveMatches> {
+    filters: ArchiveFilters, signal: AbortSignal): Promise<ArchiveMatches> {
     const words = archiveWords(filters.query);
     const lastWord = words.at(-1);
     const prefix = search.ranked && !/\s$/u.test(filters.query) && lastWord &&
@@ -248,34 +247,24 @@ export class LibraryArchive {
     const keys = terms.map((term) => `t:${term}`);
     const emptyQuery = !!filters.query.trim() && !terms.length;
     if (filters.format) keys.push(`f:${filters.format.toLowerCase()}`);
-    if (filters.playable) keys.push('p:yes');
     const bucketIds = [...new Set(keys.map(archiveBucket))];
     const existing = new Set(search.buckets);
     let positions: number[] = [];
-    if (keys.length && !emptyQuery && (!filters.playable || online) && bucketIds.every((id) => existing.has(id))) {
+    if (keys.length && !emptyQuery && bucketIds.every((id) => existing.has(id))) {
       const postings = await Promise.all(bucketIds.map(async (id) => [
         id, await this.read<Record<string, number[] | string>>(`${snapshot}/search-${id}.json`, signal),
       ] as const));
       const buckets = new Map(postings);
       const postingsFor = (key: string) => buckets.get(archiveBucket(key))?.[key];
-      const playable = filters.playable ? postingsFor('p:yes') : undefined;
-      const bits = typeof playable === 'string' ? atob(playable) : undefined;
       const listFor = (key: string) => {
         const values = postingsFor(key);
         return typeof values === 'string' ? readPostings(values) : values ?? [];
       };
-      const [shortest, ...others] = keys.filter((key) => key !== 'p:yes' || !bits)
-        .map((key) => prefix && key === `t:${prefix}`
+      const [shortest, ...others] = keys.map((key) => prefix && key === `t:${prefix}`
           ? mergePositions(listFor(key), listFor(`x:${prefix}`)) : listFor(key))
         .sort((a, b) => a.length - b.length);
-      if (shortest) {
-        positions = !others.length && !bits ? shortest : shortest.filter((position) =>
-          (!bits || bitIsSet(bits, position)) && others.every((list) => containsPosition(list, position)));
-      } else if (bits) {
-        for (let position = 0; position < bits.length * 8; position++) {
-          if (bitIsSet(bits, position)) positions.push(position);
-        }
-      }
+      positions = !others.length ? shortest : shortest.filter((position) =>
+        others.every((list) => containsPosition(list, position)));
       if (search.titleOrder && positions.length > 1) {
         const order = await this.readTitleRanks(snapshot, signal);
         positions = positions.slice().sort((a, b) => order[a] - order[b]);

@@ -138,7 +138,7 @@ describe('published library archive', () => {
     const folder = await archive.browse(0, 0, true, signal);
     expect(folder.tracks.map(({ name }) => name)).toEqual(['Zebra', 'Demo — BGM #02', '99 Luftballons']);
     expect(paths()).not.toContain('title-order-v1.json');
-    const filters = { query: '', format: 'minigsf', playable: false };
+    const filters = { query: '', format: 'minigsf' };
     const first = await archive.search(filters, 0, true, signal);
     const last = await archive.search(filters, 1, true, signal);
     expect(first.tracks.slice(0, 3).map(({ name }) => name)).toEqual(['99 Luftballons', 'Alpha 1', 'Alpha 2']);
@@ -170,7 +170,7 @@ describe('published library archive', () => {
         { ...track, name: 'Green Hills', path: 'Tracker/Green Hills.xm' },
       ],
     });
-    const filters = { query: 'green hil', format: '', playable: false };
+    const filters = { query: 'green hil', format: '' };
     const result = await archive.search(filters, 0, true, signal);
     expect(result.tracks.map(({ id }) => id)).toEqual(['chiptune:song', 'chiptune:folder']);
     expect(result).toMatchObject({
@@ -180,7 +180,7 @@ describe('published library archive', () => {
     await expect(archive.search({ ...filters, query: 'green hil ' }, 0, true, signal)).resolves.toMatchObject({ matches: 0 });
   });
 
-  it('intersects exact-word, format and playable postings before loading track metadata', async () => {
+  it('intersects exact-word and format postings without dropping matches missing from the legacy playable index', async () => {
     const indexes: Record<string, Record<string, number[] | string>> = {};
     const playable = Buffer.alloc(65);
     playable[32] = playable[64] = 2; // Entries 257 and 513.
@@ -190,21 +190,28 @@ describe('published library archive', () => {
     })) {
       (indexes[`search-${archiveBucket(key)}.json`] ??= {})[key] = postings;
     }
-    const pageEntries = [null, { ...track, path: 'Tracker/Démo/Intro.xm' }];
+    const beforePlayable = { ...track, id: 'legacy', path: 'Tracker/Démo/Intro alias.xm' };
+    const current = { ...track, path: 'Tracker/Démo/Intro.xm' };
     const { archive, paths, signal } = setup({
       'manifest.json': { ...manifest, search: {
         formats: ['xm'], buckets: Object.keys(indexes).map((name) => Number(name.slice(7, -5))),
       } },
-      ...indexes, 'entries-1.json': pageEntries,
+      ...indexes, 'entries-0.json': [null, beforePlayable], 'entries-1.json': [null, current],
     });
-    const filters = { query: 'Démo intro', format: 'XM', playable: true };
+    const filters = { query: 'Démo intro', format: 'XM' };
     const result = await archive.search(filters, 0, true, signal);
     expect(result).toMatchObject({
-      matches: 1, total: 60, formats: ['xm'],
-      tracks: [{ id: 'chiptune:song', playable: true, description: 'Tracker/Démo/Intro.xm' }],
+      matches: 2, total: 60, formats: ['xm'],
+      tracks: [
+        { id: 'chiptune:legacy', playable: true, description: beforePlayable.path },
+        { id: 'chiptune:song', playable: true, description: current.path },
+      ],
     });
-    expect(paths().filter((path) => path.startsWith('entries-'))).toEqual(['entries-1.json']);
-    await expect(archive.search(filters, 0, false, signal)).resolves.toMatchObject({ matches: 0 });
+    expect(paths().filter((path) => path.startsWith('entries-'))).toEqual(['entries-0.json', 'entries-1.json']);
+    expect(paths()).not.toContain(`search-${archiveBucket('p:yes')}.json`);
+    const offline = await archive.search(filters, 0, false, signal);
+    expect(offline.matches).toBe(2);
+    expect(offline.tracks.every((item) => !item.playable)).toBe(true);
   });
 
   it('browses path aliases and loads only the chunks intersecting a page', async () => {

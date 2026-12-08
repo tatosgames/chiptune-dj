@@ -175,7 +175,6 @@ export class LibraryView {
   private readonly message = el('p', 'library-message');
   private readonly results = el('ul', 'library-results');
   private readonly archiveNav = el('div', 'library-archive-nav');
-  private readonly archivePlayable = button('Playable', 'library-filter-action library-platform library-playable');
   private readonly archiveUp = button('Parent folder', 'library-text-action', 'patternBack');
   private readonly archivePath = el('div', 'library-archive-path');
   private readonly archivePrevious = button('Previous page', 'library-text-action', 'patternBack');
@@ -216,7 +215,7 @@ export class LibraryView {
   private archiveSearchPosition: ArchivePosition = { page: 0, scroll: 0 };
   private archiveQuery = '';
   private archiveSearchTimer?: ReturnType<typeof setTimeout>;
-  private archiveApplied: ArchiveFilters = { query: '', format: '', playable: false };
+  private archiveApplied: ArchiveFilters = { query: '', format: '' };
   private archiveScrollTarget?: number;
   private archiveFormats: string[] = [];
   private archivePathKey = '';
@@ -284,8 +283,7 @@ export class LibraryView {
       if (this.matching) this.platforms.scrollLeft = 0;
       this.refreshResults();
     };
-    this.archivePlayable.prepend(icon('play'));
-    this.filters.append(this.platforms, this.match, this.archivePlayable);
+    this.filters.append(this.platforms, this.match);
     const headingActions = el('div', 'library-heading-actions');
     const importLocal = button('Add files', 'library-heading-icon', 'add');
     importLocal.title = 'Add files';
@@ -316,8 +314,6 @@ export class LibraryView {
     this.favoritesActions.append(this.favoritesMenuButton, this.favoritesMenu, favoritesInput);
     headingActions.append(this.localActions, this.favoritesActions);
     heading.append(headingActions);
-    this.archivePlayable.setAttribute('aria-label', 'Playable only');
-    this.archivePlayable.onclick = () => this.applyArchiveFilters({ playable: !this.archiveApplied.playable });
     header.append(heading, tabs, this.form, this.filters);
 
     this.archiveUp.onclick = () => {
@@ -496,7 +492,7 @@ export class LibraryView {
   }
 
   private get archiveIsFiltered(): boolean {
-    return !!(this.archiveApplied.query || this.archiveApplied.format || this.archiveApplied.playable);
+    return !!(this.archiveApplied.query || this.archiveApplied.format);
   }
 
   private get archivePosition(): ArchivePosition {
@@ -509,12 +505,11 @@ export class LibraryView {
     }
   }
 
-  private applyArchiveFilters(changes: Partial<Pick<ArchiveFilters, 'format' | 'playable'>> = {}): void {
+  private applyArchiveFilters(format = this.archiveApplied.format): void {
     clearTimeout(this.archiveSearchTimer);
     this.rememberArchiveScroll();
-    const filters = { ...this.archiveApplied, ...changes, query: this.archiveQuery.trim() };
-    if (filters.query === this.archiveApplied.query && filters.format === this.archiveApplied.format &&
-        filters.playable === this.archiveApplied.playable && !this.state.archiveError) {
+    const filters = { format, query: this.archiveQuery.trim() };
+    if (filters.query === this.archiveApplied.query && filters.format === this.archiveApplied.format && !this.state.archiveError) {
       this.refreshResults();
       return;
     }
@@ -545,8 +540,6 @@ export class LibraryView {
     const root = active && !this.archiveIsFiltered && this.archiveTrail.length === 1;
     this.archiveVisibility.hidden = !root || !this.lastVisibilityChange || !!archiveLoading;
     if (!active) return;
-    setPressed(this.archivePlayable, this.archiveApplied.playable);
-    this.archivePlayable.disabled = !this.state.onlineAvailable && !this.archiveApplied.playable;
     if (archive?.formats) this.archiveFormats = archive.formats;
     this.archiveUp.disabled = this.archiveIsFiltered || this.archiveTrail.length === 1;
     this.archiveUp.hidden = this.archiveUp.disabled;
@@ -660,7 +653,6 @@ export class LibraryView {
   private refreshFilterChips(tracks: readonly CollectionTrack[], local: Set<string> | undefined): void {
     const archive = this.mode === 'archive';
     this.match.hidden = !local;
-    this.archivePlayable.hidden = !archive;
     if (!archive && !local) return;
     const options = new Map<string, { label: string; description: string }>();
     options.set('', { label: 'All', description: archive ? 'All formats' : 'All tracks' });
@@ -690,7 +682,7 @@ export class LibraryView {
         chip.title = description;
         chip.dataset.filter = id;
         chip.onclick = () => {
-          if (archive) this.applyArchiveFilters({ format: this.archiveApplied.format === id ? '' : id });
+          if (archive) this.applyArchiveFilters(this.archiveApplied.format === id ? '' : id);
           else if (local) {
             if (!id) local.clear();
             else if (!local.delete(id)) local.add(id);

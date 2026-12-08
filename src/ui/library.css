@@ -184,13 +184,14 @@ body:has(.library-dialog[open]) { overflow: hidden; }
 }
 .library-search-form .library-search:focus-visible { outline: none; }
 .library-filter-row {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
+  display: flex;
   align-items: center;
   gap: 8px;
 }
 .library-platforms {
   display: flex;
+  flex: 1;
+  min-width: 0;
   align-items: center;
   gap: 6px;
   overflow-x: auto;
@@ -229,7 +230,6 @@ body:has(.library-dialog[open]) { overflow: hidden; }
   min-width: var(--library-control);
   padding: 0;
 }
-.library-dialog .library-playable .icon { width: 16px; height: 16px; }
 .library-match-reference {
   display: inline-flex;
   align-items: center;

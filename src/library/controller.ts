@@ -350,7 +350,7 @@ export class LibraryController {
     this.archiveRequest?.abort();
     const request = new AbortController();
     this.archiveRequest = request;
-    const searching = filters && (filters.query.trim() || filters.format || filters.playable);
+    const searching = filters && (filters.query.trim() || filters.format);
     if (!searching) this.archivePage = undefined;
     this.archiveError = undefined;
     this.render();

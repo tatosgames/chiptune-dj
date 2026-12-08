@@ -59,9 +59,9 @@ describe('library controller', () => {
     try {
       await controller.init();
       controller.open({} as HTMLElement);
-      actions.onArchiveBrowse(0, 0, { query: 'first', format: '', playable: false });
+      actions.onArchiveBrowse(0, 0, { query: 'first', format: '' });
       await Promise.resolve();
-      actions.onArchiveBrowse(0, 0, { query: 'second', format: '', playable: false });
+      actions.onArchiveBrowse(0, 0, { query: 'second', format: '' });
       expect(view.render).toHaveBeenLastCalledWith(expect.objectContaining({
         archiveLoading: true, archive: expect.objectContaining({ tracks: [current] }),
       }));
