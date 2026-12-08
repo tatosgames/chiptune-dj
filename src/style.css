@@ -258,6 +258,9 @@ button:disabled { opacity: 0.35; cursor: default; transform: none; }
 .add { width: 100%; border-style: dashed; color: var(--dim); }
 .queue-tools { margin-top: 8px; }
 .queue-tools .library-open { justify-content: center; }
+.queue-tools .clear-queue { flex: 0 0 auto; min-width: var(--tap); padding-inline: 12px; color: var(--dim); gap: 6px; }
+.queue-tools .clear-queue.confirming { color: #fff; background: var(--mute); border-color: var(--mute); }
+.clear-confirm { font-size: 14px; font-weight: 600; white-space: nowrap; }
 
 .error { color: var(--mute); font-size: 13px; min-height: 1em; }
 

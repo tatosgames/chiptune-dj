@@ -68,6 +68,7 @@ Console tracks show position by elapsed time. Auto DJ crossfades without beat ma
 | Key chip (Camelot code, e.g. 8A) | Key of the playing track, read from its notes; in the library, Matching songs sorts by BPM and harmonic key |
 | + File | Adds files from the phone to the library |
 | Library | Opens your tracks, favorites, and the Chiptune.app catalog (Browse) |
+| 🗑 Clear | Empties the queue after a second tap ("Clear all?" stays for 3 s). The playing track keeps playing; the queue stays empty after a restart until you add tracks |
 
 ## Visualizer
 

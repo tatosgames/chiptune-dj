@@ -37,6 +37,7 @@ if (new URLSearchParams(location.search).has('debug')) {
 const view = new View(app, player, mixer, {
   onAddFiles: (files) => void collection.addFiles(files),
   onRemove: (track) => collection.removeFromQueue(track.id),
+  onClearQueue: () => collection.clearQueue(),
   onOpenLibrary: (opener) => collection.open(opener),
 });
 

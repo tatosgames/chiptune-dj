@@ -41,6 +41,7 @@ function el<K extends keyof HTMLElementTagNameMap>(tag: K, cls?: string, text?: 
 export interface ViewHandlers {
   onAddFiles(files: File[]): void;
   onRemove(track: Track): void;
+  onClearQueue(): void;
   onOpenLibrary(opener: HTMLElement): void;
 }
 
@@ -297,8 +298,9 @@ export class View {
     };
     const library = iconButton('library-open', 'library', 'Library', true);
     library.onclick = () => this.handlers.onOpenLibrary(library);
+    const clear = this.clearButton();
     const tools = el('div', 'row queue-tools');
-    tools.append(add, library);
+    tools.append(add, library, clear);
     listCard.append(this.list, tools, input);
 
     this.root.append(top, now, transport, pattern, this.channels, this.error, listCard);
@@ -422,6 +424,32 @@ export class View {
     const what = [role ? ROLE_LABELS[role] : '', wave ? WAVE_LABELS[wave] : ''].filter(Boolean).join(', ');
     strip.hit.setAttribute('aria-label', `Mute channel ${ch + 1}${what ? ` (${what})` : ''}`);
     strip.hit.title = what;
+  }
+
+  /** Empties the queue after a second tap: the first tap turns the button into "Clear all?" for a few seconds. */
+  private clearButton(): HTMLButtonElement {
+    const clear = iconButton('clear-queue', 'clearQueue', 'Clear queue');
+    const confirmText = el('span', 'clear-confirm', 'Clear all?');
+    let timer = 0;
+    const reset = () => {
+      window.clearTimeout(timer);
+      clear.classList.remove('confirming');
+      clear.setAttribute('aria-label', 'Clear queue');
+      confirmText.remove();
+    };
+    clear.onclick = () => {
+      if (!clear.classList.contains('confirming')) {
+        clear.classList.add('confirming');
+        clear.setAttribute('aria-label', 'Tap again to remove every track from the queue');
+        clear.append(confirmText);
+        timer = window.setTimeout(reset, 3000);
+        return;
+      }
+      reset();
+      this.handlers.onClearQueue();
+    };
+    clear.addEventListener('blur', reset);
+    return clear;
   }
 
   private renderList(index: number, nextReady: boolean) {

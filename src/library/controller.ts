@@ -81,7 +81,7 @@ export class LibraryController {
     const files = imported.status === 'fulfilled' ? imported.value : [];
     // First visit, or nothing queued yet: start with the whole default collection plus the user's own files.
     // Only the queue entry of the saved state changes; imported files and favorites are never removed.
-    if (this.state.queue.length === 0) {
+    if (this.state.queue.length === 0 && !this.state.queueCleared) {
       const all = [...this.catalog, ...files].filter((t) => t.playable).map((t) => t.id);
       this.state = { ...this.state, queue: [...new Set(all)] };
       if (all.length && this.stateLoaded) this.persist();
@@ -94,6 +94,13 @@ export class LibraryController {
     this.updateReference();
     this.render();
     this.screen.open(opener);
+  }
+
+  /** Empties the queue. The playing track keeps playing (the player keeps it) but is no longer queued. */
+  clearQueue(): void {
+    this.state = { ...this.state, queue: [], queueCleared: true };
+    this.persist();
+    this.syncQueue();
   }
 
   removeFromQueue(id: string): void {

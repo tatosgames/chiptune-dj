@@ -25,6 +25,8 @@ export interface CollectionTrack {
 export interface CollectionState {
   favorites: CollectionTrack[];
   queue: string[];
+  /** Set when the user empties the queue, so an empty queue is not refilled with the whole collection on the next start. */
+  queueCleared?: boolean;
 }
 
 export const EMPTY_COLLECTION_STATE: CollectionState = { favorites: [], queue: [] };
