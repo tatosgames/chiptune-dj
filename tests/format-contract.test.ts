@@ -13,7 +13,7 @@ import { MidiEngine } from '../src/audio/midi-engine';
 import { XmpEngine } from '../src/audio/xmp-engine';
 import {
   FORMATS, ONLINE_AUDIO_EXTENSIONS, ONLINE_COMPANION_EXTENSIONS, detectFormat, isCompanionExtension, namesCompanions,
-  playableExtension, validDownload,
+  playableExtension, tooLargeToPlay, validDownload,
 } from '../src/formats/registry';
 import { writeTestMdx } from './fixtures/mdx';
 import { threeSongs } from './fixtures/sid';
@@ -75,6 +75,42 @@ function rms(engine: DeckEngine, seconds: number, each?: () => void): number {
   return Math.sqrt(sum / Math.max(1, n));
 }
 
+describe('one decoder instance for several tracks', () => {
+  it('plays a track the same in a reused instance as in a fresh one', async () => {
+    const list = samples().filter((sample) => ['SPC', 'NSF', 'GBS'].includes(sample.format));
+    expect(list.length).toBe(3);
+    const module = new WebAssembly.Module(read('console/gme.wasm'));
+    const pcm = (engine: ConsoleEngine, sample: Sample) => {
+      engine.retarget(sample.format, '');
+      engine.load(sample.bytes, 48000);
+      const out = new Float32Array(48000);
+      for (let i = 0; i < out.length; i += 128) out.set(engine.render(128).left, i);
+      return out;
+    };
+    const shared = new ConsoleEngine(module, 'SPC', '');
+    for (const sample of [...list, ...list]) expect(pcm(shared, sample)).toEqual(pcm(new ConsoleEngine(module, sample.format, ''), sample));
+  });
+});
+
+describe('size limits', () => {
+  it('refuses files a phone cannot load', () => {
+    const midi = FORMATS.find((f) => f.id === 'MIDI')!;
+    const big = new Uint8Array(2 * 1024 * 1024);
+    big.set([0x4d, 0x54, 0x68, 0x64]);
+    expect(tooLargeToPlay(big, midi)).toBe(true);
+    expect(tooLargeToPlay(big.subarray(0, 500_000), midi)).toBe(false);
+    // An RMI counts its MIDI chunk; the sound bank after it may be larger.
+    const rmi = new Uint8Array(4 * 1024 * 1024);
+    rmi.set([...'RIFF'].map((c) => c.charCodeAt(0)));
+    rmi.set([...'RMIDdata'].map((c) => c.charCodeAt(0)), 8);
+    new DataView(rmi.buffer).setUint32(16, 100_000, true);
+    expect(tooLargeToPlay(rmi, midi)).toBe(false);
+    new DataView(rmi.buffer).setUint32(16, 3_000_000, true);
+    expect(tooLargeToPlay(rmi, midi)).toBe(true);
+    expect(tooLargeToPlay(big, FORMATS.find((f) => f.id === 'XM'))).toBe(false);
+  });
+});
+
 describe('format registry', () => {
   it('has a decoder for every console engine', () => {
     for (const spec of FORMATS.filter((f) => f.family === 'console')) {
@@ -125,6 +161,13 @@ describe.each(samples())('$format', (sample) => {
       expect(caps).toEqual(engine.capabilities);
       const spec = FORMATS.find((f) => f.id === sample.format)!;
       expect(caps.grid).toBe(spec.family !== 'console');
+      // Seeking: free for sequence-only decoders, rendered for most consoles, off where emulation is heavy.
+      if (spec.family === 'console') {
+        expect(caps.instantSeek).toBe(spec.seek === 'instant');
+        if (spec.seek === 'slow') expect(caps.seek).toBe(false);
+      }
+      // render() runs on the audio thread: the same result object every call, no garbage.
+      expect(engine.render(128)).toBe(engine.render(128));
 
       let metered = false;
       const base = rms(engine, 4, () => { if (engine.info().channel.some((c) => c.volume > 0)) metered = true; });
@@ -139,10 +182,10 @@ describe.each(samples())('$format', (sample) => {
       if (caps.mute) {
         for (let ch = 0; ch < meta.channels; ch++) engine.setMute(ch, true);
         engine.setPosition(0, 0);
-        // Game Music Emu renders ahead to the first sound when a track restarts: allow that buffer to play out.
-        rms(engine, 0.5);
         expect(rms(engine, 2)).toBeLessThan(base * 0.2);
         for (let ch = 0; ch < meta.channels; ch++) engine.setMute(ch, false);
+        // Muting everything is not the end of the song, and the sound is back at once.
+        expect(rms(engine, caps.grid ? 4 : 0.25)).toBeGreaterThan(base * 0.2);
       }
       if (caps.tempo) {
         engine.setPosition(0, 0);

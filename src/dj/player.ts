@@ -89,6 +89,8 @@ export interface PlayerView {
 const SETTLE_STEPS = 24;
 /** Shortest overlapping transition: one bar left the blend sounding like a splice when an intro was very short. */
 const MIN_MIX_BARS = 2;
+/** Longest opening a rendering decoder skips while another deck plays (about 3 ms of work on a desktop for an SPC). */
+const MAX_RENDERED_SKIP_MS = 2000;
 /** Longest crossfade from measured console intros and outros. */
 const MAX_TIME_MIX_SECONDS = 30;
 const BEATS_PER_BAR = 4;
@@ -574,8 +576,11 @@ export class Player {
     if (kind === 'swap') this.setAllMuted(to, true);
     const intro = this.mixer.meta[to]?.analysis?.intro.start;
     const introStep = intro ? this.mixer.meta[to]?.analysis?.steps[intro.step] : undefined;
-    // Skip a silent opening: the incoming deck starts on the beat of its first note.
-    if (intro && introStep && intro.ms > 0) this.mixer.send({ type: 'jump', deck: to, order: introStep.order, row: intro.row, quantize: 'now' });
+    // Skip a silent opening: the incoming deck starts on the beat of its first note. A decoder that renders its way
+    // to a position would stall the live deck meanwhile, so it only skips a short opening, or none when it cannot seek.
+    const incoming = capabilitiesOf(this.mixer.meta[to]);
+    const canSkip = incoming.instantSeek || (incoming.seek && !!intro && intro.ms <= MAX_RENDERED_SKIP_MS);
+    if (canSkip && intro && introStep && intro.ms > 0) this.mixer.send({ type: 'jump', deck: to, order: introStep.order, row: intro.row, quantize: 'now' });
     this.mixer.send({ type: 'tempo', deck: to, factor: match.factor });
     if (onGrid(this.mixer.meta[from])) {
       // The live deck's rows give the boundary (an incoming console deck starts on it too).

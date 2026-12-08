@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 # Rebuild the isolated SIDLite reactor with wasi-sdk (34 or later, for C++ exceptions), without Commodore ROMs.
+# The two -mllvm options keep the catch handlers through LTO: without them every C++ exception left the module.
 # Usage: WASI_SDK=/path/to/wasi-sdk-34.0 LIBSIDPLAYFP=/path/to/patched/libsidplayfp-3.1.1 bash sid-build.sh [output.wasm]
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
@@ -32,5 +33,6 @@ exports=(malloc free dj_open dj_render dj_duration dj_close dj_seek dj_seekable 
     '-DPACKAGE_URL="https://github.com/libsidplayfp/libsidplayfp"' \
     -DHAVE_STRCASECMP=1 -DHAVE_STRNCASECMP=1 -DHAVE_BUILTIN_EXPECT=1 \
     -I"$generated" -I"$generated/sidplayfp" -Isrc -Isrc/sidtune \
-    "${sources[@]}" "$here/sid_glue.cpp" -o "$output" -lunwind "${exports[@]/#/-Wl,--export=}" -Wl,--strip-all
+    "${sources[@]}" "$here/sid_glue.cpp" -o "$output" -lunwind "${exports[@]/#/-Wl,--export=}" -Wl,--strip-all \
+    -Wl,-mllvm,-wasm-enable-eh -Wl,-mllvm,-exception-model=wasm
 ls -l "$output"

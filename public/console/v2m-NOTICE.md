@@ -11,7 +11,9 @@ its `emscripten` adapter is replaced by `native/v2m_glue.cpp`, which exposes the
 interface of this app's other decoders.
 
 Changes in this Modified Version (2026-12-08): `synth_core.cpp` gains one block in the channel loop that records
-each channel's output peak (for the channel strips) and silences channels the player mutes. Everything else is
-unchanged. The complete corresponding source, with the build script, the glue and the licence, is in
+each channel's output peak (for the channel strips) and silences channels the player mutes. `v2mplayer.cpp` gets
+three fixes: a time signature with a zero or oversized denominator no longer divides by zero or loops forever,
+`Play(ms)` clears the sample delta at each step so a seek lands where asked, and the speech table stops at its 256
+slots. Playback itself is unchanged. The complete corresponding source, with the build script, the glue and the licence, is in
 [`v2m-source.tar.gz`](v2m-source.tar.gz). This build is not the Standard Version and is named "Chiptune DJ V2M
 decoder"; the Standard Version is available from the links above.

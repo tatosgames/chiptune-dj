@@ -12,5 +12,8 @@ This is the same MDX engine [webMDX](https://bitbucket.org/wothke/webmdx/) uses:
 files are byte-identical to this revision, and the other three hold webMDX's own Emscripten interface.
 
 Changes made by this build (2026-12-08): stdio file access is redirected to in-memory files, `nlg.c` is left out,
-and `mdxmml_ym2151.c` skips key-on for tracks the player mutes. The complete corresponding source, with the
+and `mdxmml_ym2151.c` skips key-on for tracks the player mutes. Three safety fixes are applied by the build
+script: the samples per tick are computed in 64 bits (`mdxmini.c`; they overflowed at slow tempos and high sample
+rates), a track whose loop has no duration ends instead of never returning (`mdxmml_ym2151.c`), and a PDX entry
+that points past the file is refused before its declared size is allocated (`pdxfile.c`). The complete corresponding source, with the
 build script and glue, is in [`mdx-source.tar.gz`](mdx-source.tar.gz).

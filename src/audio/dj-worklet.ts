@@ -40,7 +40,7 @@ const MEASURE_SLICE = 256;
 const MEASURE_FROM = [0.35, 0.65];
 
 // Indexes into XmpEngine.head()
-const H_POS = 0, H_ROW = 2, H_NUMROWS = 3, H_SPEED = 4, H_BPM = 5, H_LOOP = 8, H_FRAME = 12;
+const H_POS = 0, H_ROW = 2, H_NUMROWS = 3, H_SPEED = 4, H_BPM = 5, H_TIME = 6, H_LOOP = 8, H_FRAME = 12;
 
 interface PendingJump { order: number; row?: number; quantize: Quantize }
 interface PendingStart { syncTo: DeckId; quantize: Quantize; matchTempo?: boolean; grid?: { periodMs: number; phaseMs: number } }
@@ -79,10 +79,31 @@ class Deck {
   /** True during the last tick of the current row, beat or pattern (computed once per sub-chunk). */
   edge: Record<Exclude<Quantize, 'now'>, boolean> = { row: false, beat: false, pattern: false };
 
+  /**
+   * The console decoder this deck used last, kept for the next track of the same decoder: an instance holds tens of
+   * megabytes for the console emulators, and a new one per track left the old ones waiting for garbage collection.
+   */
+  private console: { module: WebAssembly.Module; engine: ConsoleEngine } | null = null;
+
   resetEngine(): void {
     const previous = this.engine;
     this.engine = this.xmp;
     if (previous !== this.xmp) previous?.dispose?.();
+  }
+
+  consoleEngine(module: WebAssembly.Module, format: string, name?: string, companions?: Record<string, ArrayBuffer>, subsong?: number): ConsoleEngine {
+    if (this.console?.module === module) {
+      this.console.engine.retarget(format, name, companions, subsong);
+      return this.console.engine;
+    }
+    const engine = new ConsoleEngine(module, format, name, companions, subsong);
+    this.console = { module, engine };
+    return engine;
+  }
+
+  /** After a failed load or a decoder error its memory may be inconsistent: the next track gets a fresh instance. */
+  dropConsole(): void {
+    this.console = null;
   }
 }
 
@@ -150,7 +171,7 @@ class DjMixerProcessor extends AudioWorkletProcessor {
           d.playing = false;
           d.resetEngine();
           if (cmd.console) {
-            engine = new ConsoleEngine(cmd.console.module, cmd.console.format, cmd.name, cmd.companions, cmd.subsong);
+            engine = d.consoleEngine(cmd.console.module, cmd.console.format, cmd.name, cmd.companions, cmd.subsong);
           } else if (isMidi(bytes)) {
             if (!soundBank) throw new AppError('SOUNDFONT_MISSING', 'MIDI needs a SoundFont, but none is loaded');
             const bank = soundBank;
@@ -158,6 +179,8 @@ class DjMixerProcessor extends AudioWorkletProcessor {
           } else {
             engine = d.xmp!;
           }
+          // Another kind of track: let the console decoder's memory go.
+          if (!cmd.console) d.dropConsole();
           d.engine = engine;
           const meta = engine.load(bytes, sampleRate);
           if (engine.analyze) {
@@ -196,6 +219,7 @@ class DjMixerProcessor extends AudioWorkletProcessor {
         } catch (err) {
           d.loaded = false;
           d.resetEngine();
+          d.dropConsole();
           const error = toErrorInfo(err, 'worklet.load', {
             fileName: cmd.name ?? '(unknown)',
             deck: cmd.deck === 0 ? 'A' : 'B',
@@ -269,6 +293,7 @@ class DjMixerProcessor extends AudioWorkletProcessor {
         d.timeLoop = null;
         d.loopPattern = false;
         d.resetEngine();
+        d.dropConsole();
         break;
     }
     this.sendState(cmd.deck, true);
@@ -407,7 +432,7 @@ class DjMixerProcessor extends AudioWorkletProcessor {
    */
   private startOnGrid(id: DeckId, time: number) {
     const d = this.decks[id];
-    const now = d.engine!.info().timeMs;
+    const now = d.engine!.head()[H_TIME];
     const before = d.lastGridMs;
     d.lastGridMs = now;
     const otherId: DeckId = id === 0 ? 1 : 0;
@@ -495,6 +520,7 @@ class DjMixerProcessor extends AudioWorkletProcessor {
         } catch (err) {
           // Stop only the failing deck; the other keeps playing and the error reaches the console with context.
           d.playing = false;
+          d.dropConsole();
           out[0].fill(0, offset, offset + n);
           out[1].fill(0, offset, offset + n);
           const error = toErrorInfo(

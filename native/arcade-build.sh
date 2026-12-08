@@ -21,4 +21,4 @@ done
 mkdir -p "$HERE/../public/console"
 "$WASI_SDK/bin/clang++" "${flags[@]}" -std=c++17 -fno-exceptions -mexec-model=reactor \
   -I"$LIBVGM" -I"$YMFM/src" "$HERE/arcade_glue.cpp" "$YMFM/src/ymfm_opm.cpp" "${objects[@]}" \
-  "${exports[@]}" -Wl,--strip-all -o "$HERE/../public/console/arcade.wasm"
+  "${exports[@]}" -Wl,--max-memory=134217728 -Wl,--strip-all -o "$HERE/../public/console/arcade.wasm"

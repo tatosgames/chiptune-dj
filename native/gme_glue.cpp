@@ -7,10 +7,20 @@
 
 #define EXPORT(name) extern "C" __attribute__((export_name(#name)))
 
+/* A song with no sound for this long has ended (the same limit as Game Music Emu's own detection). */
+#define SILENCE_SECONDS 6
+/* Samples this close to zero count as silence (Game Music Emu's threshold). */
+#define SILENCE_LEVEL 0x10
+
 struct Deck {
   Music_Emu* emu;
   int duration_ms;
   int tracks;
+  int track;
+  int sample_rate;
+  unsigned muted;
+  long silent_frames;
+  int ended;
   char title[256];
 };
 
@@ -37,13 +47,19 @@ EXPORT(dj_open) Deck* dj_open(int sample_rate, const uint8_t* data, int size) {
     free(deck);
     return NULL;
   }
+  deck->sample_rate = sample_rate;
   deck->tracks = gme_track_count(deck->emu);
+  /*
+   * Game Music Emu's own silence detection is off: it ended a song after a second with every voice muted (it looks
+   * ahead at several times real speed, which also cost CPU in bursts) and delayed an unmute by seconds. dj_render
+   * ends a silent song instead, and only while no voice is muted.
+   */
+  gme_ignore_silence(deck->emu, 1);
   if (deck->tracks < 1 || gme_start_track(deck->emu, 0) != NULL) {
     gme_delete(deck->emu);
     free(deck);
     return NULL;
   }
-  gme_ignore_silence(deck->emu, 0);
   read_track_info(deck, 0);
   return deck;
 }
@@ -57,7 +73,7 @@ EXPORT(dj_close) void dj_close(Deck* deck) {
 /* Writes interleaved signed 16-bit stereo PCM. Returns frames written, zero on end, or -1 on decoder failure. */
 EXPORT(dj_render) int dj_render(Deck* deck, int frames, int16_t* output) {
   if (deck == NULL || deck->emu == NULL || output == NULL || frames <= 0) return 0;
-  if (gme_track_ended(deck->emu)) {
+  if (deck->ended || gme_track_ended(deck->emu)) {
     memset(output, 0, (size_t)frames * 2 * sizeof(*output));
     return 0;
   }
@@ -65,24 +81,44 @@ EXPORT(dj_render) int dj_render(Deck* deck, int frames, int16_t* output) {
     memset(output, 0, (size_t)frames * 2 * sizeof(*output));
     return -1;
   }
+  int silent = deck->muted == 0;
+  for (int i = 0; silent && i < frames * 2; i++) {
+    if (output[i] > SILENCE_LEVEL || output[i] < -SILENCE_LEVEL) silent = 0;
+  }
+  deck->silent_frames = silent ? deck->silent_frames + frames : 0;
+  if (deck->silent_frames >= (long)SILENCE_SECONDS * deck->sample_rate) deck->ended = 1;
   return frames;
 }
 
 EXPORT(dj_duration) int dj_duration(const Deck* deck) { return deck == NULL ? 0 : deck->duration_ms; }
 EXPORT(dj_position) int dj_position(const Deck* deck) { return deck == NULL || deck->emu == NULL ? 0 : gme_tell_scaled(deck->emu); }
 EXPORT(dj_seek) int dj_seek(Deck* deck, int milliseconds) {
-  return deck != NULL && deck->emu != NULL && milliseconds >= 0 && gme_seek_scaled(deck->emu, milliseconds) == NULL;
+  if (deck == NULL || deck->emu == NULL || milliseconds < 0 || gme_seek_scaled(deck->emu, milliseconds) != NULL) return 0;
+  /* Seeking backwards restarts the track, and a VGM then sets its chips up again without the mutes. */
+  gme_mute_voices(deck->emu, (int)deck->muted);
+  deck->silent_frames = 0;
+  deck->ended = 0;
+  return 1;
 }
+EXPORT(dj_track) int dj_track(const Deck* deck) { return deck == NULL ? 0 : deck->track; }
 EXPORT(dj_tracks) int dj_tracks(const Deck* deck) { return deck == NULL ? 0 : deck->tracks; }
 EXPORT(dj_set_track) int dj_set_track(Deck* deck, int track) {
   if (deck == NULL || deck->emu == NULL || track < 0 || track >= deck->tracks) return 0;
   if (gme_start_track(deck->emu, track) != NULL) return 0;
   read_track_info(deck, track);
+  gme_mute_voices(deck->emu, (int)deck->muted);
+  deck->track = track;
+  deck->silent_frames = 0;
+  deck->ended = 0;
   return 1;
 }
 EXPORT(dj_voices) int dj_voices(const Deck* deck) { return deck == NULL || deck->emu == NULL ? 0 : gme_voice_count(deck->emu); }
 EXPORT(dj_mute) void dj_mute(Deck* deck, int channel, int muted) {
-  if (deck != NULL && deck->emu != NULL && channel >= 0 && channel < gme_voice_count(deck->emu)) gme_mute_voice(deck->emu, channel, muted != 0);
+  if (deck == NULL || deck->emu == NULL || channel < 0 || channel >= gme_voice_count(deck->emu)) return;
+  gme_mute_voice(deck->emu, channel, muted != 0);
+  if (muted) deck->muted |= 1u << channel;
+  else deck->muted &= ~(1u << channel);
+  deck->silent_frames = 0;
 }
 /* The DJ API expresses values above one as slower. GME expresses values above one as faster. */
 EXPORT(dj_tempo) void dj_tempo(Deck* deck, double duration_multiplier) {

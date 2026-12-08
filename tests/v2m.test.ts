@@ -36,4 +36,43 @@ describe('V2M (webV2M)', () => {
     expect(e.info().timeMs).toBeGreaterThanOrEqual(1900);
     e.dispose();
   });
+
+  it('reports the real length at every sample rate', () => {
+    for (const rate of [22050, 44100, 48000]) {
+      const e = new ConsoleEngine(module, 'V2M', 'test');
+      // The song's last note starts at about 240 s; the player's own length said 223 s at 48 kHz and 485 s at 22.05 kHz.
+      const { durationMs } = e.load(song, rate);
+      expect(durationMs, String(rate)).toBeGreaterThan(243_000);
+      expect(durationMs, String(rate)).toBeLessThan(249_000);
+      e.dispose();
+    }
+  });
+
+  it('seeks to the place it reports', () => {
+    const level = (e: ConsoleEngine) => rms(play(e, 2));
+    const straight = new ConsoleEngine(module, 'V2M', 'test');
+    straight.load(song, 48000);
+    play(straight, 40);
+    const seeked = new ConsoleEngine(module, 'V2M', 'test');
+    seeked.load(song, 48000);
+    seeked.setPosition(4, 0);
+    const a = level(straight);
+    const b = level(seeked);
+    expect(Math.abs(a - b) / a).toBeLessThan(0.1);
+    straight.dispose();
+    seeked.dispose();
+  });
+
+  it('survives a corrupted time signature (it once never returned)', () => {
+    const bad = song.slice();
+    bad[20] = 0x7f;
+    const e = new ConsoleEngine(module, 'V2M', 'bad');
+    try {
+      e.load(bad, 48000);
+      play(e, 1);
+    } catch {
+      // Refusing the file is fine; hanging is not.
+    }
+    e.dispose();
+  });
 });

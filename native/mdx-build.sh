@@ -24,6 +24,29 @@ source = source.replace("static void note_off( int, songdata * );",
 path.write_text(source)
 PY
 
+# Safety fixes for files the player cannot survive (the output of every song it could already play is unchanged):
+# - the samples per tick overflowed 32 bits at slow tempos and high sample rates, then wrote out of bounds;
+# - a loop with no duration never returned;
+# - a PDX entry pointing past the file allocated its declared size before failing.
+python3 - "$tmp" <<'PY'
+from pathlib import Path
+import sys
+root = Path(sys.argv[1])
+def patch(name, before, after, count):
+    path = root / name
+    source = path.read_text(errors="surrogateescape")
+    if source.count(before) != count:
+        raise SystemExit(f"Unexpected mdxmini revision ({name})")
+    path.write_text(source.replace(before, after), errors="surrogateescape")
+patch("mdxmini.c", "data->samples = (data->mdx->dsp_speed * frame)/1000000;",
+      "data->samples = (int)(((long long)data->mdx->dsp_speed * frame)/1000000);", 2)
+patch("mdxmml_ym2151.c", "count=set_new_event( i, data );",
+      "count=set_new_event( i, data ); if ( ++dj_guard > 65536 ) { count = -1; break; }", 2)
+patch("mdxmml_ym2151.c", "count--;\n", "count--; int dj_guard = 0;\n", 2)
+patch("pdxfile.c", "      if ( size<=0 || address<0) {",
+      "      if ( size>0 && address>=0 && ( address>buflen || size>buflen-address+2 ) ) goto error_end;\n      if ( size<=0 || address<0) {", 1)
+PY
+
 # mdxmini reads the song and the PDX bank with stdio; route those calls to the in-memory files of mdx_glue.c.
 cat > "$tmp/memfs.h" <<'H'
 #include <stdio.h>

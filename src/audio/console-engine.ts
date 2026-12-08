@@ -3,6 +3,7 @@ import { GRID_CAPABILITIES, type DeckEngine, type EngineCapabilities } from './d
 import { createWasiImports } from './wasi-shim';
 import type { ChannelState, FrameInfo, ModuleMeta } from './xmp-engine';
 import { roleFromWave, waveFromVoiceName } from '../dj/roles';
+import { formatById } from '../formats/registry';
 
 interface ConsoleExports {
   memory: WebAssembly.Memory;
@@ -45,6 +46,8 @@ export class ConsoleEngine implements DeckEngine {
   private pcm: Int16Array | null = null;
   private readonly left = new Float32Array(FRAMES);
   private readonly right = new Float32Array(FRAMES);
+  /** One result per call size, made once: render() runs on the audio thread and must not leave garbage behind. */
+  private readonly results = new Map<number, { left: Float32Array; right: Float32Array }>();
   private readonly headData = new Int32Array(13);
   private channels: ChannelState[] = [];
   private meters = 0;
@@ -68,6 +71,17 @@ export class ConsoleEngine implements DeckEngine {
     this.exports = instance.exports as unknown as ConsoleExports;
     memory = this.exports.memory;
     this.exports._initialize?.();
+  }
+
+  /**
+   * Points the engine at another track before load(), so a deck keeps one decoder instance (and its memory, tens of
+   * megabytes for the console emulators) instead of creating one per track.
+   */
+  retarget(format: string, name = '', companions?: Record<string, ArrayBuffer>, subsong?: number): void {
+    this.format = format;
+    this.name = name;
+    this.companions = companions;
+    this.subsong = subsong;
   }
 
   load(data: Uint8Array, sampleRate: number): ModuleMeta {
@@ -108,6 +122,8 @@ export class ConsoleEngine implements DeckEngine {
     } finally {
       ex.dj_clear_files?.();
       for (const pointer of allocations) ex.free(pointer);
+      // The decoder has its own copies now.
+      this.companions = undefined;
     }
     this.rate = sampleRate;
     this.durationFactor = 1;
@@ -122,6 +138,7 @@ export class ConsoleEngine implements DeckEngine {
     const orderRows = Array.from({ length }, (_, i) =>
       Math.min(SEGMENT_SECONDS, Math.ceil(this.duration / 1000) - i * SEGMENT_SECONDS));
     this.headData.set([0, 0, 0, orderRows[0], 1, 0, 0, this.duration, 0, count, length, 0, 0]);
+    const seekCost = usesVrc7(this.format, data) ? 'slow' : formatById(this.format)?.seek ?? 'render';
     return {
       title: this.name || this.title() || this.format, format: this.format, channels: count,
       length, orderRows, instruments: [], durationMs: this.duration,
@@ -131,22 +148,24 @@ export class ConsoleEngine implements DeckEngine {
       capabilities: this.capabilities = {
         grid: false,
         mute: count > 0,
-        meters: count > 0 && !!ex.dj_meters,
+        meters: this.hasMeters(count),
         notesBetweenRows: false,
         tempo: !!ex.dj_tempo,
-        seek: !!ex.dj_seek && (ex.dj_seekable?.(this.context) ?? Number(this.format !== 'SID')) !== 0,
+        seek: seekCost !== 'slow' && !!ex.dj_seek && (ex.dj_seekable?.(this.context) ?? 1) !== 0,
+        instantSeek: seekCost === 'instant' && !!ex.dj_seek,
       },
     };
   }
 
   render(frames: number): { left: Float32Array; right: Float32Array } {
     frames = Math.min(frames, FRAMES);
-    const left = this.left.subarray(0, frames);
-    const right = this.right.subarray(0, frames);
+    let result = this.results.get(frames);
+    if (!result) this.results.set(frames, result = { left: this.left.subarray(0, frames), right: this.right.subarray(0, frames) });
+    const { left, right } = result;
     if (this.ended) {
       left.fill(0);
       right.fill(0);
-      return { left, right };
+      return result;
     }
     const ex = this.exports;
     const count = ex.dj_render(this.context, frames, this.output);
@@ -160,7 +179,17 @@ export class ConsoleEngine implements DeckEngine {
     this.ended = this.position >= this.duration || count < frames;
     this.updatePosition();
     this.readMeters();
-    return { left, right };
+    return result;
+  }
+
+  /** Whether the decoder reports a level for at least one voice (some chips have voices but no meter: level -1). */
+  private hasMeters(count: number): boolean {
+    const ex = this.exports;
+    if (!count || !this.meters || !ex.dj_meters) return false;
+    const written = ex.dj_meters(this.context, this.meters, count);
+    const levels = new Int32Array(ex.memory.buffer, this.meters, MAX_VOICES * 2);
+    for (let i = 0; i < written; i++) if (levels[i * 2] >= 0) return true;
+    return false;
   }
 
   /** Per-voice level (0..64, as tracker channel volume) and 0-based note (C-0 = 0, -1 if unpitched) from the chip state. */
@@ -179,13 +208,20 @@ export class ConsoleEngine implements DeckEngine {
   }
 
   dispose(): void {
-    if (this.context) this.exports.dj_close(this.context);
-    if (this.output) this.exports.free(this.output);
-    if (this.meters) this.exports.free(this.meters);
+    try {
+      if (this.context) this.exports.dj_close(this.context);
+      if (this.output) this.exports.free(this.output);
+      if (this.meters) this.exports.free(this.meters);
+    } catch {
+      // A decoder that trapped earlier can fail to close; its instance is dropped with this engine.
+    }
     this.context = this.output = this.meters = 0;
     this.pcm = null;
     this.meterView = null;
   }
+
+  /** Size of the decoder's memory, for tests and diagnostics. */
+  get memoryBytes(): number { return this.exports.memory.buffer.byteLength; }
 
   head(): Int32Array { return this.headData; }
 
@@ -206,6 +242,8 @@ export class ConsoleEngine implements DeckEngine {
 
   setPosition(order: number, row = 0): void {
     const ms = Math.max(0, Math.min(this.duration - 1, (order * SEGMENT_SECONDS + row) * 1000));
+    // Without seeking the track can only go back to its start.
+    if (ms > 0 && !this.capabilities.seek) return;
     if (!this.exports.dj_seek?.(this.context, ms)) return;
     this.position = ms;
     this.ended = false;
@@ -245,4 +283,22 @@ export class ConsoleEngine implements DeckEngine {
       return String.fromCharCode(...raw);
     }
   }
+}
+
+/**
+ * NSF and NSFE songs for the VRC7 expansion (a Yamaha FM chip) cost about ten times the other NES chips to emulate,
+ * so seeking them stalls the audio like the FM formats.
+ */
+function usesVrc7(format: string, data: Uint8Array): boolean {
+  if (format === 'NSF') return data.length > 0x7b && (data[0x7b] & 0x02) !== 0;
+  if (format !== 'NSFE') return false;
+  const view = new DataView(data.buffer, data.byteOffset, data.byteLength);
+  for (let at = 4; at + 8 <= data.length;) {
+    const size = view.getUint32(at, true);
+    if (data[at + 4] === 0x49 && data[at + 5] === 0x4e && data[at + 6] === 0x46 && data[at + 7] === 0x4f) { // INFO
+      return size > 7 && at + 8 + 7 < data.length && (data[at + 8 + 7] & 0x02) !== 0;
+    }
+    at += 8 + size;
+  }
+  return false;
 }

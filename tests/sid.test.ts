@@ -2,6 +2,7 @@ import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { ConsoleEngine } from '../src/audio/console-engine';
 import { detectFormat } from '../src/formats/registry';
+import { AppError } from '../src/errors';
 import { threeSongs } from './fixtures/sid';
 
 const module = new WebAssembly.Module(readFileSync(new URL('../public/console/sid.wasm', import.meta.url)));
@@ -41,6 +42,21 @@ describe('SID (libsidplayfp)', () => {
     expect(meta).toMatchObject({ subsongs: 3, subsong: 2 });
     play(e, 0.3);
     expect(e.info().channel[0].note).toBe(57); // A4
+    e.dispose();
+  });
+
+  it('reports a broken tune as an app error (C++ exceptions once left the decoder)', () => {
+    const truncated = new ConsoleEngine(module, 'SID', '');
+    expect(() => truncated.load(sid.slice(0, 0x7c), 48000)).toThrow(AppError);
+    truncated.dispose();
+    // An illegal opcode (JAM) where the init routine starts.
+    const jam = sid.slice();
+    jam[0x7c] = 0x02;
+    const e = new ConsoleEngine(module, 'SID', '');
+    expect(() => {
+      e.load(jam, 48000);
+      play(e, 0.5);
+    }).toThrow(AppError);
     e.dispose();
   });
 });

@@ -1,5 +1,5 @@
 import workletUrl from './dj-worklet.ts?worker&url';
-import type { ConsoleEngineId } from '../formats/registry';
+import { detectFormat, tooLargeToPlay, type ConsoleEngineId } from '../formats/registry';
 import { convertForPlayback } from '../formats/convert';
 import type { DeckId, DeckState, MixerCommand, MixerEvent, TrackLoadOptions } from './protocol';
 import { consoleDecoder, consoleFormat } from './console-format';
@@ -270,6 +270,9 @@ export class Mixer {
   async load(deck: DeckId, data: ArrayBuffer, name?: string, options: TrackLoadOptions = {}): Promise<ModuleMeta> {
     const id = ++this.loadSeq;
     this.latestLoad[deck] = id;
+    if (tooLargeToPlay(new Uint8Array(data), detectFormat(new Uint8Array(data), options.ext))) {
+      throw new AppError('UNSUPPORTED_FORMAT', 'This file is too large to play here', { details: { bytes: data.byteLength } });
+    }
     const converted = convertForPlayback(new Uint8Array(data), options.ext);
     if (converted.buffer !== data) data = converted.slice().buffer;
     const format = consoleFormat(new Uint8Array(data), options.ext);

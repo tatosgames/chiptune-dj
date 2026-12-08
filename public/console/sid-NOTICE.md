@@ -12,4 +12,4 @@ To rebuild, extract the corresponding source archive with its directory structur
 WASI_SDK=/path/to/wasi-sdk-34.0 LIBSIDPLAYFP="$PWD/libsidplayfp-3.1.1" bash build/sid-build.sh "$PWD/sid.wasm"
 ```
 
-Changes on 2026-12-08: the binary is now built with wasi-sdk 34 instead of Emscripten, and the adapter adds songs, voice muting and voice meters.
+Changes on 2026-12-08: the binary is now built with wasi-sdk 34 instead of Emscripten, and the adapter adds songs, voice muting and voice meters. The link step keeps the C++ catch handlers through LTO, so a broken tune is refused cleanly.

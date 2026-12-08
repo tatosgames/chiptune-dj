@@ -25,6 +25,8 @@ constexpr uint32_t dual_chip = 0x40000000;
 constexpr uint32_t oki_pin7 = 0x80000000;
 constexpr size_t max_file_size = 32 * 1024 * 1024;
 constexpr size_t max_rom_size = 16 * 1024 * 1024;
+// Sample ROMs of all chips together: the largest boards carry 8 MiB (MultiPCM) plus about 1 MiB (OKIM6295).
+constexpr size_t max_total_rom = 24 * 1024 * 1024;
 
 uint32_t little_u32(const uint8_t *p) {
     return uint32_t(p[0]) | uint32_t(p[1]) << 8 | uint32_t(p[2]) << 16 | uint32_t(p[3]) << 24;
@@ -139,6 +141,7 @@ struct PcmChip {
     float peak = 0;
     uint32_t mute_mask = 0;
     bool has_rom = false;
+    uint32_t rom_size = 0;
     Resampler resampler{};
 
     ~PcmChip() { stop(); }
@@ -191,10 +194,15 @@ struct PcmChip {
 
     int32_t level() const { return int32_t(std::min(255.0f, 255.0f * std::sqrt(peak / 16384.0f))); }
 
-    void load_rom(uint32_t size, uint32_t offset, const uint8_t *data, uint32_t count) {
+    bool load_rom(uint32_t size, uint32_t offset, const uint8_t *data, uint32_t count) {
+        // The cores resize their ROM without checking the result: make sure the memory is there first.
+        void *probe = std::malloc(size);
+        if (!probe) return false;
+        std::free(probe);
         rom_alloc(chip.dataPtr, size);
         rom_write(chip.dataPtr, offset, count, data);
         has_rom = true;
+        return true;
     }
 
     Stereo sample(unsigned out_rate) {
@@ -331,9 +339,11 @@ struct Arcade {
         // MultiPCM indexes a complete 512-entry table and masks addresses as powers of two.
         if (multi_pcm && (rom_size < 8192 || (rom_size & (rom_size - 1)))) return false;
         if (!target.rate) return count == 0;
-        if (validate) target.has_rom = true;
-        else target.load_rom(rom_size, offset, p + 15, count);
-        return true;
+        if (!validate) return target.load_rom(rom_size, offset, p + 15, count);
+        target.has_rom = true;
+        // A file states its ROM sizes itself: bound what all chips may claim together.
+        target.rom_size = std::max(target.rom_size, rom_size);
+        return size_t(multi[0].rom_size) + multi[1].rom_size + oki[0].rom_size + oki[1].rom_size <= max_total_rom;
     }
 
     bool validate_commands() {

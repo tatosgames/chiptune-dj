@@ -34,6 +34,7 @@ export class MidiEngine implements DeckEngine {
   private midi: BasicMIDI | null = null;
   private left = new Float32Array(MAX_RENDER_FRAMES);
   private right = new Float32Array(MAX_RENDER_FRAMES);
+  private readonly results = new Map<number, { left: Float32Array; right: Float32Array }>();
   private headView = new Int32Array(13);
   private segments: TempoSegment[] = [];
   private rowTicks = 120;
@@ -167,13 +168,15 @@ export class MidiEngine implements DeckEngine {
 
   render(frames: number) {
     const n = Math.min(frames, MAX_RENDER_FRAMES);
-    const left = this.left.subarray(0, n);
-    const right = this.right.subarray(0, n);
+    // One result per call size, made once: no garbage of our own on the audio thread.
+    let result = this.results.get(n);
+    if (!result) this.results.set(n, result = { left: this.left.subarray(0, n), right: this.right.subarray(0, n) });
+    const { left, right } = result;
     left.fill(0);
     right.fill(0);
     const seq = this.seq;
     const synth = this.synth;
-    if (!seq || !synth) return { left, right };
+    if (!seq || !synth) return result;
     seq.processTick();
     if (seq.isFinished) {
       // Behave like a tracker module: wrap to the start and count the loop (Auto DJ uses it as "song ended").
@@ -188,7 +191,7 @@ export class MidiEngine implements DeckEngine {
     // Strip meters: note velocity decaying like a tracker channel volume (about -6 dB every 100 ms).
     const k = Math.pow(0.5, n / (synth.sampleRate * 0.1));
     for (let i = 0; i < this.level.length; i++) this.level[i] *= k;
-    return { left, right };
+    return result;
   }
 
   head(): Int32Array {

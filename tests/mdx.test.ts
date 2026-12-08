@@ -62,6 +62,36 @@ describe('MDX (mdxmini)', () => {
     e.dispose();
   });
 
+  it('plays slow tempos at every sample rate (the tick length once overflowed and crashed)', () => {
+    for (const rate of [44100, 48000, 96000]) {
+      const e = new ConsoleEngine(module, 'MDX', 'slow');
+      e.load(writeTestMdx('TEST.PDX', { tempo: 40 }).mdx, rate);
+      let sum = 0;
+      for (let i = 0; i < (rate * 3) / 128; i++) for (const v of e.render(128).left) sum += v * v;
+      expect(sum, String(rate)).toBeGreaterThan(0);
+      e.dispose();
+    }
+  });
+
+  it('ends a track whose loop has no duration instead of hanging', () => {
+    const e = new ConsoleEngine(module, 'MDX', 'loop');
+    // 0xf1 with a negative offset jumps back onto itself: a loop that never lets time pass.
+    const meta = e.load(writeTestMdx('TEST.PDX', { fmTrack: [0xff, 200, 0xf1, 0xff, 0xfd] }).mdx, 48000);
+    expect(meta.durationMs).toBeGreaterThan(0);
+    play(e, 0.2);
+    e.dispose();
+  });
+
+  it('refuses a PDX entry that points past the file without allocating its declared size', () => {
+    const bad = pdx.slice();
+    new DataView(bad.buffer).setUint32(4, 60 * 1024 * 1024);
+    const e = new ConsoleEngine(module, 'MDX', 'bad', { 'TEST.PDX': bad.buffer });
+    e.load(mdx, 48000);
+    expect(e.memoryBytes).toBeLessThan(8 * 1024 * 1024);
+    expect(rms(play(e, 0.5))).toBeGreaterThan(0.005); // the FM part still plays
+    e.dispose();
+  });
+
   it('still plays the FM part without its PDX', () => {
     const e = new ConsoleEngine(module, 'MDX', 'test');
     e.load(mdx, 48000);

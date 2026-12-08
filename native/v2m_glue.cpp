@@ -3,6 +3,7 @@
  * jgilje's portable v2m-player) behind the same dj_* API as the other console decoders. See v2m-build.sh for the
  * two lines added to the synth (per-channel level and mute).
  */
+#include <math.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -17,6 +18,8 @@
 
 #define EXPORT(name) extern "C" __attribute__((export_name(#name)))
 #define MAX_FRAMES 1024
+#define MAX_SONG_MS 3600000u
+#define TAIL_MS 3000
 
 /* Read by the patched synth: channels to silence, and each channel's recent peak (decayed here). */
 unsigned int v2_mute_mask = 0;
@@ -39,6 +42,8 @@ EXPORT(dj_open) Deck *dj_open(int rate, const uint8_t *data, int size) {
     sdInit();
     sound_defs = true;
   }
+  // A time division of 0 would divide by zero on the first tick.
+  if (!(data[0] | data[1] | data[2] | data[3])) return nullptr;
   if (CheckV2MVersion(data, size) < 0) return nullptr;
   Deck *deck = new (std::nothrow) Deck;
   if (!deck) return nullptr;
@@ -51,8 +56,12 @@ EXPORT(dj_open) Deck *dj_open(int rate, const uint8_t *data, int size) {
     delete deck;
     return nullptr;
   }
-  uint32_t seconds = deck->player.Length();
-  deck->duration_ms = seconds > 0 && seconds < 3600 ? int(seconds * 1000) : 0;
+  // The player's own Length() depends on the sample rate and stops short of the end. Walk the events to the end of
+  // the song instead (no audio is rendered) and leave time for the last notes to ring out.
+  deck->player.Play(MAX_SONG_MS);
+  uint64_t frames = deck->player.m_timeoffset;
+  uint64_t ms = frames * 1000 / uint64_t(rate) + TAIL_MS;
+  deck->duration_ms = frames > 0 && ms < MAX_SONG_MS ? int(ms) : 0;
   v2_mute_mask = 0;
   memset(v2_chan_level, 0, sizeof v2_chan_level);
   deck->player.Play(0);
@@ -72,7 +81,9 @@ EXPORT(dj_duration) int dj_duration(const Deck *deck) { return deck ? deck->dura
 EXPORT(dj_render) int dj_render(Deck *deck, int frames, int16_t *out) {
   if (!deck || !out || frames <= 0 || frames > MAX_FRAMES) return 0;
   if (deck->duration_ms && deck->frame * 1000 / deck->rate >= deck->duration_ms) return 0;
-  for (float &level : v2_chan_level) level *= 0.85f;
+  // The strips fall at the same speed whatever the call size (0.85 per 128 frames).
+  const float decay = powf(0.85f, float(frames) / 128.0f);
+  for (float &level : v2_chan_level) level *= decay;
   deck->player.Render(deck->pcm, uint32_t(frames));
   for (int i = 0; i < frames * 2; i++) {
     float v = deck->pcm[i] * 32768.0f;

@@ -20,11 +20,16 @@ export interface EngineCapabilities {
   tempo: boolean;
   /** The position can change while loaded (jumps, seek bar). */
   seek: boolean;
+  /**
+   * A jump costs next to nothing, so it may happen on the audio thread while the other deck plays (the Auto DJ's
+   * intro skip). false: the decoder renders its way to the target.
+   */
+  instantSeek: boolean;
 }
 
 /** Trackers (libxmp) do everything on a row grid. */
 export const GRID_CAPABILITIES: EngineCapabilities = {
-  grid: true, mute: true, meters: true, notesBetweenRows: false, tempo: true, seek: true,
+  grid: true, mute: true, meters: true, notesBetweenRows: false, tempo: true, seek: true, instantSeek: true,
 };
 
 /** The capabilities of a deck's track; an empty deck counts as a tracker. */

@@ -113,6 +113,7 @@ export class XmpEngine implements DeckEngine {
   private deck: number;
   private loaded = false;
   private headView: Int32Array | null = null;
+  private readonly views = new Map<number, { buf: ArrayBufferLike; leftAt: number; rightAt: number; result: { left: Float32Array; right: Float32Array } }>();
   private headPtr = 0;
 
   private constructor(ex: XmpExports) {
@@ -181,10 +182,16 @@ export class XmpEngine implements DeckEngine {
     const n = Math.min(frames, MAX_RENDER_FRAMES);
     this.ex.dj_render(this.deck, n);
     const buf = this.ex.memory.buffer;
-    return {
-      left: new Float32Array(buf, this.ex.dj_left(this.deck), n),
-      right: new Float32Array(buf, this.ex.dj_right(this.deck), n),
-    };
+    const left = this.ex.dj_left(this.deck);
+    const right = this.ex.dj_right(this.deck);
+    // The views are made once per call size and only again when the WASM memory or the buffers move: this runs on
+    // the audio thread, where garbage means collector pauses.
+    let cached = this.views.get(n);
+    if (!cached || cached.buf !== buf || cached.leftAt !== left || cached.rightAt !== right) {
+      cached = { buf, leftAt: left, rightAt: right, result: { left: new Float32Array(buf, left, n), right: new Float32Array(buf, right, n) } };
+      this.views.set(n, cached);
+    }
+    return cached.result;
   }
 
   /**

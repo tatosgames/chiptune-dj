@@ -341,11 +341,11 @@ index 8e05114..1371cd1 100644
  
  	// Runs DSP for specified number of clocks (~1024000 per second). Every 32 clocks
 diff --git a/gme/Spc_Emu.cpp b/gme/Spc_Emu.cpp
-index 0b69e30..6bb6a7f 100644
+index 0b69e30..2b34299 100644
 --- a/gme/Spc_Emu.cpp
 +++ b/gme/Spc_Emu.cpp
 @@ -1,7 +1,10 @@
-+// Modified by Lucatronico Chiptune DJ on 2026-12-08: per-voice level and pitch meters (gme_voice_meter).
++// Modified by Lucatronico Chiptune DJ on 2026-12-08: per-voice level and pitch meters (gme_voice_meter); smaller resampler refills.
  // Game_Music_Emu https://bitbucket.org/mpyne/game-music-emu/
  
  #include "Spc_Emu.h"
@@ -355,7 +355,16 @@ index 0b69e30..6bb6a7f 100644
  #include "blargg_endian.h"
  #include <stdlib.h>
  #include <string.h>
-@@ -373,3 +376,17 @@ blargg_err_t Spc_Emu::play_( long count, sample_t* out )
+@@ -366,6 +369,8 @@ blargg_err_t Spc_Emu::play_( long count, sample_t* out )
+ 		if ( remain > 0 )
+ 		{
+ 			long n = resampler.max_write();
++			// Chiptune DJ: refill in small steps so no single call emulates 50 ms at once (same output).
++			if ( n > 256 ) n = 256;
+ 			RETURN_ERR( play_and_filter( n, resampler.buffer() ) );
+ 			resampler.write( n );
+ 		}
+@@ -373,3 +378,17 @@ blargg_err_t Spc_Emu::play_( long count, sample_t* out )
  	check( remain == 0 );
  	return 0;
  }

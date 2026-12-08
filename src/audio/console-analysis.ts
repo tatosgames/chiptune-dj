@@ -25,11 +25,26 @@ const FRAMES = 128;
 const MAX_ANALYSIS_MS = 8 * 60 * 1000;
 const SEGMENT_SECONDS = 10;
 
+/** The decoder used last, kept for the next track of the same decoder (its memory is tens of megabytes). */
+let last: { module: WebAssembly.Module; engine: ConsoleEngine } | null = null;
+
 export function analyzeConsoleTrack(request: Omit<AnalysisRequest, 'id'>): TrackAnalysis | undefined {
-  const engine = new ConsoleEngine(request.module, request.format, '', request.companions, request.subsong);
+  let engine: ConsoleEngine;
+  if (last?.module === request.module) {
+    engine = last.engine;
+    engine.retarget(request.format, '', request.companions, request.subsong);
+  } else {
+    engine = new ConsoleEngine(request.module, request.format, '', request.companions, request.subsong);
+  }
+  last = null;
+  clearTimeout(release);
   try {
     const meta = engine.load(new Uint8Array(request.data), RATE);
-    if (meta.durationMs > MAX_ANALYSIS_MS) return undefined;
+    if (meta.durationMs > MAX_ANALYSIS_MS) {
+      engine.dispose();
+      keep(request.module, engine);
+      return undefined;
+    }
     const analyzer = new AudioAnalyzer(RATE);
     const frames = Math.ceil((meta.durationMs / 1000) * RATE);
     for (let done = 0; done < frames && !engine.ended; done += FRAMES) {
@@ -37,9 +52,24 @@ export function analyzeConsoleTrack(request: Omit<AnalysisRequest, 'id'>): Track
       analyzer.addAudio(left, right, FRAMES);
       if (meta.capabilities.meters) analyzer.addMeters(engine.info().channel, FRAMES);
     }
-    return analyzer.finish(meta.durationMs, SEGMENT_SECONDS);
-  } finally {
+    const analysis = analyzer.finish(meta.durationMs, SEGMENT_SECONDS);
     engine.dispose();
+    keep(request.module, engine);
+    return analysis;
+  } catch (error) {
+    // The instance may be inconsistent after an error: it is not kept.
+    engine.dispose();
+    throw error;
   }
+}
+
+let release: ReturnType<typeof setTimeout> | undefined;
+
+/** Keeps the instance for the next analysis, and lets its memory go when none follows within half a minute. */
+function keep(module: WebAssembly.Module, engine: ConsoleEngine): void {
+  last = { module, engine };
+  clearTimeout(release);
+  release = setTimeout(() => { last = null; }, 30_000);
+  (release as { unref?: () => void }).unref?.();
 }
 

@@ -30,6 +30,12 @@ export interface FormatSpec {
   readonly companionFile?: boolean;
   /** Songs that can name companion files in their own folder. */
   readonly companions?: 'psf' | 'pdx';
+  /**
+   * Console formats: what a jump to another position costs the decoder. 'instant': it only walks the sequence;
+   * 'render' (the default): it emulates up to the target, quick enough for a short jump; 'slow': that emulation is
+   * heavy (seconds of stalled audio), so the track cannot be seeked while decks play.
+   */
+  readonly seek?: 'instant' | 'render' | 'slow';
 }
 
 const ascii = (bytes: Uint8Array, offset: number, tag: string) =>
@@ -109,9 +115,10 @@ export const FORMATS: readonly FormatSpec[] = [
     signature: (b) => ascii(b, 0, 'SNES-SPC700 Sound File Data') },
   { id: 'GBS', family: 'console', engine: 'gme', extensions: ['GBS'], online: true,
     signature: (b) => b.length > 112 && ascii(b, 0, 'GBS\x01') },
-  { id: 'VGM', family: 'console', engine: 'gme', extensions: ['VGM'], online: true, signature: (b) => ascii(b, 0, 'Vgm ') },
+  // The FM chips of VGM logs (YM2612, YM2151) are emulated cycle by cycle: seeking renders at about 7 times real time.
+  { id: 'VGM', family: 'console', engine: 'gme', extensions: ['VGM'], online: true, seek: 'slow', signature: (b) => ascii(b, 0, 'Vgm ') },
   // gzip-wrapped VGM; some packs keep the .vgm name.
-  { id: 'VGZ', family: 'console', engine: 'gme', extensions: ['VGZ', 'VGM'], online: true, check: gzip },
+  { id: 'VGZ', family: 'console', engine: 'gme', extensions: ['VGZ', 'VGM'], online: true, seek: 'slow', check: gzip },
   { id: 'AY', family: 'console', engine: 'gme', extensions: ['AY'], online: true, signature: (b) => ascii(b, 0, 'ZXAYEMUL') },
   { id: 'HES', family: 'console', engine: 'gme', extensions: ['HES'], online: true, signature: (b) => ascii(b, 0, 'HESM') },
   { id: 'KSS', family: 'console', engine: 'gme', extensions: ['KSS'], online: true,
@@ -119,17 +126,18 @@ export const FORMATS: readonly FormatSpec[] = [
   { id: 'SAP', family: 'console', engine: 'gme', extensions: ['SAP'], online: true,
     signature: (b) => ascii(b, 0, 'SAP\r') || ascii(b, 0, 'SAP\n') },
   // GYM logs can omit the GYMX header.
-  { id: 'GYM', family: 'console', engine: 'gme', extensions: ['GYM'], signature: (b) => ascii(b, 0, 'GYMX'), check: notHtml },
+  { id: 'GYM', family: 'console', engine: 'gme', extensions: ['GYM'], seek: 'slow', signature: (b) => ascii(b, 0, 'GYMX'), check: notHtml },
 
-  // Nintendo 64 and Game Boy Advance rips (PSF). A mini file names its library with `_lib` tags.
-  { id: 'MINIUSF', family: 'console', engine: 'usf', extensions: ['MINIUSF'], online: true, companions: 'psf',
+  // Nintendo 64 and Game Boy Advance rips (PSF). A mini file names its library with `_lib` tags. Both emulate a whole
+  // console, so a seek runs at a few times real speed at best.
+  { id: 'MINIUSF', family: 'console', engine: 'usf', extensions: ['MINIUSF'], online: true, companions: 'psf', seek: 'slow',
     signature: (b) => ascii(b, 0, 'PSF\x21') },
-  { id: 'USF', family: 'console', engine: 'usf', extensions: ['USF'], online: true, companions: 'psf',
+  { id: 'USF', family: 'console', engine: 'usf', extensions: ['USF'], online: true, companions: 'psf', seek: 'slow',
     signature: (b) => ascii(b, 0, 'PSF\x21') },
   { id: 'USFLIB', family: 'console', engine: 'usf', extensions: ['USFLIB'], companionFile: true, signature: (b) => ascii(b, 0, 'PSF\x21') },
-  { id: 'MINIGSF', family: 'console', engine: 'gsf', extensions: ['MINIGSF'], online: true, companions: 'psf',
+  { id: 'MINIGSF', family: 'console', engine: 'gsf', extensions: ['MINIGSF'], online: true, companions: 'psf', seek: 'slow',
     signature: (b) => ascii(b, 0, 'PSF\x22') },
-  { id: 'GSF', family: 'console', engine: 'gsf', extensions: ['GSF'], online: true, companions: 'psf',
+  { id: 'GSF', family: 'console', engine: 'gsf', extensions: ['GSF'], online: true, companions: 'psf', seek: 'slow',
     signature: (b) => ascii(b, 0, 'PSF\x22') },
   { id: 'GSFLIB', family: 'console', engine: 'gsf', extensions: ['GSFLIB'], companionFile: true, signature: (b) => ascii(b, 0, 'PSF\x22') },
 
@@ -139,11 +147,11 @@ export const FORMATS: readonly FormatSpec[] = [
     check: (b) => b.length >= 0x7c && ascii(b, 0, 'PSID') },
 
   // Sharp X68000: the song names an optional PDX sample bank.
-  { id: 'MDX', family: 'console', engine: 'mdx', extensions: ['MDX'], online: true, companions: 'pdx', check: isMdx },
+  { id: 'MDX', family: 'console', engine: 'mdx', extensions: ['MDX'], online: true, companions: 'pdx', seek: 'instant', check: isMdx },
   { id: 'PDX', family: 'console', engine: 'mdx', extensions: ['PDX'], companionFile: true, check: isPdx },
 
   // Farbrausch V2 modules have no signature; the decoder checks the version when it loads them.
-  { id: 'V2M', family: 'console', engine: 'v2m', extensions: ['V2M'], online: true,
+  { id: 'V2M', family: 'console', engine: 'v2m', extensions: ['V2M'], online: true, seek: 'instant',
     check: (b) => {
       if (b.length < 64 || !notHtml(b)) return false;
       const timediv = new DataView(b.buffer, b.byteOffset, b.byteLength).getUint32(0, true);
@@ -187,6 +195,29 @@ export function isCompanionExtension(ext: string): boolean {
 /** Songs that can name companion files (PSF libraries, a PDX bank) to fetch from their folder. */
 export function namesCompanions(ext: string): boolean {
   return formatsForExtension(ext).some((spec) => !!spec.companions);
+}
+
+export function formatById(id: string): FormatSpec | undefined {
+  return FORMATS.find((spec) => spec.id === id.toUpperCase());
+}
+
+/** MIDI data past this stalls the audio for seconds and takes hundreds of megabytes (about 300 bytes per event). */
+const MAX_MIDI_BYTES = 1536 * 1024;
+/** An RMI file may carry its own SoundFont, parsed when it loads. */
+const MAX_RMI_BYTES = 16 * 1024 * 1024;
+const MAX_TRACKER_BYTES = 48 * 1024 * 1024;
+/** Console decoders hold their ROM several times over. */
+const MAX_CONSOLE_BYTES = 64 * 1024 * 1024;
+
+/** Whether a file is larger than a phone can load without running out of memory or stalling the audio. */
+export function tooLargeToPlay(bytes: Uint8Array, spec: FormatSpec | undefined): boolean {
+  if (!spec) return bytes.length > MAX_CONSOLE_BYTES;
+  if (spec.family === 'tracker') return bytes.length > MAX_TRACKER_BYTES;
+  if (spec.family === 'console') return bytes.length > MAX_CONSOLE_BYTES;
+  // RMI: a RIFF file whose first chunk is the MIDI data, optionally followed by a sound bank.
+  const riff = ascii(bytes, 0, 'RIFF') && ascii(bytes, 8, 'RMID') && ascii(bytes, 12, 'data') && bytes.length >= 20;
+  const midi = riff ? new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength).getUint32(16, true) : bytes.length;
+  return midi > MAX_MIDI_BYTES || bytes.length > MAX_RMI_BYTES;
 }
 
 /** Extensions the online catalog may serve as songs. */

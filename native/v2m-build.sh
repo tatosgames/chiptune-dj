@@ -33,6 +33,28 @@ source = source.replace(before, """            {
 path.write_text(source)
 PY
 
+# Player fixes (normal playback is unchanged):
+# - a time signature whose denominator is 0 or more than four times its numerator divided by zero or never returned;
+# - Play(ms) kept adding to the sample delta while it skipped ahead, so a seek landed far too early;
+# - a speech table larger than its 256 slots wrote past them.
+python3 - "$tmp/v2mplayer.cpp" <<'PY'
+from pathlib import Path
+import sys
+path = Path(sys.argv[1])
+source = path.read_text(errors="surrogateescape")
+for before, after in [
+    ("    uint32_t qpb=(m_state.num*4/m_state.den);\n",
+     "    uint32_t qpb=m_state.den ? (m_state.num*4/m_state.den) : 4;\n    if (!qpb) qpb = 1;\n"),
+    ("        cursmpl += m_state.smpldelta;\n        Tick();\n",
+     "        cursmpl += m_state.smpldelta;\n        m_state.smpldelta = 0;\n        Tick();\n"),
+    ("        for (uint32_t i = 0; i < n; i++)\n", "        for (uint32_t i = 0; i < n && i < 256; i++)\n"),
+]:
+    if source.count(before) != 1:
+        raise SystemExit("Unexpected webV2M revision (v2mplayer.cpp)")
+    source = source.replace(before, after)
+path.write_text(source, errors="surrogateescape")
+PY
+
 flags=(--target=wasm32-wasip1 -O3 -flto -fno-strict-aliasing -DNDEBUG -DEMSCRIPTEN -DRONAN -DNO_DEBUG_LOGS -w -I"$tmp")
 mkdir -p "$HERE/../public/console"
 "$WASI_SDK/bin/clang++" "${flags[@]}" -std=c++14 -fno-exceptions -mexec-model=reactor \

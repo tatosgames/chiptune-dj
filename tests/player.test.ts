@@ -364,6 +364,33 @@ describe('Player with Auto DJ', () => {
     vi.unstubAllGlobals();
   });
 
+  it('skips the opening of an incoming track only when its decoder can afford the jump', async () => {
+    const run = async (capabilities: Partial<ModuleMeta['capabilities']>, introMs: number) => {
+      const mixer = new FakeMixer();
+      const player = new Player(mixer);
+      player.setPlaylist(tracks);
+      player.setAutoDj(true);
+      await player.playIndex(0);
+      await flush();
+      const steps = [{ order: 0, pattern: 0, startRow: 0, endRow: 10, startMs: 0, durationMs: 10000, notes: 0, activeChannels: 0,
+        energy: 0.5, firstSoundRow: 0, lastSoundRow: 9, rowMs: 1000 }];
+      mixer.meta[1] = {
+        ...META, format: 'X', capabilities: { ...GRID_CAPABILITIES, grid: false, ...capabilities },
+        analysis: {
+          steps, loopsTo: -1, durationMs: 10000, firstSoundMs: introMs, lastSoundMs: 9000,
+          intro: { start: { step: 0, row: introMs / 1000, ms: introMs }, endMs: introMs + 1000 },
+          outro: { start: { step: 0, row: 8, ms: 8000 }, endMs: 9000 }, introEnergy: 0.3, outroEnergy: 0.3,
+        },
+      };
+      player.startMix('pattern');
+      return mixer.sent.some((c) => c.type === 'jump' && c.deck === 1);
+    };
+    expect(await run({ seek: true, instantSeek: true }, 5000)).toBe(true); // sequence-only decoder: any jump
+    expect(await run({ seek: true, instantSeek: false }, 1500)).toBe(true); // rendering decoder: a short one
+    expect(await run({ seek: true, instantSeek: false }, 5000)).toBe(false); // too long to render while a deck plays
+    expect(await run({ seek: false, instantSeek: false }, 1500)).toBe(false); // heavy emulation: never
+  });
+
   it('only crossfades into a console track that cannot change speed', async () => {
     const mixer = new FakeMixer();
     const player = new Player(mixer);
