@@ -29,7 +29,7 @@ const COMPANION_EXTENSIONS = new Set(['USFLIB', 'GSFLIB']);
 
 export interface LibraryTrack extends CollectionTrack {
   getData: Track['getData'];
-  getCompanions?: () => Promise<Record<string, ArrayBuffer>>;
+  getCompanions?: Track['getCompanions'];
 }
 
 export function supportedFormat(ext: string): boolean {
@@ -103,7 +103,8 @@ export class Library {
         source: 'set' as const,
         ext: extOf(t.file),
         playable: supportedFormat(extOf(t.file)),
-        getData: async () => this.fetchAudio(`set:${t.file}`, catalogFileUrl(base, t.file), 'The bundled track could not be loaded'),
+        getData: async (priority) =>
+          this.fetchAudio(`set:${t.file}`, catalogFileUrl(base, t.file), 'The bundled track could not be loaded', priority),
       }));
     } catch (err) {
       reportError(new AppError('NETWORK_FAILED', 'The bundled track list could not be loaded', { cause: err, details: { url: `${base}index.json` } }), 'library.setTracks');
@@ -157,8 +158,8 @@ export class Library {
           bpm: track.bpm ?? (estimate ? { min: estimate, max: estimate } : undefined),
           estimated: !!estimate && !track.bpm,
           key: keys[file]?.key,
-          getData: async () => this.fetchAudio(id, catalogFileUrl(base, file), 'This track could not be downloaded'),
-          getCompanions: companionPaths?.length ? async () => {
+          getData: async (priority) => this.fetchAudio(id, catalogFileUrl(base, file), 'This track could not be downloaded', priority),
+          getCompanions: companionPaths?.length ? async (priority) => {
             const folder = file.slice(0, file.lastIndexOf('/') + 1);
             const files = companionPaths.map((file) => {
               const url = catalogFileUrl(base, file);
@@ -171,7 +172,7 @@ export class Library {
             });
             return Object.fromEntries(await Promise.all(files.map(async ({ url, name }) => [
               name,
-              await this.fetchAudio(`companion:${url}`, url, 'A companion file for this track could not be downloaded'),
+              await this.fetchAudio(`companion:${url}`, url, 'A companion file for this track could not be downloaded', priority),
             ])));
           } : undefined,
         };
@@ -254,9 +255,9 @@ export class Library {
     return added;
   }
 
-  private fetchAudio(id: string, url: string, message: string): Promise<ArrayBuffer> {
+  private fetchAudio(id: string, url: string, message: string, priority: RequestPriority = 'high'): Promise<ArrayBuffer> {
     return this.cached(id, async () => {
-      const response = await fetch(url);
+      const response = await fetch(url, { priority });
       if (!response.ok || response.headers.get('Content-Type')?.startsWith('text/html')) {
         throw new AppError('NETWORK_FAILED', message, { details: { url, status: response.status } });
       }

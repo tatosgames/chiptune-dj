@@ -10,8 +10,14 @@ interface SearchItem {
   ticket?: string;
 }
 
+const RECENT_AUDIO_LIMIT = 8;
+const RECENT_AUDIO_BYTES = 16 * 1024 * 1024;
+
 export class OnlineLibrary {
   private readonly base = (import.meta.env.VITE_LIBRARY_WORKER_URL as string | undefined)?.trim().replace(/\/+$/, '');
+  private readonly recentAudio = new Map<string, ArrayBuffer>();
+  private readonly pendingAudio = new Map<string, Promise<ArrayBuffer>>();
+  private recentAudioBytes = 0;
 
   get available(): boolean { return !!this.base; }
 
@@ -38,6 +44,39 @@ export class OnlineLibrary {
   }
 
   async download(track: CollectionTrack): Promise<ArrayBuffer> {
+    const key = JSON.stringify([track.id, track.description, track.ext.toUpperCase(),
+      track.description ? undefined : track.ticket ?? track.name]);
+    const cached = this.recentAudio.get(key);
+    if (cached) {
+      this.recentAudio.delete(key);
+      this.recentAudio.set(key, cached);
+      return cached.slice(0);
+    }
+
+    let pending = this.pendingAudio.get(key);
+    if (!pending) {
+      pending = this.fetchAudio(track).then((data) => {
+        this.rememberAudio(key, data);
+        return data;
+      }).finally(() => this.pendingAudio.delete(key));
+      this.pendingAudio.set(key, pending);
+    }
+    // The preview mixer transfers ownership of its buffer to the AudioWorklet.
+    return (await pending).slice(0);
+  }
+
+  private rememberAudio(key: string, data: ArrayBuffer): void {
+    if (data.byteLength > RECENT_AUDIO_BYTES) return;
+    this.recentAudio.set(key, data);
+    this.recentAudioBytes += data.byteLength;
+    for (const [oldest, buffer] of this.recentAudio) {
+      if (this.recentAudio.size <= RECENT_AUDIO_LIMIT && this.recentAudioBytes <= RECENT_AUDIO_BYTES) break;
+      this.recentAudio.delete(oldest);
+      this.recentAudioBytes -= buffer.byteLength;
+    }
+  }
+
+  private async fetchAudio(track: CollectionTrack): Promise<ArrayBuffer> {
     if (track.ticket) {
       const response = await fetch(this.url('audio', 'ticket', track.ticket));
       if (response.ok) return response.arrayBuffer();

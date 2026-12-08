@@ -29,8 +29,14 @@ export interface Track {
   /** File extension shown as a tag (MOD, XM, IT...). */
   ext: string;
   bpm?: TempoRange;
-  getData(): Promise<ArrayBuffer>;
-  getCompanions?(): Promise<Record<string, ArrayBuffer>>;
+  getData(priority?: RequestPriority): Promise<ArrayBuffer>;
+  getCompanions?(priority?: RequestPriority): Promise<Record<string, ArrayBuffer>>;
+}
+
+type TrackBytes = [ArrayBuffer, Record<string, ArrayBuffer> | undefined];
+
+async function readTrack(track: Track, priority: RequestPriority): Promise<TrackBytes> {
+  return Promise.all([track.getData(priority), track.getCompanions?.(priority)]);
 }
 
 export interface AutoDjSettings {
@@ -100,6 +106,7 @@ export class Player {
   /** Track id loaded on each deck, to file its loudness when the worklet reports it. */
   private deckTrack: [string | null, string | null] = [null, null];
   private nextLoadToken = 0;
+  private nextPrefetch: { id: string; bytes: Promise<TrackBytes>; preparing: boolean } | null = null;
   private currentLoadToken = 0;
   private loading = false;
   private fadeInDeck: DeckId | null = null;
@@ -196,6 +203,7 @@ export class Player {
   async playIndex(i: number): Promise<void> {
     const track = this.tracks[i];
     if (!track) return;
+    const prefetched = this.nextPrefetch?.id === track.id ? this.nextPrefetch.bytes : undefined;
     const fadeIn = !this.playing || this.fadeInDeck !== null || this.timers.pause !== null;
     this.stopClock('pause');
     this.fadeInDeck = null;
@@ -211,7 +219,10 @@ export class Player {
     this.error = null;
     this.changed();
     try {
-      const [data, companions] = await Promise.all([track.getData(), track.getCompanions?.()]);
+      const [data, companions] = await (prefetched?.catch((error: unknown) => {
+        if (token !== this.currentLoadToken) throw error;
+        return readTrack(track, 'high');
+      }) ?? readTrack(track, 'high'));
       if (token !== this.currentLoadToken) return;
       const meta = await this.loadDeck(this.active, track, data, companions);
       if (token !== this.currentLoadToken) return;
@@ -244,6 +255,7 @@ export class Player {
     if (this.timers.pause !== null) {
       this.stopClock('pause');
       this.mixer.fadeTransport(1, this.transportFadeSeconds());
+      void this.preloadNext();
     } else if (this.playing) {
       const end = this.mixer.fadeTransport(0, this.transportFadeSeconds());
       this.onAudioClock('pause', (now) => {
@@ -255,6 +267,7 @@ export class Player {
       this.mixer.send({ type: 'play', deck: this.active });
       if (this.mix?.phase === 'fading') this.mixer.send({ type: 'play', deck: this.mix.to });
       this.mixer.fadeTransport(1, this.transportFadeSeconds());
+      void this.preloadNext();
     }
   }
 
@@ -364,7 +377,7 @@ export class Player {
     this.mixer.setDeckGain(to, 0);
     this.changed();
     try {
-      const [data, companions] = await Promise.all([track.getData(), track.getCompanions?.()]);
+      const [data, companions] = await readTrack(track, 'high');
       if (this.mix !== mix) return;
       await this.loadDeck(to, track, data, companions);
       if (this.mix !== mix) return;
@@ -421,6 +434,7 @@ export class Player {
 
   private invalidateNext() {
     this.nextReady = false;
+    this.nextPrefetch = null;
     this.nextLoadToken++;
   }
 
@@ -448,15 +462,29 @@ export class Player {
   }
 
   private async preloadNext(): Promise<void> {
-    if (!this.autoDj || this.mix || this.loading || this.index < 0) return;
+    if (!this.playing || this.timers.pause !== null || this.mixer.ctx.state !== 'running' ||
+      this.mix || this.loading || this.index < 0) return;
     const track = this.tracks[this.nextIndex()];
     if (!track) return;
+    if (this.nextPrefetch?.id !== track.id) {
+      const bytes = readTrack(track, 'low');
+      // Manual playback can reuse the bytes. A background failure must not stop the live track.
+      void bytes.catch(() => {});
+      this.nextPrefetch = { id: track.id, bytes, preparing: false };
+    }
+    const prefetch = this.nextPrefetch;
+    // Manual playback warms the bytes. Auto DJ also needs the idle deck ready to mix.
+    if (!this.autoDj || prefetch.preparing) return;
+    prefetch.preparing = true;
     const deck = this.idle;
     const token = ++this.nextLoadToken;
-    this.nextReady = false;
     try {
-      const [data, companions] = await Promise.all([track.getData(), track.getCompanions?.()]);
+      const [data, companions] = await prefetch.bytes;
       if (token !== this.nextLoadToken) return;
+      if (!this.playing || this.timers.pause !== null || this.mixer.ctx.state !== 'running') {
+        prefetch.preparing = false;
+        return;
+      }
       await this.loadDeck(deck, track, data, companions);
       if (token !== this.nextLoadToken) return;
       this.mixer.setDeckGain(deck, 0);
@@ -746,6 +774,7 @@ export class Player {
         break;
       case 'state': {
         if (ev.deck !== this.active) break;
+        if (ev.state.playing) void this.preloadNext();
         const info = ev.state.info;
         if (this.autoDj && this.timers.pause === null && ev.state.playing && info && this.mixer.meta[this.active]?.timeline === 'time' &&
           info.totalMs - info.timeMs <= 4000) this.startMix('now');

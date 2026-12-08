@@ -4,6 +4,7 @@ import type { Player, Track } from '../src/dj/player';
 import { LibraryController } from '../src/library/controller';
 import type { Library, LibraryTrack } from '../src/library/library';
 import type { LibraryView } from '../src/ui/library-view';
+import { LibraryArchive, type ArchivePage } from '../src/library/archive';
 
 type ViewActions = ConstructorParameters<typeof LibraryView>[0];
 const view = vi.hoisted(() => ({ render: vi.fn(), open: vi.fn(), actions: null as ViewActions | null }));
@@ -46,6 +47,34 @@ function setup() {
 }
 
 describe('library controller', () => {
+  it('keeps archive search rows on screen until the next search finishes', async () => {
+    const { controller, current, other, actions } = setup();
+    const page = (track: LibraryTrack): ArchivePage => ({
+      path: '', page: 0, pages: 1, total: 2, directories: [], tracks: [track], matches: 1,
+    });
+    let finish!: (value: ArchivePage) => void;
+    const pending = new Promise<ArchivePage>((resolve) => { finish = resolve; });
+    const search = vi.spyOn(LibraryArchive.prototype, 'search')
+      .mockResolvedValueOnce(page(current)).mockReturnValueOnce(pending);
+    try {
+      await controller.init();
+      controller.open({} as HTMLElement);
+      actions.onArchiveBrowse(0, 0, { query: 'first', format: '', playable: false });
+      await Promise.resolve();
+      actions.onArchiveBrowse(0, 0, { query: 'second', format: '', playable: false });
+      expect(view.render).toHaveBeenLastCalledWith(expect.objectContaining({
+        archiveLoading: true, archive: expect.objectContaining({ tracks: [current] }),
+      }));
+      finish(page(other));
+      await Promise.resolve();
+      expect(view.render).toHaveBeenLastCalledWith(expect.objectContaining({
+        archiveLoading: false, archive: expect.objectContaining({ tracks: [other] }),
+      }));
+    } finally {
+      search.mockRestore();
+    }
+  });
+
   it('opens the bundled catalog even when browser storage is unavailable', async () => {
     const { controller, library, current, actions } = setup();
     library.collectionState.mockRejectedValue(new Error('blocked'));

@@ -41,7 +41,7 @@ The project owner has authorized the internal and licensed audio assets for this
 
 Filter **Tracks** or **Favorites** by title, game, console, or BPM similar to the playing track. The heart toggles a favorite, the check button selects a track, and the play button starts an isolated preview. On touch, swipe left to toggle a favorite or right to select a track. Stop the preview to resume the main set.
 
-Browse the published Chiptune.app archive by folder. The Library loads one page of entries at a time and shows links to the source tracks. The **Online** search also supports searching by track or game.
+In **Browse**, open a folder or search titles and paths in the published Chiptune.app snapshot. A partial last word such as `green hil` finds `Green Hill`. Title matches appear first, and alternate matches for the same song can be expanded from its row. Use **Playable** and **Format** to narrow the results. Returning to a folder restores its previous page and scroll position. **Online** searches the live Chiptune.app catalog.
 
 Use the selection bar to append tracks or replace upcoming tracks in the queue. Export or import favorites as a versioned JSON file from **Favorites**. Imported files, favorites, and the queue are stored on the device.
 

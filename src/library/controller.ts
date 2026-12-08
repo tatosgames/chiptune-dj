@@ -12,7 +12,7 @@ import {
 import { Library, type LibraryTrack } from './library';
 import { OnlineLibrary } from './online';
 import { ONLINE_AUDIO_EXTENSIONS } from './online-formats';
-import { LibraryArchive, type ArchivePage } from './archive';
+import { LibraryArchive, type ArchiveFilters, type ArchivePage } from './archive';
 
 export class LibraryController {
   readonly preview: LibraryPreview;
@@ -49,7 +49,7 @@ export class LibraryController {
       onStopPreview: () => void this.preview.stop(),
       onQueue: (mode) => this.applySelection(mode),
       onOnlineSearch: (query) => void this.search(query),
-      onArchiveBrowse: (folder, page) => void this.browseArchive(folder, page),
+      onArchiveBrowse: (folder, page, filters) => void this.browseArchive(folder, page, filters),
       onOnlineImport: (track) => void this.importTrack(track),
       onAddFiles: (files) => void this.addFiles(files),
       onExport: () => this.downloadFavorites(),
@@ -121,7 +121,11 @@ export class LibraryController {
   private didClose(): void {
     this.opened = false;
     this.onlineRequest?.abort();
-    this.archiveRequest?.abort();
+    if (this.archiveRequest) {
+      this.archiveRequest.abort();
+      this.archiveRequest = null;
+      this.archivePage = undefined;
+    }
     void this.preview.stop();
   }
 
@@ -192,7 +196,10 @@ export class LibraryController {
       online: this.results.map((track) => this.local.get(track.id) ?? track),
       archive: this.archivePage && {
         ...this.archivePage,
-        tracks: this.archivePage.tracks.map((track) => this.local.get(track.id) ?? track),
+        tracks: this.archivePage.tracks.map((track) => {
+          const local = this.local.get(track.id);
+          return local ? { ...local, name: track.name, description: track.description } : track;
+        }),
       },
       archiveLoading: !!this.archiveRequest,
       archiveError: this.archiveError,
@@ -258,11 +265,11 @@ export class LibraryController {
   private async search(query: string): Promise<void> {
     this.onlineRequest?.abort();
     this.onlineRequest = null;
-    this.results = [];
-    this.onlineTotal = 0;
     this.message = '';
     const term = query.trim();
     if (term.length < 2) {
+      this.results = [];
+      this.onlineTotal = 0;
       this.render();
       return;
     }
@@ -284,15 +291,18 @@ export class LibraryController {
     }
   }
 
-  private async browseArchive(folder: number, page: number): Promise<void> {
+  private async browseArchive(folder: number, page: number, filters?: ArchiveFilters): Promise<void> {
     this.archiveRequest?.abort();
     const request = new AbortController();
     this.archiveRequest = request;
-    this.archivePage = undefined;
+    const searching = filters && (filters.query.trim() || filters.format || filters.playable);
+    if (!searching) this.archivePage = undefined;
     this.archiveError = undefined;
     this.render();
     try {
-      const result = await this.archive.browse(folder, page, this.online.available, request.signal);
+      const result = searching
+        ? await this.archive.search(filters, page, this.online.available, request.signal)
+        : await this.archive.browse(folder, page, this.online.available, request.signal);
       if (!request.signal.aborted) this.archivePage = result;
     } catch (error) {
       if (!request.signal.aborted) this.archiveError = error instanceof AppError

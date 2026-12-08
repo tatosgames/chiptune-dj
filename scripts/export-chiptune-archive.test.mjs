@@ -6,6 +6,7 @@ import { DatabaseSync } from 'node:sqlite';
 import test from 'node:test';
 import { exportArchive } from './export-chiptune-archive.mjs';
 import { run } from './import-chiptune-catalog.mjs';
+import { archiveBucket, archivePlayableSource, archiveTerms } from '../src/library/archive-index.mjs';
 
 const directory = (path, count) => ({ path, count, type: 'directory' });
 const track = (path, songId) => ({
@@ -46,9 +47,11 @@ test('exports contiguous folder spans, multiple chunks, all aliases and original
   await writeFile(join(input, 'verified.json'), JSON.stringify(proof));
   await rm(join(input, 'catalog.json'));
   const manifest = await exportArchive(input, output);
-  assert.deepEqual(manifest, {
+  const { search, ...manifestInfo } = manifest;
+  assert.deepEqual(manifestInfo, {
     schemaVersion: 1, snapshot: manifest.snapshot, chunkSize: 256, counts: { tracks: 272, uniqueSongIds: 271 },
   });
+  assert.deepEqual(search.formats, ['vgz', 'xm']);
   assert.match(manifest.snapshot, /^[a-f0-9]{24}$/);
   assert.deepEqual(await readJson(join(output, 'manifest.json')), manifest);
   const chunks = join(output, manifest.snapshot);
@@ -70,8 +73,56 @@ test('exports contiguous folder spans, multiple chunks, all aliases and original
     tracks.map(({ path }) => path).sort());
   assert.deepEqual(entries.filter((entry) => entry.id === 'id-0').map(({ path }) => path),
     [`${a}/000.VGZ`, 'Z/no-extension']);
+  const formatPostings = await readJson(join(chunks, `search-${archiveBucket('f:vgz')}.json`));
+  assert.equal(typeof formatPostings['f:vgz'], 'string');
+  assert.deepEqual(Buffer.from(formatPostings['f:vgz'], 'base64').subarray(0, 4), Buffer.from([131, 2, 1, 1]));
   assert.deepEqual(await exportArchive(input, output), manifest);
   assert.deepEqual((await readdir(output)).sort(), [manifest.snapshot, 'manifest.json'].sort());
+});
+
+test('indexes normalized title and folder words, formats and compatible source paths', async (t) => {
+  const base = 'https://gifx.co/music/';
+  const catalog = [
+    { ...track('Été/été Sonic 2.xm', 'abc'), href: `${base}summer%20sonic.xm` },
+    { ...track('Été/Sonic Beta.xm', 'abc'), href: `${base}a%2Fb.xm` },
+    { ...track('Été/Sonic 2.spc', 'def'), href: `${base}sonic.spc?test=yes` },
+    { ...track('Été/海賊.bin', 'def'), href: `${base}track.bin` },
+  ];
+  const { input, output } = await fixture(t, new Map([
+    ['', [directory('Été', 4)]], ['Été', catalog],
+  ]), 4, 2);
+  const manifest = await exportArchive(input, output);
+  const chunks = join(output, manifest.snapshot);
+  const entries = await readJson(join(chunks, 'entries-0.json'));
+  const indexed = async (key) => {
+    const bucket = archiveBucket(key);
+    if (!manifest.search.buckets.includes(bucket)) return [];
+    const values = (await readJson(join(chunks, `search-${bucket}.json`)))[key] ?? [];
+    assert.deepEqual(values, [...new Set(values)].sort((a, b) => a - b));
+    return values.map((i) => entries[i].path);
+  };
+  const indexPaths = catalog.map(({ path }) => path).sort();
+  assert.deepEqual(manifest.search.formats, ['bin', 'spc', 'xm']);
+  assert.deepEqual(archiveTerms('  ÉTé, été!Ｓｏｎｉｃ　２  '), ['ete', 'sonic', '2']);
+  assert.deepEqual(await indexed('t:ete'), indexPaths);
+  assert.deepEqual(await indexed('t:sonic'), indexPaths.filter((path) => path.includes('Sonic')));
+  assert.deepEqual(await indexed('x:son'), indexPaths.filter((path) => path.includes('Sonic')));
+  assert.deepEqual(await indexed('n:ete'), [catalog[0].path]);
+  assert.deepEqual(await indexed('y:son'), indexPaths.filter((path) => path.includes('Sonic')));
+  assert.deepEqual(await indexed('t:海賊'), [catalog[3].path]);
+  assert.deepEqual(await indexed('f:xm'), indexPaths.filter((path) => path.endsWith('.xm')));
+  const playableBucket = archiveBucket('p:yes');
+  assert.ok(manifest.search.buckets.includes(playableBucket));
+  const { 'p:yes': encodedPlayable } = await readJson(join(chunks, `search-${playableBucket}.json`));
+  assert.equal(typeof encodedPlayable, 'string');
+  const playable = Buffer.from(encodedPlayable, 'base64');
+  const playableEntries = entries.filter((_, i) => playable[Math.floor(i / 8)] & (1 << (i % 8)));
+  assert.deepEqual(playableEntries.map(({ path }) => path), [catalog[0].path]);
+  assert.deepEqual(await indexed('t:absent'), []);
+  const aliasPairs = await readJson(join(chunks, 'aliases-0.json'));
+  assert.ok(manifest.search.aliases);
+  assert.deepEqual(aliasPairs, [3, 2, 4, 1]);
+  assert.equal(archivePlayableSource(catalog[0].href, null), undefined);
 });
 
 test('accepts a legacy completed checkpoint and rejects pending directories even with a proof', async (t) => {

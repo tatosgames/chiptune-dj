@@ -108,6 +108,7 @@ body:has(.library-dialog[open]) { overflow: hidden; }
 }
 .library-dialog button:focus-visible,
 .library-dialog input:focus-visible,
+.library-dialog select:focus-visible,
 .library-dialog a:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: -2px;
@@ -159,13 +160,40 @@ body:has(.library-dialog[open]) { overflow: hidden; }
   align-items: center;
   gap: 6px;
 }
-.library-archive-nav strong {
-  overflow: hidden;
-  text-overflow: ellipsis;
+.library-archive-path {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+  overflow: auto hidden;
   white-space: nowrap;
+  scrollbar-width: thin;
 }
-.library-archive-nav button:first-child svg {
+.library-archive-path > * { flex: none; }
+.library-archive-path > :not(:first-child)::before {
+  margin-right: 5px;
+  color: #b6bac6;
+  content: '/';
+}
+.library-dialog .library-archive-crumb {
+  border: 0;
+  padding: 0 3px;
+  background: transparent;
+  color: var(--accent);
+}
+.library-archive-nav > button:first-child svg {
   transform: rotate(90deg);
+}
+.library-archive-format {
+  min-width: 0;
+  width: 100%;
+  min-height: var(--tap);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  padding: 0 10px;
+  background: #22252c;
+  color: inherit;
+  font: inherit;
 }
 .library-archive-folders {
   display: grid;
@@ -264,6 +292,17 @@ body:has(.library-dialog[open]) { overflow: hidden; }
   color: #0b0b14; background: var(--key-color); font-weight: 700; line-height: 1.5;
 }
 .library-track-key.is-harmonic { box-shadow: 0 0 0 2px #fff; }
+.library-track-aliases {
+  margin: 0 0.75rem 0.5rem;
+  font-size: 0.75rem;
+  overflow-wrap: anywhere;
+}
+
+.library-track-aliases summary {
+  cursor: pointer;
+  padding: 0.3rem 0;
+}
+
 .library-track-note {
   display: block;
   margin-top: 5px;

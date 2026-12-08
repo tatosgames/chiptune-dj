@@ -3,6 +3,7 @@ import { mkdir, mkdtemp, open, readFile, rename, rm, stat, writeFile } from 'nod
 import { extname, join, resolve } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { parseArgs } from 'node:util';
+import { archiveBucket, archivePlayableSource, archivePrefixes, archiveTerms } from '../src/library/archive-index.mjs';
 
 const CHUNK_SIZE = 256;
 const SCHEMA_VERSION = 1;
@@ -83,6 +84,23 @@ function readFolders(db, proof) {
   return { folders, children };
 }
 
+function compactPostings(positions) {
+  if (positions.length < 32) return positions;
+  const bytes = Buffer.allocUnsafe(positions.length * 5);
+  let previous = 0;
+  let used = 0;
+  for (const position of positions) {
+    let delta = position - previous;
+    previous = position;
+    while (delta >= 128) {
+      bytes[used++] = (delta & 127) | 128;
+      delta >>>= 7;
+    }
+    bytes[used++] = delta;
+  }
+  return bytes.toString('base64', 0, used);
+}
+
 async function writeChunks(db, proof, staging) {
   const { folders, children } = readFolders(db, proof);
   const rootFiles = db.prepare("SELECT * FROM tracks WHERE instr(path, '/') = 0 ORDER BY path");
@@ -103,12 +121,24 @@ async function writeChunks(db, proof, staging) {
   let entries = [];
   let fileCount = 0;
   let directoryIndex = [];
+  const postings = new Map();
+  const playable = Buffer.alloc(Math.ceil((proof.counts.tracks + folders.length - 1) / 8));
+  const formats = new Set();
+  const firstPositions = new Map();
+  const aliasPairs = [];
+  function index(key) {
+    let positions = postings.get(key);
+    if (!positions) postings.set(key, positions = []);
+    positions.push(entryIndex);
+  }
   async function flushEntries() {
     await writeChunk('entries', Math.floor((entryIndex - 1) / CHUNK_SIZE), entries);
     entries = [];
   }
 
   for (const [id, folder] of folders.entries()) {
+    const folderTerms = archiveTerms(folder.path);
+    const folderPrefixes = archivePrefixes(folderTerms);
     const start = entryIndex;
     for (const child of children[id]) {
       entries.push(child);
@@ -121,9 +151,27 @@ async function writeChunks(db, proof, staging) {
     for (const row of files) {
       const filename = row.path.slice(row.path.lastIndexOf('/') + 1);
       const extension = extname(filename);
+      const name = filename.slice(0, filename.length - extension.length);
+      const ext = extension.slice(1).toLowerCase();
+      if (ext) {
+        formats.add(ext);
+        index(`f:${ext}`);
+      }
+      if (archivePlayableSource(row.source_url, ext)) {
+        playable[Math.floor(entryIndex / 8)] |= 1 << (entryIndex % 8);
+      }
+      const fileTerms = archiveTerms(filename);
+      const nameTerms = archiveTerms(name);
+      for (const term of new Set([...folderTerms, ...fileTerms])) index(`t:${term}`);
+      for (const term of new Set([...folderPrefixes, ...archivePrefixes(fileTerms)])) index(`x:${term}`);
+      for (const term of nameTerms) index(`n:${term}`);
+      for (const term of archivePrefixes(nameTerms)) index(`y:${term}`);
+      const firstPosition = firstPositions.get(row.song_id);
+      if (firstPosition === undefined) firstPositions.set(row.song_id, entryIndex);
+      else aliasPairs.push(entryIndex, firstPosition);
       entries.push({
         type: 'file', id: row.song_id, path: row.path,
-        name: filename.slice(0, filename.length - extension.length), ext: extension.slice(1).toLowerCase(),
+        name, ext,
         size: row.size, mtime: row.mtime, position: row.position, sourceUrl: row.source_url,
       });
       entryIndex++;
@@ -141,7 +189,21 @@ async function writeChunks(db, proof, staging) {
   }
   if (entries.length) await flushEntries();
   if (fileCount !== proof.counts.tracks) throw new Error('The export did not include every catalog track.');
-  return digest.digest('hex').slice(0, 24);
+  const shards = new Map();
+  for (const [key, positions] of postings) {
+    const id = archiveBucket(key);
+    let bucket = shards.get(id);
+    if (!bucket) shards.set(id, bucket = {});
+    bucket[key] = compactPostings(positions);
+  }
+  if (playable.some((byte) => byte !== 0)) {
+    shards.set(archiveBucket('p:yes'), { 'p:yes': playable.toString('base64') });
+  }
+  const buckets = [...shards.keys()].sort((a, b) => a - b);
+  for (const id of buckets) await writeChunk('search', id, shards.get(id));
+  if (aliasPairs.length) await writeChunk('aliases', 0, aliasPairs);
+  const search = { formats: [...formats].sort(), buckets, ranked: true, aliases: !!aliasPairs.length };
+  return { snapshot: digest.digest('hex').slice(0, 24), search };
 }
 
 export async function exportArchive(input, output) {
@@ -152,7 +214,7 @@ export async function exportArchive(input, output) {
     db.exec('PRAGMA busy_timeout = 5000; BEGIN;');
     await mkdir(output, { recursive: true });
     staging = await mkdtemp(join(output, '.archive-'));
-    const snapshot = await writeChunks(db, proof, staging);
+    const { snapshot, search } = await writeChunks(db, proof, staging);
     const destination = join(output, snapshot);
     try {
       await rename(staging, destination);
@@ -160,7 +222,7 @@ export async function exportArchive(input, output) {
       // A repeated export of the same content reuses the already committed snapshot.
       if (!(await stat(destination).catch(() => undefined))?.isDirectory()) throw error;
     }
-    const manifest = { schemaVersion: SCHEMA_VERSION, snapshot, counts: proof.counts, chunkSize: CHUNK_SIZE };
+    const manifest = { schemaVersion: SCHEMA_VERSION, snapshot, counts: proof.counts, chunkSize: CHUNK_SIZE, search };
     const manifestStaging = await mkdtemp(join(output, '.manifest-'));
     try {
       const temporary = join(manifestStaging, 'manifest.json');

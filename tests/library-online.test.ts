@@ -50,4 +50,61 @@ describe('online ticket renewal', () => {
     });
     expect(request).toHaveBeenCalledOnce();
   });
+
+  it('shares concurrent and recent downloads while giving the audio worklet its own buffer', async () => {
+    request.mockResolvedValueOnce(new Response('midi'));
+    const library = new OnlineLibrary();
+    const preview = library.download({ ...saved, ticket: 'preview-ticket' });
+    const imported = library.download({ ...saved, ticket: 'import-ticket' });
+    const previewBuffer = await preview;
+    structuredClone(previewBuffer, { transfer: [previewBuffer] });
+
+    expect(new TextDecoder().decode(await imported)).toBe('midi');
+    expect(new TextDecoder().decode(await library.download(saved))).toBe('midi');
+    expect(request).toHaveBeenCalledOnce();
+  });
+
+  it('keeps different paths apart and retries a failed request', async () => {
+    request.mockResolvedValueOnce(new Response(null, { status: 503 }))
+      .mockResolvedValueOnce(new Response('original'))
+      .mockResolvedValueOnce(new Response('alias'));
+    const library = new OnlineLibrary();
+    const track = { ...saved, ticket: 'original' };
+    const alias = { ...track, description: 'DOS/Other/Theme.mid', ticket: 'alias' };
+    const failed = await Promise.allSettled([library.download(track), library.download(track)]);
+    expect(failed.map(({ status }) => status)).toEqual(['rejected', 'rejected']);
+    expect(request).toHaveBeenCalledOnce();
+    expect(new TextDecoder().decode(await library.download(track))).toBe('original');
+    expect(new TextDecoder().decode(await library.download(alias))).toBe('alias');
+    expect(request).toHaveBeenCalledTimes(3);
+  });
+
+  it('evicts the least recently used audio at the entry limit', async () => {
+    request.mockImplementation(async () => new Response('midi'));
+    const library = new OnlineLibrary();
+    const tracks = Array.from({ length: 9 }, (_, i) => ({ ...saved, id: `chiptune:${i}`, ticket: `ticket-${i}` }));
+    for (const track of tracks.slice(0, 8)) await library.download(track);
+    await library.download(tracks[0]);
+    await library.download(tracks[8]);
+    await library.download(tracks[0]);
+    await library.download(tracks[1]);
+    expect(request.mock.calls.map(([url]) => new URL(url).searchParams.get('ticket')))
+      .toEqual([...tracks.map(({ ticket }) => ticket), 'ticket-1']);
+  });
+
+  it('evicts older audio when a few large tracks exceed the byte limit', async () => {
+    const bytes = new Uint8Array(8 * 1024 * 1024);
+    request.mockImplementation(async () => new Response(bytes));
+    const library = new OnlineLibrary();
+    const [first, second, third] = [1, 2, 3].map((id) => ({
+      ...saved, id: `chiptune:${id}`, ticket: `ticket-${id}`,
+    }));
+    await library.download(first);
+    await library.download(second);
+    await library.download(third);
+    await library.download(second);
+    await library.download(first);
+    expect(request.mock.calls.map(([url]) => new URL(url).searchParams.get('ticket')))
+      .toEqual(['ticket-1', 'ticket-2', 'ticket-3', 'ticket-1']);
+  });
 });

@@ -1,4 +1,4 @@
-import { ONLINE_AUDIO_EXTENSIONS } from '../src/library/online-formats.ts';
+import { archivePlayableSource as audioUrl } from '../src/library/archive-index.mjs';
 
 interface RateLimiter {
   limit(options: { key: string }): Promise<{ success: boolean }>;
@@ -100,21 +100,6 @@ async function readTicket(key: CryptoKey, ticket: string | null, origin: string,
   }
   if (data.expires <= now) throw new HttpError(410, 'Audio ticket expired. Search again to refresh it.');
   return data;
-}
-
-function audioUrl(href: unknown, ext: string): string | undefined {
-  if (typeof href !== 'string' || href.length > 1800 || !ONLINE_AUDIO_EXTENSIONS.has(ext)) return;
-  try {
-    const url = new URL(href);
-    if (url.origin !== 'https://gifx.co' || url.username || url.password || url.search || url.hash
-      || !url.pathname.startsWith('/music/')) return;
-    const parts = url.pathname.slice('/music/'.length).split('/').map(decodeURIComponent);
-    if (parts.some((part) => !part || part === '.' || part === '..' || /[\/\\\x00-\x1f]/.test(part))) return;
-    if (!parts.at(-1)?.toUpperCase().endsWith(`.${ext}`)) return;
-    return url.href;
-  } catch {
-    return undefined;
-  }
 }
 
 async function readLimited(response: Response, max: number): Promise<ArrayBuffer> {

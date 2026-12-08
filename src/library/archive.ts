@@ -1,12 +1,13 @@
 import { AppError } from '../errors';
 import { chiptunePage, type CollectionTrack } from './collection';
-import { ONLINE_AUDIO_EXTENSIONS } from './online-formats';
+import { archiveBucket, archivePlayableSource, archiveWords } from './archive-index.mjs';
 
 interface ArchiveManifest {
   schemaVersion: number;
   snapshot: string;
   counts: { tracks: number; uniqueSongIds: number };
   chunkSize: number;
+  search?: { formats: string[]; buckets: number[]; ranked?: boolean; aliases?: boolean };
 }
 
 interface Folder {
@@ -38,21 +39,32 @@ export interface ArchivePage {
   total: number;
   directories: ArchiveDirectory[];
   tracks: CollectionTrack[];
+  formats?: string[];
+  matches?: number;
+  aliases?: Record<string, CollectionTrack[]>;
+}
+
+export interface ArchiveFilters {
+  query: string;
+  format: string;
+  playable: boolean;
 }
 
 const PAGE_SIZE = 48;
+
+interface ArchiveMatches {
+  positions: number[];
+  alternatives: Map<number, number[]>;
+}
 
 export class LibraryArchive {
   private readonly base = `${import.meta.env.BASE_URL}catalog/chiptune-app/`;
   private manifest?: ArchiveManifest;
   private readonly cache = new Map<string, unknown>();
+  private lastSearch?: { key: string; matches: ArchiveMatches };
 
   async browse(id: number, page: number, online: boolean, signal: AbortSignal): Promise<ArchivePage> {
-    const manifest = this.manifest ?? await this.read<ArchiveManifest>('manifest.json', signal);
-    if (manifest.schemaVersion !== 1 || !/^[a-z0-9-]+$/i.test(manifest.snapshot) || manifest.chunkSize !== 256) {
-      throw new AppError('CORRUPT_FILE', 'The Chiptune.app catalog version is unsupported');
-    }
-    this.manifest = manifest;
+    const manifest = await this.loadManifest(signal);
     const { snapshot, chunkSize } = manifest;
     const folders = await this.read<Folder[]>(`${snapshot}/folders-${Math.floor(id / chunkSize)}.json`, signal);
     const folder = folders[id % chunkSize];
@@ -73,16 +85,135 @@ export class LibraryArchive {
     const tracks: CollectionTrack[] = [];
     for (const entry of entries) {
       if (entry.type === 'directory') directories.push(entry);
-      else {
-        const ext = entry.ext.toUpperCase();
-        tracks.push({
-          id: `chiptune:${entry.id}`, name: entry.name, ext, description: entry.path,
-          source: 'online', page: chiptunePage(entry.id),
-          playable: online && !!entry.sourceUrl && ONLINE_AUDIO_EXTENSIONS.has(ext),
+      else tracks.push(toTrack(entry, online));
+    }
+    return {
+      path: folder.path, page: current, pages, total: manifest.counts.tracks, directories, tracks,
+      formats: manifest.search?.formats,
+    };
+  }
+
+  async search(filters: ArchiveFilters, page: number, online: boolean, signal: AbortSignal): Promise<ArchivePage> {
+    const { snapshot, chunkSize, counts, search } = await this.loadManifest(signal);
+    if (!search) throw new AppError('NETWORK_FAILED', 'Search is unavailable for this catalog version');
+    const key = JSON.stringify([filters.query, filters.format, filters.playable, online]);
+    const { positions, alternatives } = this.lastSearch?.key === key ? this.lastSearch.matches
+      : await this.searchMatches(snapshot, search, filters, online, signal);
+    signal.throwIfAborted();
+    this.lastSearch = { key, matches: { positions, alternatives } };
+    const pages = Math.max(1, Math.ceil(positions.length / PAGE_SIZE));
+    const current = Math.max(0, Math.min(page, pages - 1));
+    const selected = positions.slice(current * PAGE_SIZE, (current + 1) * PAGE_SIZE);
+    const chunks = new Map<number, (ArchiveFile | ArchiveDirectory)[]>();
+    const chunkIds = [...new Set(selected.flatMap((position) =>
+      [position, ...(alternatives.get(position) ?? [])].map((entry) => Math.floor(entry / chunkSize))))];
+    for (let offset = 0; offset < chunkIds.length; offset += 6) {
+      signal.throwIfAborted();
+      await Promise.all(chunkIds.slice(offset, offset + 6).map(async (id) => {
+        chunks.set(id, await this.read(`${snapshot}/entries-${id}.json`, signal));
+      }));
+    }
+    const trackAt = (position: number) => {
+      const entry = chunks.get(Math.floor(position / chunkSize))?.[position % chunkSize];
+      if (entry?.type !== 'file') throw new AppError('CORRUPT_FILE', 'This catalog page is incomplete');
+      return toTrack(entry, online);
+    };
+    const tracks = selected.map(trackAt);
+    const aliases = Object.fromEntries(selected.flatMap((position, index) => {
+      const extra = alternatives.get(position);
+      return extra ? [[tracks[index].id, extra.map(trackAt)]] : [];
+    }));
+    return {
+      path: '', page: current, pages, total: counts.tracks, directories: [], tracks, aliases,
+      matches: positions.length, formats: search.formats,
+    };
+  }
+
+  private async searchMatches(snapshot: string, search: NonNullable<ArchiveManifest['search']>,
+    filters: ArchiveFilters, online: boolean, signal: AbortSignal): Promise<ArchiveMatches> {
+    const words = archiveWords(filters.query);
+    const lastWord = words.at(-1);
+    const prefix = search.ranked && !/\s$/u.test(filters.query) && lastWord &&
+      [...lastWord].length >= 3 && !words.slice(0, -1).includes(lastWord)
+      ? lastWord : undefined;
+    const terms = [...new Set(words)];
+    const keys = terms.map((term) => `t:${term}`);
+    const emptyQuery = !!filters.query.trim() && !terms.length;
+    if (filters.format) keys.push(`f:${filters.format.toLowerCase()}`);
+    if (filters.playable) keys.push('p:yes');
+    const bucketIds = [...new Set(keys.map(archiveBucket))];
+    const existing = new Set(search.buckets);
+    let positions: number[] = [];
+    if (keys.length && !emptyQuery && (!filters.playable || online) && bucketIds.every((id) => existing.has(id))) {
+      const postings = await Promise.all(bucketIds.map(async (id) => [
+        id, await this.read<Record<string, number[] | string>>(`${snapshot}/search-${id}.json`, signal),
+      ] as const));
+      const buckets = new Map(postings);
+      const postingsFor = (key: string) => buckets.get(archiveBucket(key))?.[key];
+      const playable = filters.playable ? postingsFor('p:yes') : undefined;
+      const bits = typeof playable === 'string' ? atob(playable) : undefined;
+      const listFor = (key: string) => {
+        const values = postingsFor(key);
+        return typeof values === 'string' ? readPostings(values) : values ?? [];
+      };
+      const [shortest, ...others] = keys.filter((key) => key !== 'p:yes' || !bits)
+        .map((key) => prefix && key === `t:${prefix}`
+          ? mergePositions(listFor(key), listFor(`x:${prefix}`)) : listFor(key))
+        .sort((a, b) => a.length - b.length);
+      if (shortest) {
+        positions = !others.length && !bits ? shortest : shortest.filter((position) =>
+          (!bits || bitIsSet(bits, position)) && others.every((list) => containsPosition(list, position)));
+      } else if (bits) {
+        for (let position = 0; position < bits.length * 8; position++) {
+          if (bitIsSet(bits, position)) positions.push(position);
+        }
+      }
+      if (search.ranked && terms.length && positions.length > 1) {
+        const titles = terms.map((term) => {
+          const exact = listFor(`n:${term}`);
+          return term === prefix ? mergePositions(exact, listFor(`y:${term}`)) : exact;
         });
+        const ranks: number[][] = Array.from({ length: terms.length + 1 }, () => []);
+        for (const position of positions) {
+          const rank = titles.reduce((count, title) => count + Number(containsPosition(title, position)), 0);
+          ranks[rank].push(position);
+        }
+        positions = ranks.reverse().flat();
       }
     }
-    return { path: folder.path, page: current, pages, total: manifest.counts.tracks, directories, tracks };
+
+    const alternatives = new Map<number, number[]>();
+    if (!search.aliases || positions.length < 2) return { positions, alternatives };
+    const pairs = await this.read<number[]>(`${snapshot}/aliases-0.json`, signal);
+    const groupByPosition = new Map<number, number>();
+    for (let i = 0; i < pairs.length; i += 2) {
+      groupByPosition.set(pairs[i], pairs[i + 1]);
+      groupByPosition.set(pairs[i + 1], pairs[i + 1]);
+    }
+    const displayed = new Map<number, number>();
+    const grouped = positions.filter((position) => {
+      const group = groupByPosition.get(position);
+      if (group === undefined) return true;
+      const first = displayed.get(group);
+      if (first === undefined) {
+        displayed.set(group, position);
+        return true;
+      }
+      const matches = alternatives.get(first);
+      if (matches) matches.push(position);
+      else alternatives.set(first, [position]);
+      return false;
+    });
+    return { positions: grouped, alternatives };
+  }
+
+  private async loadManifest(signal: AbortSignal): Promise<ArchiveManifest> {
+    if (this.manifest) return this.manifest;
+    const manifest = await this.read<ArchiveManifest>('manifest.json', signal);
+    if (manifest.schemaVersion !== 1 || !/^[a-z0-9-]+$/i.test(manifest.snapshot) || manifest.chunkSize !== 256) {
+      throw new AppError('CORRUPT_FILE', 'The Chiptune.app catalog version is unsupported');
+    }
+    return this.manifest = manifest;
   }
 
   private async read<T>(path: string, signal: AbortSignal): Promise<T> {
@@ -98,4 +229,66 @@ export class LibraryArchive {
     if (this.cache.size > 12) this.cache.delete(this.cache.keys().next().value!);
     return data;
   }
+}
+
+function toTrack(entry: ArchiveFile, online: boolean): CollectionTrack {
+  const ext = entry.ext.toUpperCase();
+  return {
+    id: `chiptune:${entry.id}`, name: entry.name, ext, description: entry.path,
+    source: 'online', page: chiptunePage(entry.id),
+    playable: online && !!archivePlayableSource(entry.sourceUrl, ext),
+  };
+}
+
+function containsPosition(positions: number[], target: number): boolean {
+  let start = 0;
+  let end = positions.length;
+  while (start < end) {
+    const middle = Math.floor((start + end) / 2);
+    if (positions[middle] < target) start = middle + 1;
+    else end = middle;
+  }
+  return positions[start] === target;
+}
+
+function bitIsSet(bytes: string, position: number): boolean {
+  return !!(bytes.charCodeAt(Math.floor(position / 8)) & (1 << (position % 8)));
+}
+
+function readPostings(encoded: string): number[] {
+  const bytes = atob(encoded);
+  const positions: number[] = [];
+  let previous = 0;
+  let delta = 0;
+  let shift = 0;
+  for (let i = 0; i < bytes.length; i++) {
+    const byte = bytes.charCodeAt(i);
+    delta += (byte & 127) * 2 ** shift;
+    if (byte & 128) {
+      shift += 7;
+      if (shift > 28) throw new AppError('CORRUPT_FILE', 'Invalid catalog search results');
+    } else {
+      previous += delta;
+      positions.push(previous);
+      delta = shift = 0;
+    }
+  }
+  if (shift) throw new AppError('CORRUPT_FILE', 'Incomplete catalog search results');
+  return positions;
+}
+
+function mergePositions(left: number[], right: number[]): number[] {
+  if (!left.length) return right;
+  if (!right.length) return left;
+  const merged: number[] = [];
+  let i = 0;
+  let j = 0;
+  while (i < left.length && j < right.length) {
+    const a = left[i];
+    const b = right[j];
+    merged.push(Math.min(a, b));
+    if (a <= b) i++;
+    if (b <= a) j++;
+  }
+  return merged.concat(left.slice(i), right.slice(j));
 }

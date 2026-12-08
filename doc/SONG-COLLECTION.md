@@ -14,6 +14,8 @@ A complete scan makes one request per directory and can take hours. The default 
 
 `npm run build:release` builds the PWA and packages the verified archive under `dist/catalog/chiptune-app/`. SQLite stays in the checkout. The release includes a manifest and small versioned JSON files that the Library reads on demand. The packer checks the directory, track and distinct-ID counts before accepting the snapshot. Its input must cover the entire catalog. To package a verified snapshot held elsewhere, run `npm run build:cloudflare` followed by `npm run catalog:pack -- --input <checkpoint-directory>`. The bundled songs and musicdisk credits remain in `dist/song/catalog.json`.
 
+The archive also indexes file names, paths, formats and source eligibility. Searches accept a partial final word and group matching paths by song ID. The Library requests the relevant index files and track metadata on demand. **Playable** selects formats and source URLs eligible for the audio API. The Worker still validates the audio when requested.
+
 ## Musicdisks
 
 The `musicdisks` list describes each release. Track records reference it by ID and one-based soundtrack position. Entries with `status: "linked"` include the original module URLs, source page and credits. The Library lists these entries and opens the source page to obtain the module. [Chipdisk 4 - The Essentials](https://demozoo.org/productions/182071/)

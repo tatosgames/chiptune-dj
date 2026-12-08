@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { LibraryArchive } from '../src/library/archive';
+import { archiveBucket } from '../src/library/archive-index.mjs';
 
 const manifest = { schemaVersion: 1, snapshot: 'fixture', counts: { tracks: 60, uniqueSongIds: 59 }, chunkSize: 256 };
 const track = {
@@ -22,6 +23,63 @@ function setup(assets: Record<string, unknown>) {
 afterEach(() => vi.unstubAllGlobals());
 
 describe('published library archive', () => {
+  it('matches an unfinished last word, prioritizes titles and groups matching aliases before paging', async () => {
+    const indexes: Record<string, Record<string, number[] | string>> = {};
+    for (const [key, postings] of Object.entries({
+      't:green': Buffer.from([0, 1, 1]).toString('base64'), 'x:hil': [0, 1, 2],
+      'n:green': [1, 2], 'y:hil': [1, 2],
+    })) {
+      (indexes[`search-${archiveBucket(key)}.json`] ??= {})[key] = postings;
+    }
+    const { archive, paths, signal } = setup({
+      'manifest.json': { ...manifest, search: {
+        formats: ['xm'], buckets: Object.keys(indexes).map((name) => Number(name.slice(7, -5))),
+        ranked: true, aliases: true,
+      } },
+      ...indexes, 'aliases-0.json': [2, 1],
+      'entries-0.json': [
+        { ...track, id: 'folder', name: 'Intro', path: 'Green Hills/Intro.xm' },
+        { ...track, name: 'Green Hill Zone', path: 'Sonic/Green Hill Zone.xm' },
+        { ...track, name: 'Green Hills', path: 'Tracker/Green Hills.xm' },
+      ],
+    });
+    const filters = { query: 'green hil', format: '', playable: false };
+    const result = await archive.search(filters, 0, true, signal);
+    expect(result.tracks.map(({ id }) => id)).toEqual(['chiptune:song', 'chiptune:folder']);
+    expect(result).toMatchObject({
+      matches: 2, pages: 1, aliases: { 'chiptune:song': [{ description: 'Tracker/Green Hills.xm' }] },
+    });
+    expect(paths().filter((path) => path.startsWith('entries-'))).toEqual(['entries-0.json']);
+    await expect(archive.search({ ...filters, query: 'green hil ' }, 0, true, signal)).resolves.toMatchObject({ matches: 0 });
+  });
+
+  it('intersects exact-word, format and playable postings before loading track metadata', async () => {
+    const indexes: Record<string, Record<string, number[] | string>> = {};
+    const playable = Buffer.alloc(65);
+    playable[32] = playable[64] = 2; // Entries 257 and 513.
+    for (const [key, postings] of Object.entries({
+      't:demo': [1, 257, 513], 't:intro': [1, 257, 769], 'f:xm': [1, 257, 513, 769],
+      'p:yes': playable.toString('base64'),
+    })) {
+      (indexes[`search-${archiveBucket(key)}.json`] ??= {})[key] = postings;
+    }
+    const pageEntries = [null, { ...track, path: 'Tracker/Démo/Intro.xm' }];
+    const { archive, paths, signal } = setup({
+      'manifest.json': { ...manifest, search: {
+        formats: ['xm'], buckets: Object.keys(indexes).map((name) => Number(name.slice(7, -5))),
+      } },
+      ...indexes, 'entries-1.json': pageEntries,
+    });
+    const filters = { query: 'Démo intro', format: 'XM', playable: true };
+    const result = await archive.search(filters, 0, true, signal);
+    expect(result).toMatchObject({
+      matches: 1, total: 60, formats: ['xm'],
+      tracks: [{ id: 'chiptune:song', playable: true, description: 'Tracker/Démo/Intro.xm' }],
+    });
+    expect(paths().filter((path) => path.startsWith('entries-'))).toEqual(['entries-1.json']);
+    await expect(archive.search(filters, 0, false, signal)).resolves.toMatchObject({ matches: 0 });
+  });
+
   it('browses path aliases and loads only the chunks intersecting a page', async () => {
     const first = Array(256).fill(null);
     first[250] = { type: 'directory', id: 1, name: 'Tracker', count: 60 };

@@ -56,6 +56,7 @@ class FakeMixer implements MixerPort {
   }
   emit(ev: MixerEvent) {
     if (ev.type === 'state') this.state[ev.deck] = ev.state;
+    if (ev.type === 'started') this.state[ev.deck].playing = true;
     this.fn?.(ev);
   }
   send(cmd: MixerCommand) {
@@ -116,9 +117,71 @@ async function flush() {
   for (let i = 0; i < 5; i++) await Promise.resolve();
 }
 
+function deferredTrack() {
+  let resolve!: (bytes: ArrayBuffer) => void;
+  const promise = new Promise<ArrayBuffer>((done) => { resolve = done; });
+  return { promise, resolve };
+}
+
 describe('Player with Auto DJ', () => {
   beforeEach(() => vi.useFakeTimers());
   afterEach(() => vi.useRealTimers());
+
+  it('only warms the next queued file while playing and reuses an in-flight preload for manual Next', async () => {
+    const mixer = new FakeMixer();
+    const player = new Player(mixer);
+    const next = deferredTrack();
+    const files = tracks.map((track) => ({ ...track, getData: vi.fn(track.getData) }));
+    files[1].getData.mockReturnValue(next.promise);
+    player.setPlaylist(files);
+    expect(files.every((track) => track.getData.mock.calls.length === 0)).toBe(true);
+
+    await player.playIndex(0);
+    expect(files[0].getData).toHaveBeenCalledWith('high');
+    expect(files[1].getData).toHaveBeenCalledExactlyOnceWith('low');
+    expect(files[2].getData).not.toHaveBeenCalled();
+    expect(mixer.state[1].loaded).toBe(false);
+
+    player.next();
+    expect(files[1].getData).toHaveBeenCalledTimes(1);
+    expect(files[2].getData).not.toHaveBeenCalled();
+    next.resolve(new ArrayBuffer(8));
+    await flush();
+    expect(files[1].getData).toHaveBeenCalledTimes(1);
+    expect(mixer.loads.map((load) => load.deck)).toEqual([0, 0]);
+    expect(files[2].getData).toHaveBeenCalledExactlyOnceWith('low');
+  });
+
+  it('gives a manually selected track priority and drops a stale Auto DJ preparation', async () => {
+    const mixer = new FakeMixer();
+    const player = new Player(mixer);
+    const next = deferredTrack();
+    const files = tracks.map((track) => ({ ...track, getData: vi.fn(track.getData) }));
+    files[1].getData.mockReturnValue(next.promise);
+    player.setPlaylist(files);
+    player.setAutoDj(true);
+    await player.playIndex(0);
+    await player.playIndex(2);
+    next.resolve(new ArrayBuffer(8));
+    await flush();
+    expect(files[2].getData).toHaveBeenCalledExactlyOnceWith('high');
+    expect(mixer.loads.map((load) => load.deck)).toEqual([0, 0]);
+    expect(player.nextReady).toBe(false);
+  });
+
+  it('waits for resume before warming a new successor selected while paused', async () => {
+    const mixer = new FakeMixer();
+    const player = new Player(mixer);
+    const files = tracks.map((track) => ({ ...track, getData: vi.fn(track.getData) }));
+    player.setPlaylist(files);
+    await player.playIndex(0);
+    player.togglePlay();
+    vi.advanceTimersByTime(1100);
+    player.setPlaylist([files[0], files[2]]);
+    expect(files[2].getData).not.toHaveBeenCalled();
+    player.togglePlay();
+    expect(files[2].getData).toHaveBeenCalledExactlyOnceWith('low');
+  });
 
   it('fades initial play, pause and resume over two beats at the track tempo', async () => {
     const m = new FakeMixer();
