@@ -130,8 +130,9 @@ if ('serviceWorker' in navigator && !import.meta.env.DEV) {
       },
       onRegisterError: (err) => reportError(err, 'main.serviceWorker'),
     });
-    const top = document.querySelector<HTMLElement>('.top');
-    if (top) mountUpdateUi(top, updater);
+    // Inside the header's button group, so the bar keeps one line on a phone.
+    const actions = document.querySelector<HTMLElement>('.top-actions');
+    if (actions) mountUpdateUi(actions, updater);
     Object.assign(window, { __djUpdater: updater });
   });
 }

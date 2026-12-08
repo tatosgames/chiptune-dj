@@ -56,7 +56,7 @@ button:disabled { opacity: 0.35; cursor: default; transform: none; }
 }
 
 .top { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
-.top h1 { font-size: 18px; margin: 0; letter-spacing: 0.04em; }
+.top h1 { font-size: clamp(14px, 4.3vw, 18px); margin: 0; letter-spacing: 0.02em; overflow: hidden; text-overflow: ellipsis; }
 .autodj { font-weight: 600; position: relative; -webkit-touch-callout: none; user-select: none; }
 /* Current transition style, in the corner of the DJ button. */
 .transition-badge {
@@ -65,7 +65,13 @@ button:disabled { opacity: 0.35; cursor: default; transform: none; }
 }
 .transition-badge .icon { width: 13px; height: 13px; }
 .top { position: relative; }
-.top-actions { display: flex; align-items: center; gap: 8px; }
+.top-actions { display: flex; align-items: center; gap: 6px; flex: none; }
+/* One line on a phone: the title and Auto DJ label never wrap; the title gives way first. */
+.top h1, .autodj > span:not(.transition-badge) { white-space: nowrap; }
+/* Small phones: Auto DJ shows its icon only (the label stays for screen readers). */
+@media (max-width: 379px) {
+  .autodj > span:not(.transition-badge) { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+}
 /* Small header toggle: lit (the shared pressed style) when volume matching is on, dimmed when off. */
 .normalize { width: 44px; height: 44px; min-height: 0; padding: 0; display: grid; place-items: center; opacity: 0.55; }
 .normalize .icon { width: 18px; height: 18px; }
