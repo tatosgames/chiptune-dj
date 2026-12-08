@@ -141,12 +141,19 @@ button:disabled { opacity: 0.35; cursor: default; transform: none; }
   min-height: 30px;
   font-size: 13px;
   color: #0b0c0e;
-  background: var(--accent-2);
+  /* Progress of the transition: the bright part grows over a dimmed track. */
+  --progress: 0%;
+  background:
+    linear-gradient(to right, var(--accent-2) var(--progress), transparent var(--progress)),
+    color-mix(in srgb, var(--accent-2) 55%, var(--panel));
   border-radius: 8px;
   padding: 6px 10px;
   font-weight: 600;
 }
 .mix.on { visibility: visible; }
+/* Before the crossfade starts (loading B, waiting for the boundary): a slow pulse. */
+.mix.waiting { animation: mix-wait 1.2s ease-in-out infinite alternate; }
+@keyframes mix-wait { from { opacity: 1; } to { opacity: 0.65; } }
 
 .row { display: flex; gap: 8px; }
 .row > button { flex: 1; font-size: 18px; }

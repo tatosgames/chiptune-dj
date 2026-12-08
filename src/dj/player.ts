@@ -65,6 +65,9 @@ export interface MixInfo {
   extendOrder?: number;
   /** Transition being played. */
   kind?: TransitionKind;
+  /** Audio-clock start and end of the crossfade, once it is scheduled (phase 'fading'). */
+  fadeStart?: number;
+  fadeEnd?: number;
 }
 
 export interface PlayerView {
@@ -583,6 +586,8 @@ export class Player {
     if (kind === 'cut') seconds = CUT_SECONDS;
     const beatSeconds = (info && secondsForRows(ROWS_PER_BEAT, info.bpm, info.speed, s.tempoFactor)) || 0.5;
     this.mix.phase = 'fading';
+    this.mix.fadeStart = startTime;
+    this.mix.fadeEnd = startTime + seconds;
     const end = this.mixer.crossfade(this.mix.from, this.mix.to, startTime, seconds, { kind, beatSeconds }) + 0.12;
     if (kind === 'swap') this.scheduleSwap(startTime, seconds);
     this.onAudioClock('fade', (now) => {

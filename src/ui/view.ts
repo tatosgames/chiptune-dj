@@ -77,6 +77,7 @@ export class View {
   private title = el('div', 'title');
   private trackMeta = el('div', 'tag');
   private mixBanner = el('div', 'mix');
+  private mixFrame = 0;
   private mixIcon = el('span', 'mix-icon');
   private mixText = el('span', 'mix-text');
   private shownMixKind: TransitionKind | null = null;
@@ -380,6 +381,8 @@ export class View {
     this.syncTransition();
     this.normalizeBtn.setAttribute('aria-pressed', String(this.player.normalize));
     this.mixBanner.classList.toggle('on', !!v.mix);
+    this.mixBanner.classList.toggle('waiting', !!v.mix && v.mix.phase !== 'fading');
+    if (v.mix && !this.mixFrame) this.mixFrame = requestAnimationFrame(() => this.tickMix());
 
     const channels = info?.channels ?? 0;
     if (channels !== this.strips.length) this.buildStrips(channels);
@@ -427,6 +430,19 @@ export class View {
   }
 
   /** Empties the queue after a second tap: the first tap turns the button into "Clear all?" for a few seconds. */
+  /** The banner's background fills left to right as the crossfade runs, on the audio clock. */
+  private tickMix(): void {
+    this.mixFrame = 0;
+    const mix = this.player.view().mix;
+    let progress = 0;
+    if (mix?.phase === 'fading' && mix.fadeStart !== undefined && mix.fadeEnd !== undefined) {
+      const span = Math.max(0.001, mix.fadeEnd - mix.fadeStart);
+      progress = Math.max(0, Math.min(1, (this.mixer.ctx.currentTime - mix.fadeStart) / span));
+    }
+    this.mixBanner.style.setProperty('--progress', `${(progress * 100).toFixed(1)}%`);
+    if (mix) this.mixFrame = requestAnimationFrame(() => this.tickMix());
+  }
+
   private clearButton(): HTMLButtonElement {
     const clear = iconButton('clear-queue', 'clearQueue', 'Clear queue');
     const confirmText = el('span', 'clear-confirm', 'Clear all?');
