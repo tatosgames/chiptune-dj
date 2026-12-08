@@ -1,5 +1,5 @@
 import { filterCollection, type CollectionTrack } from '../library/collection';
-import type { ArchiveFilters, ArchivePage } from '../library/archive';
+import type { ArchiveDirectory, ArchiveFilters, ArchivePage } from '../library/archive';
 import { camelotLabel, keyColor, keyCompatibility, keyName } from '../dj/key';
 import { icon, type IconName } from './icons';
 import './library.css';
@@ -61,6 +61,42 @@ const EMPTY: LibraryViewState = {
 
 /** Tabs. Chiptune.app search ('online') has no tab: Browse offers it when its own search finds nothing. */
 const MODES = { tracks: 'Tracks', favorites: 'Favorites', archive: 'Browse' } as const;
+interface ArchiveGroupAppearance {
+  icon: IconName;
+  color: string;
+}
+
+const ARCHIVE_GROUPS = [
+  ['Nintendo', ['Famicompo', 'Famicompo (NSFE)', 'Famitracker Forum Archive (NSF)', 'Nintendo',
+    'Nintendo (NSFE)', 'Nintendo 64', 'Nintendo 64 (SoundFont MIDI)', 'Nintendo Game Boy',
+    'Nintendo Game Boy Advance', 'Nintendo SNES'], { icon: 'folderNintendo', color: '#ff808d' }],
+  ['Sega', ['Sega Game Gear', 'Sega Genesis', 'Sega Master System'], { icon: 'folderSega', color: '#79b5ff' }],
+  ['Home Computers', ['High Voltage SID Collection', 'Project AY', 'Sharp X68000 MDX'],
+    { icon: 'folderComputer', color: '#74ddb0' }],
+  ['MIDI', ['Classical MIDI', 'Contemporary', 'Demo MIDI', 'Game MIDI', 'Jazz MIDI', 'MIDI', 'MIDI Datasets',
+    'OnlyMIDIs', 'Piano E-Competition MIDI', 'Roland SMF MIDI Disks', 'Sound Canvas MIDI Collection',
+    'Theme MIDI', 'Tune 1000 SMF MIDI Disks', 'vgmusic.com MIDI'], { icon: 'folderMidi', color: '#d2a7ff' }],
+  ['Trackers & Demoscene', ['Battle of the Bits', 'Farbrausch V2', 'Modland', 'The Module Collection',
+    'Ultimate Mod Collection', 'keygenmusic.org', 'modarchive.org'], { icon: 'folderTracker', color: '#ffd076' }],
+  ['Mixed Archives', [], { icon: 'folderMixed', color: '#68d7e8' }],
+] satisfies [string, string[], ArchiveGroupAppearance][];
+const ARCHIVE_COLLECTION_GROUP = new Map(ARCHIVE_GROUPS.flatMap(([group, names]) =>
+  names.map((name): [string, string] => [name, group])));
+const ARCHIVE_HIDDEN_KEY = 'chiptune-dj.browse.hidden-collections';
+const DEFAULT_HIDDEN_ARCHIVE_COLLECTIONS = [
+  'Classical MIDI', 'Demo MIDI', 'Jazz MIDI', 'MIDI', 'MIDI Datasets', 'Sound Canvas MIDI Collection',
+];
+
+function hiddenArchiveCollections(): Set<string> {
+  try {
+    const saved: unknown = JSON.parse(localStorage.getItem(ARCHIVE_HIDDEN_KEY) ?? 'null');
+    if (Array.isArray(saved)) return new Set(saved.filter((name): name is string => typeof name === 'string'));
+  } catch {
+    // Browse also works with storage disabled.
+  }
+  return new Set(DEFAULT_HIDDEN_ARCHIVE_COLLECTIONS);
+}
+
 const PLATFORM_NAMES: Record<string, string> = {
   NES: 'Nintendo NES', SNS: 'Super Nintendo', N64: 'Nintendo 64', GBY: 'Game Boy',
   GEN: 'Mega Drive', SEG: 'Sega', PSX: 'PlayStation', ARC: 'Arcade',
@@ -132,6 +168,9 @@ export class LibraryView {
   private readonly archiveNext = button('Next page', 'library-text-action', 'patternForward');
   private readonly archiveRetry = button('Retry', 'library-text-action');
   private readonly archiveFolders = el('div', 'library-archive-folders');
+  private readonly archiveVisibility = el('div', 'library-archive-visibility');
+  private readonly archiveVisibilityMessage = el('span');
+  private readonly archiveUndo = button('Undo', 'library-text-action');
   private readonly empty = el('p', 'library-empty');
   private readonly onlineFallback = el('a', 'library-source-page library-online-fallback', 'Open Chiptune.app');
   /** Shown under an empty Browse search: runs the same words on the live Chiptune.app. */
@@ -164,6 +203,9 @@ export class LibraryView {
   private archiveFormatsKey = '';
   private archivePathKey = '';
   private archiveFolderKey = '';
+  private readonly archiveHidden = hiddenArchiveCollections();
+  private readonly archiveExpanded = new Set<string>();
+  private lastVisibilityChange?: { name: string; hidden: boolean };
 
   constructor(private readonly handlers: LibraryViewHandlers) {
     this.dialog.setAttribute('aria-labelledby', 'library-title');
@@ -267,7 +309,16 @@ export class LibraryView {
     this.onlineFallback.rel = 'noopener noreferrer';
     this.onlineSearch.onclick = () => this.searchOnline();
     this.onlineBack.onclick = () => this.setMode('archive');
-    this.scroll.append(this.onlineBack, this.details, this.message, this.archiveFolders, this.results,
+    this.archiveVisibilityMessage.setAttribute('role', 'status');
+    this.archiveVisibility.append(this.archiveVisibilityMessage, this.archiveUndo);
+    this.archiveUndo.onclick = () => {
+      const change = this.lastVisibilityChange;
+      if (!change) return;
+      this.setArchiveVisibility(change.name, !change.hidden, false);
+      this.archiveFolders.querySelector<HTMLButtonElement>(`[data-collection-visibility="${CSS.escape(change.name)}"]`)
+        ?.focus({ preventScroll: true });
+    };
+    this.scroll.append(this.onlineBack, this.details, this.message, this.archiveVisibility, this.archiveFolders, this.results,
       this.empty, this.archiveRetry, this.onlineSearch, this.onlineFallback);
 
     const stop = button('Stop preview', 'library-stop', 'remove');
@@ -421,6 +472,8 @@ export class LibraryView {
     this.archiveNav.hidden = this.archiveFolders.hidden = !active;
     this.archiveFilters.hidden = !active;
     this.archiveRetry.hidden = !active || !archiveError;
+    const root = active && !this.archiveIsFiltered && this.archiveTrail.length === 1;
+    this.archiveVisibility.hidden = !root || !this.lastVisibilityChange || !!archiveLoading;
     if (!active) return;
     setPressed(this.archivePlayable, this.archiveApplied.playable);
     this.archivePlayable.disabled = !this.state.onlineAvailable && !this.archiveApplied.playable;
@@ -454,22 +507,89 @@ export class LibraryView {
       this.archivePath.scrollLeft = this.archivePath.scrollWidth;
     }
     const folders = this.archiveIsFiltered ? [] : archive?.directories ?? [];
-    const key = JSON.stringify(folders);
+    const key = JSON.stringify([root, folders, root ? [...this.archiveHidden] : []]);
     if (key !== this.archiveFolderKey) {
       this.archiveFolderKey = key;
-      this.archiveFolders.replaceChildren(...folders.map((folder) => {
-        const action = button(folder.name, 'library-text-action');
-        action.append(el('span', '', folder.count.toLocaleString('en')));
-        action.onclick = () => {
-          this.rememberArchiveScroll();
-          this.archiveTrail.push({ id: folder.id, name: folder.name, page: 0, scroll: 0 });
-          this.loadArchive(0);
-          this.archiveUp.focus();
-        };
-        return action;
-      }));
+      this.archiveFolders.replaceChildren(...(root ? this.archiveRootGroups(folders)
+        : folders.map((folder) => this.archiveFolderButton(folder))));
     }
     this.archiveFolders.hidden = !folders.length || !!archiveLoading;
+  }
+
+  private archiveFolderButton(folder: ArchiveDirectory): HTMLButtonElement {
+    const action = button(folder.name, 'library-text-action');
+    action.append(el('span', '', folder.count.toLocaleString('en')));
+    action.onclick = () => {
+      this.rememberArchiveScroll();
+      this.archiveTrail.push({ id: folder.id, name: folder.name, page: 0, scroll: 0 });
+      this.loadArchive(0);
+      this.archiveUp.focus();
+    };
+    return action;
+  }
+
+  private archiveRootGroups(folders: ArchiveDirectory[]): HTMLDetailsElement[] {
+    const groups = new Map(ARCHIVE_GROUPS.map(([name]) => [name, [] as ArchiveDirectory[]]));
+    const hidden: ArchiveDirectory[] = [];
+    for (const folder of folders) {
+      const group = this.archiveHidden.has(folder.name) ? hidden
+        : groups.get(ARCHIVE_COLLECTION_GROUP.get(folder.name) ?? 'Mixed Archives')!;
+      group.push(folder);
+    }
+    return [
+      ...ARCHIVE_GROUPS.flatMap(([name, , appearance]) => {
+        const group = groups.get(name)!;
+        return group.length ? [this.archiveGroup(name, group, appearance)] : [];
+      }),
+      ...(hidden.length ? [this.archiveGroup('Hidden', hidden)] : []),
+    ];
+  }
+
+  private archiveGroup(name: string, folders: ArchiveDirectory[], appearance?: ArchiveGroupAppearance): HTMLDetailsElement {
+    const hidden = appearance === undefined;
+    const details = el('details', 'library-archive-group');
+    details.open = this.archiveExpanded.has(name);
+    details.ontoggle = () => {
+      if (!details.isConnected) return;
+      if (details.open) this.archiveExpanded.add(name);
+      else this.archiveExpanded.delete(name);
+    };
+    const summary = el('summary');
+    const groupIcon = icon(appearance?.icon ?? 'eyeOff');
+    groupIcon.classList.add('library-archive-group-icon');
+    if (appearance) groupIcon.style.color = appearance.color;
+    const disclosure = icon('patternForward');
+    disclosure.classList.add('library-archive-disclosure');
+    summary.append(groupIcon, el('strong', '', hidden ? `View hidden (${folders.length})` : name), disclosure);
+    const rows = el('div', 'library-archive-group-rows');
+    rows.append(...folders.map((folder) => {
+      const row = el('div', 'library-archive-collection');
+      const label = `${hidden ? 'Show' : 'Hide'} ${folder.name}`;
+      const visibility = button(label, 'library-text-action library-archive-eye', hidden ? 'eyeOff' : 'eye');
+      visibility.title = label;
+      visibility.dataset.collectionVisibility = folder.name;
+      visibility.onclick = () => {
+        this.setArchiveVisibility(folder.name, !hidden);
+        this.archiveUndo.focus({ preventScroll: true });
+      };
+      row.append(this.archiveFolderButton(folder), visibility);
+      return row;
+    }));
+    details.append(summary, rows);
+    return details;
+  }
+
+  private setArchiveVisibility(name: string, hidden: boolean, undoable = true): void {
+    if (hidden) this.archiveHidden.add(name);
+    else this.archiveHidden.delete(name);
+    try {
+      localStorage.setItem(ARCHIVE_HIDDEN_KEY, JSON.stringify([...this.archiveHidden]));
+    } catch {
+      // The preference still applies for this session.
+    }
+    this.lastVisibilityChange = undoable ? { name, hidden } : undefined;
+    this.archiveVisibilityMessage.textContent = undoable ? `${name} ${hidden ? 'hidden' : 'restored'}.` : '';
+    this.refreshArchive();
   }
 
   private refreshSearch(): void {

@@ -7,6 +7,7 @@
 
 const OUTLINE = 'fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"';
 const FILLED = 'fill="currentColor"';
+const FOLDER = '<path d="M3 7a2 2 0 0 1 2 -2h4l2 3h8a2 2 0 0 1 2 2v8a2 2 0 0 1 -2 2H5a2 2 0 0 1 -2 -2z"/>';
 
 const ICONS = {
   volumeMatch: [OUTLINE, '<path d="M15 8a5 5 0 0 1 0 8"/><path d="M6 15h-2a1 1 0 0 1 -1 -1v-4a1 1 0 0 1 1 -1h2l3.5 -4.5a.8 .8 0 0 1 1.5 .5v14a.8 .8 0 0 1 -1.5 .5l-3.5 -4.5"/>'], // outline/volume-2
@@ -29,6 +30,14 @@ const ICONS = {
   queueAdd: [OUTLINE, '<path d="M19 8h-14"/><path d="M5 12h9"/><path d="M11 16h-6"/><path d="M15 16h6"/><path d="M18 13v6"/>'], // outline/playlist-add
   queueReplace: [OUTLINE, '<path d="M3 4a1 1 0 0 1 1 -1h4a1 1 0 0 1 1 1v4a1 1 0 0 1 -1 1h-4a1 1 0 0 1 -1 -1l0 -4"/><path d="M15 16a1 1 0 0 1 1 -1h4a1 1 0 0 1 1 1v4a1 1 0 0 1 -1 1h-4a1 1 0 0 1 -1 -1l0 -4"/><path d="M21 11v-3a2 2 0 0 0 -2 -2h-6l3 3m0 -6l-3 3"/><path d="M3 13v3a2 2 0 0 0 2 2h6l-3 -3m0 6l3 -3"/>'], // outline/replace
   library: [OUTLINE, '<path d="M4 20v-16h4v16zm7 0v-16h3v16zm5 -14l3 -1l4 14l-3 1z"/>'],
+  folderNintendo: [OUTLINE, FOLDER + '<path d="M8 14h4m-2 -2v4m5 0h.01m2 -3h.01"/>'],
+  folderSega: [OUTLINE, FOLDER + '<path d="M13 11l-4 4h5l-3 3"/>'],
+  folderComputer: [OUTLINE, FOLDER + '<path d="M8 12l3 2.5L8 17m5 0h3"/>'],
+  folderMidi: [OUTLINE, FOLDER + '<path d="M12 16v-5l4 1"/><ellipse cx="10.5" cy="16" rx="1.5" ry="1"/>'],
+  folderTracker: [OUTLINE, FOLDER + '<path d="M7 15h2l2 -3l2 5l2 -3h2"/>'],
+  folderMixed: [OUTLINE, FOLDER + '<path d="M8 12h8m-8 3h8m-8 3h8"/>'],
+  eye: [OUTLINE, '<path d="M3 12s3.5 -6 9 -6s9 6 9 6s-3.5 6 -9 6s-9 -6 -9 -6z"/><circle cx="12" cy="12" r="2"/>'],
+  eyeOff: [OUTLINE, '<path d="M3 3l18 18m-11.7 -11.7a2 2 0 0 0 2.7 2.7m-6 -5.3A16 16 0 0 0 3 12s3.5 6 9 6a9 9 0 0 0 4.7 -1.3M9.3 6.5A9 9 0 0 1 12 6c5.5 0 9 6 9 6a15 15 0 0 1 -2 2.6"/>'],
   autoDj: [OUTLINE, '<path d="M16 3.937a9 9 0 1 0 5 8.063"/><path d="M11 12a1 1 0 1 0 2 0a1 1 0 1 0 -2 0"/><path d="M19 4a1 1 0 1 0 2 0a1 1 0 1 0 -2 0"/><path d="M20 4l-3.5 10l-2.5 2"/>'],  // outline/vinyl
   refresh: [OUTLINE, '<path d="M20 11a8.1 8.1 0 0 0 -15.5 -2m-.5 -4v4h4"/><path d="M4 13a8.1 8.1 0 0 0 15.5 2m.5 4v-4h-4"/>'], // outline/refresh
   download: [OUTLINE, '<path d="M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2 -2v-2"/><path d="M7 11l5 5l5 -5"/><path d="M12 4l0 12"/>'], // outline/download
