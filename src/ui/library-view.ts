@@ -166,20 +166,20 @@ export class LibraryView {
   private readonly modeButtons = new Map<Mode, HTMLButtonElement>();
   private readonly search = el('input', 'library-search');
   private readonly form = el('form', 'library-search-form');
-  private readonly submit = button('Search', 'library-submit');
+  private readonly clearSearch = button('Clear search', 'library-clear', 'remove');
   private readonly filters = el('div', 'library-filter-row');
   private readonly platforms = el('div', 'library-platforms');
-  private readonly match = button('Matching songs', 'library-match');
+  private readonly match = button('Matching songs', 'library-filter-action library-match', 'metronome');
+  private readonly matchReference = el('span', 'library-match-reference');
   private readonly details = el('span', 'library-count');
   private readonly message = el('p', 'library-message');
   private readonly results = el('ul', 'library-results');
   private readonly archiveNav = el('div', 'library-archive-nav');
-  private readonly archiveFilters = el('div', 'library-filter-row');
-  private readonly archiveFormat = el('select', 'library-archive-format');
-  private readonly archivePlayable = button('Playable', 'library-platform');
+  private readonly archivePlayable = button('Playable', 'library-filter-action library-platform library-playable');
   private readonly archiveUp = button('Parent folder', 'library-text-action', 'patternBack');
   private readonly archivePath = el('div', 'library-archive-path');
   private readonly archivePrevious = button('Previous page', 'library-text-action', 'patternBack');
+  private readonly archivePage = el('span', 'library-archive-page');
   private readonly archiveNext = button('Next page', 'library-text-action', 'patternForward');
   private readonly archiveRetry = button('Retry', 'library-text-action');
   private readonly archiveFolders = el('div', 'library-archive-folders');
@@ -199,8 +199,10 @@ export class LibraryView {
   private readonly selection = el('div', 'library-selection');
   private readonly selectedCount = el('span');
   private readonly favoritesActions = el('div', 'library-actions');
+  private readonly favoritesMenu = el('div', 'library-favorites-menu');
+  private readonly favoritesMenuButton = button('Favorites actions', 'library-heading-icon', 'more');
   private readonly localActions = el('div', 'library-actions');
-  private readonly platformSelection = new Set<string>();
+  private readonly localFilters = { tracks: new Set<string>(), favorites: new Set<string>() };
   private mode: Mode = 'tracks';
   private opener?: HTMLElement;
   private state = EMPTY;
@@ -213,9 +215,10 @@ export class LibraryView {
   private archiveTrail: ArchiveLocation[] = [{ id: 0, name: 'Chiptune.app', page: 0, scroll: 0 }];
   private archiveSearchPosition: ArchivePosition = { page: 0, scroll: 0 };
   private archiveQuery = '';
+  private archiveSearchTimer?: ReturnType<typeof setTimeout>;
   private archiveApplied: ArchiveFilters = { query: '', format: '', playable: false };
   private archiveScrollTarget?: number;
-  private archiveFormatsKey = '';
+  private archiveFormats: string[] = [];
   private archivePathKey = '';
   private archiveFolderKey = '';
   private readonly archiveHidden = hiddenArchiveCollections();
@@ -226,7 +229,11 @@ export class LibraryView {
     this.dialog.setAttribute('aria-labelledby', 'library-title');
     this.dialog.addEventListener('cancel', (event) => {
       event.preventDefault();
-      this.close();
+      if (this.favoritesMenu.hidden) this.close();
+      else this.setFavoritesMenu(false, true);
+    });
+    this.dialog.addEventListener('click', (event) => {
+      if (event.target instanceof Node && !this.favoritesActions.contains(event.target)) this.setFavoritesMenu(false);
     });
 
     const frame = el('div', 'library-frame');
@@ -249,62 +256,69 @@ export class LibraryView {
 
     this.search.type = 'search';
     this.search.autocomplete = 'off';
+    this.search.enterKeyHint = 'search';
     this.search.maxLength = 100;
-    this.search.addEventListener('input', () => {
-      if (this.mode === 'online') {
-        this.onlineQuery = this.search.value;
-        this.refreshSearch();
-      } else if (this.mode === 'archive') {
-        this.archiveQuery = this.search.value;
-        if (!this.archiveQuery && this.archiveApplied.query) this.applyArchiveFilters();
-      } else {
-        this.localQuery = this.search.value;
-        this.refreshResults();
-      }
+    this.search.addEventListener('input', (event) => {
+      if (!(event instanceof InputEvent && event.isComposing)) this.changeSearch();
     });
-    this.submit.type = 'submit';
-    this.form.append(this.search, this.submit);
+    this.search.addEventListener('compositionend', () => this.changeSearch());
+    this.clearSearch.onclick = () => {
+      this.search.value = '';
+      this.changeSearch();
+      this.search.focus();
+    };
+    const searchIcon = icon('search');
+    searchIcon.classList.add('library-search-icon');
+    this.form.setAttribute('role', 'search');
+    this.form.append(searchIcon, this.search, this.clearSearch);
     this.form.onsubmit = (event) => {
       event.preventDefault();
-      if (this.mode === 'archive') {
-        this.applyArchiveFilters();
-        return;
-      }
-      // New words from Chiptune.app results search Browse first, like any search.
-      if (this.mode === 'online') {
-        this.archiveQuery = this.search.value;
-        this.setMode('archive');
-        this.applyArchiveFilters();
-      }
+      this.changeSearch(true);
     };
 
     this.platforms.setAttribute('role', 'group');
     this.platforms.setAttribute('aria-label', 'Filter by platform');
     this.match.onclick = () => {
       this.matching = !this.matching;
+      this.scroll.scrollTop = 0;
+      if (this.matching) this.platforms.scrollLeft = 0;
       this.refreshResults();
     };
-    this.filters.append(this.platforms, this.match);
+    this.archivePlayable.prepend(icon('play'));
+    this.filters.append(this.platforms, this.match, this.archivePlayable);
     const headingActions = el('div', 'library-heading-actions');
-    const importLocal = button('Add files', 'library-text-action');
+    const importLocal = button('Add files', 'library-heading-icon', 'add');
+    importLocal.title = 'Add files';
     const tracksInput = this.fileInput(true, '', (files) => this.handlers.onAddFiles(files));
     importLocal.onclick = () => tracksInput.click();
     this.localActions.append(importLocal, tracksInput);
-    const exportFavorites = button('Export JSON', 'library-text-action');
-    exportFavorites.onclick = () => this.handlers.onExport();
-    const importFavorites = button('Import JSON', 'library-text-action');
-    const favoritesInput = this.fileInput(false, '.json,application/json', ([file]) => this.handlers.onImport(file));
-    importFavorites.onclick = () => favoritesInput.click();
-    this.favoritesActions.append(importFavorites, exportFavorites, favoritesInput);
+    const exportFavorites = button('Export text', 'library-text-action');
+    exportFavorites.prepend(icon('exportFile'));
+    exportFavorites.onclick = () => {
+      this.setFavoritesMenu(false, true);
+      this.handlers.onExport();
+    };
+    const importFavorites = button('Import text', 'library-text-action');
+    importFavorites.prepend(icon('importFile'));
+    const favoritesInput = this.fileInput(false, '.txt,.json,text/plain,application/json', ([file]) => this.handlers.onImport(file));
+    importFavorites.onclick = () => {
+      this.setFavoritesMenu(false, true);
+      favoritesInput.click();
+    };
+    this.favoritesMenu.id = 'library-favorites-actions';
+    this.favoritesMenu.setAttribute('role', 'group');
+    this.favoritesMenu.setAttribute('aria-label', 'Favorites actions');
+    this.favoritesMenu.append(importFavorites, exportFavorites);
+    this.favoritesMenuButton.title = 'Favorites actions';
+    this.favoritesMenuButton.setAttribute('aria-controls', this.favoritesMenu.id);
+    this.favoritesMenuButton.onclick = () => this.setFavoritesMenu(this.favoritesMenu.hidden);
+    this.setFavoritesMenu(false);
+    this.favoritesActions.append(this.favoritesMenuButton, this.favoritesMenu, favoritesInput);
     headingActions.append(this.localActions, this.favoritesActions);
     heading.append(headingActions);
-    this.archiveFormat.setAttribute('aria-label', 'Filter by format');
-    this.archiveFormat.append(new Option('All formats', ''));
-    this.archiveFormat.onchange = () => this.applyArchiveFilters();
     this.archivePlayable.setAttribute('aria-label', 'Playable only');
-    this.archivePlayable.onclick = () => this.applyArchiveFilters(!this.archiveApplied.playable);
-    this.archiveFilters.append(this.archiveFormat, this.archivePlayable);
-    header.append(heading, tabs, this.form, this.filters, this.archiveFilters, this.archiveNav);
+    this.archivePlayable.onclick = () => this.applyArchiveFilters({ playable: !this.archiveApplied.playable });
+    header.append(heading, tabs, this.form, this.filters);
 
     this.archiveUp.onclick = () => {
       this.openArchiveAncestor(this.archiveTrail.length - 2);
@@ -315,7 +329,7 @@ export class LibraryView {
     this.archiveNav.setAttribute('role', 'navigation');
     this.archiveNav.setAttribute('aria-label', 'Catalog folders and pages');
     this.archivePath.setAttribute('aria-live', 'polite');
-    this.archiveNav.append(this.archiveUp, this.archivePath, this.archivePrevious, this.archiveNext);
+    this.archiveNav.append(this.archiveUp, this.archivePath, this.archivePrevious, this.archivePage, this.archiveNext);
 
     this.message.setAttribute('role', 'status');
     this.results.setAttribute('aria-label', 'Track list');
@@ -333,7 +347,7 @@ export class LibraryView {
       this.archiveFolders.querySelector<HTMLButtonElement>(`[data-collection-visibility="${CSS.escape(change.name)}"]`)
         ?.focus({ preventScroll: true });
     };
-    this.scroll.append(this.onlineBack, this.details, this.message, this.archiveVisibility, this.archiveFolders, this.results,
+    this.scroll.append(this.onlineBack, this.archiveNav, this.details, this.message, this.archiveVisibility, this.archiveFolders, this.results,
       this.empty, this.archiveRetry, this.onlineSearch, this.onlineFallback);
 
     const stop = button('Stop preview', 'library-stop', 'remove');
@@ -370,11 +384,14 @@ export class LibraryView {
     if (this.mode === 'archive') this.archiveScrollTarget = this.archivePosition.scroll;
     this.refreshResults();
     this.ensureArchive();
+    if (this.mode === 'archive' && this.archiveQuery.trim() !== this.archiveApplied.query) this.scheduleArchiveSearch();
   }
 
   close(): void {
     if (!this.dialog.open) return;
     this.rememberArchiveScroll();
+    clearTimeout(this.archiveSearchTimer);
+    this.setFavoritesMenu(false);
     this.dialog.close();
     this.opener?.focus();
     this.opener = undefined;
@@ -404,26 +421,61 @@ export class LibraryView {
     return input;
   }
 
+  private setFavoritesMenu(open: boolean, restoreFocus = false): void {
+    this.favoritesMenu.hidden = !open;
+    this.favoritesMenuButton.setAttribute('aria-expanded', String(open));
+    if (restoreFocus) this.favoritesMenuButton.focus();
+  }
+
+  private changeSearch(immediate = false): void {
+    const value = this.search.value;
+    this.clearSearch.hidden = !value;
+    if (this.mode === 'tracks' || this.mode === 'favorites') {
+      this.localQuery = value;
+      this.scroll.scrollTop = 0;
+      this.refreshResults();
+      return;
+    }
+    if (this.mode === 'online') this.onlineQuery = value;
+    this.archiveQuery = value;
+    if (this.mode === 'archive' && value.trim() !== this.archiveApplied.query) this.onlineSearch.hidden = true;
+    this.scheduleArchiveSearch(immediate || !value.trim());
+  }
+
+  private scheduleArchiveSearch(immediate = false): void {
+    clearTimeout(this.archiveSearchTimer);
+    const search = () => {
+      if (this.mode === 'online') this.setMode('archive');
+      if (this.mode === 'archive') this.applyArchiveFilters();
+    };
+    if (immediate) search();
+    else this.archiveSearchTimer = setTimeout(search, 300);
+  }
+
   private setMode(mode: Mode): void {
     if (mode === this.mode && mode === 'archive') return;
     this.rememberArchiveScroll();
+    clearTimeout(this.archiveSearchTimer);
+    this.setFavoritesMenu(false);
     this.mode = mode;
+    this.platforms.scrollLeft = 0;
     for (const [key, tab] of this.modeButtons) {
       if (key === (mode === 'online' ? 'archive' : mode)) tab.setAttribute('aria-current', 'page');
       else tab.removeAttribute('aria-current');
     }
     this.localActions.hidden = mode !== 'tracks';
     this.favoritesActions.hidden = mode !== 'favorites';
-    this.filters.hidden = mode === 'online' || mode === 'archive';
+    this.filters.hidden = mode === 'online';
     this.search.value = mode === 'archive' ? this.archiveQuery : mode === 'online' ? this.onlineQuery : this.localQuery;
-    this.search.placeholder = mode === 'archive' ? 'Track or folder words'
-      : mode === 'online' ? 'Search Chiptune.app' : 'Title, game, or artist';
-    this.search.setAttribute('aria-label', mode === 'archive' ? 'Search archive'
-      : mode === 'online' ? 'Search Chiptune.app' : 'Search tracks');
+    this.search.placeholder = mode === 'archive' ? 'Search tracks or folders'
+      : mode === 'online' ? 'Search Chiptune.app' : mode === 'favorites' ? 'Search favorites' : 'Search tracks';
+    this.search.setAttribute('aria-label', this.search.placeholder);
+    this.clearSearch.hidden = !this.search.value;
     if (mode === 'archive') this.archiveScrollTarget = this.archivePosition.scroll;
     else this.scroll.scrollTop = 0;
     this.refreshResults();
     this.ensureArchive();
+    if (mode === 'archive' && this.archiveQuery.trim() !== this.archiveApplied.query) this.scheduleArchiveSearch();
   }
 
   /** Runs the current Browse words on the live Chiptune.app (for songs added after the published snapshot). */
@@ -457,11 +509,15 @@ export class LibraryView {
     }
   }
 
-  private applyArchiveFilters(playable = this.archiveApplied.playable): void {
+  private applyArchiveFilters(changes: Partial<Pick<ArchiveFilters, 'format' | 'playable'>> = {}): void {
+    clearTimeout(this.archiveSearchTimer);
     this.rememberArchiveScroll();
-    const filters = { query: this.archiveQuery.trim(), format: this.archiveFormat.value, playable };
+    const filters = { ...this.archiveApplied, ...changes, query: this.archiveQuery.trim() };
     if (filters.query === this.archiveApplied.query && filters.format === this.archiveApplied.format &&
-        filters.playable === this.archiveApplied.playable && !this.state.archiveError) return;
+        filters.playable === this.archiveApplied.playable && !this.state.archiveError) {
+      this.refreshResults();
+      return;
+    }
     this.archiveApplied = filters;
     this.archiveSearchPosition = { page: 0, scroll: 0 };
     this.loadArchive(this.archivePosition.page, this.archivePosition.scroll);
@@ -485,26 +541,20 @@ export class LibraryView {
     const active = this.mode === 'archive';
     const { archive, archiveLoading, archiveError } = this.state;
     this.archiveNav.hidden = this.archiveFolders.hidden = !active;
-    this.archiveFilters.hidden = !active;
     this.archiveRetry.hidden = !active || !archiveError;
     const root = active && !this.archiveIsFiltered && this.archiveTrail.length === 1;
     this.archiveVisibility.hidden = !root || !this.lastVisibilityChange || !!archiveLoading;
     if (!active) return;
     setPressed(this.archivePlayable, this.archiveApplied.playable);
     this.archivePlayable.disabled = !this.state.onlineAvailable && !this.archiveApplied.playable;
-    if (archive?.formats) {
-      const formatsKey = archive.formats.join('|');
-      if (formatsKey !== this.archiveFormatsKey) {
-        this.archiveFormatsKey = formatsKey;
-        this.archiveFormat.replaceChildren(new Option('All formats', ''),
-          ...archive.formats.map((format) => new Option(format.toUpperCase(), format)));
-        this.archiveFormat.value = this.archiveApplied.format;
-      }
-    }
-    this.archiveFormat.disabled = this.archiveFormatsKey === '';
+    if (archive?.formats) this.archiveFormats = archive.formats;
     this.archiveUp.disabled = this.archiveIsFiltered || this.archiveTrail.length === 1;
+    this.archiveUp.hidden = this.archiveUp.disabled;
     this.archivePrevious.disabled = !!archiveLoading || !archive || archive.page === 0;
     this.archiveNext.disabled = !!archiveLoading || !archive || archive.page + 1 >= archive.pages;
+    this.archivePrevious.hidden = this.archiveNext.hidden = this.archivePage.hidden = !archive || archive.pages < 2;
+    const pageLabel = archive ? `${archive.page + 1} / ${archive.pages}` : '';
+    if (this.archivePage.textContent !== pageLabel) this.archivePage.textContent = pageLabel;
     const pathKey = this.archiveIsFiltered ? 'results' : this.archiveTrail.map(({ id }) => id).join('/');
     if (this.archivePathKey !== pathKey) {
       this.archivePathKey = pathKey;
@@ -607,36 +657,53 @@ export class LibraryView {
     this.refreshArchive();
   }
 
-  private refreshSearch(): void {
-    const online = this.mode === 'online';
+  private refreshFilterChips(tracks: readonly CollectionTrack[], local: Set<string> | undefined): void {
     const archive = this.mode === 'archive';
-    this.submit.hidden = !online && !archive;
-    this.submit.disabled = false;
-  }
-
-  private refreshPlatforms(tracks: readonly CollectionTrack[]): void {
-    const platforms = Array.from(new Set([
-      ...tracks.map((track) => track.platform ?? 'UNK'),
-      ...this.platformSelection,
-    ])).sort();
-    const key = platforms.join('|');
+    this.match.hidden = !local;
+    this.archivePlayable.hidden = !archive;
+    if (!archive && !local) return;
+    const options = new Map<string, { label: string; description: string }>();
+    options.set('', { label: 'All', description: archive ? 'All formats' : 'All tracks' });
+    if (archive) {
+      for (const format of this.archiveFormats) {
+        options.set(format, { label: format.toUpperCase(), description: `Format: ${format.toUpperCase()}` });
+      }
+    } else {
+      const tags = new Map([...local ?? []].map((id) => [id, id.slice(id.indexOf(':') + 1)]));
+      for (const { platform, ext } of tracks) {
+        if (platform && platform !== 'UNK') tags.set(`platform:${platform}`, platform);
+        else if (ext) tags.set(`format:${ext.toUpperCase()}`, ext.toUpperCase());
+        else tags.set('platform:UNK', 'UNK');
+      }
+      for (const [id, label] of [...tags].sort((a, b) => a[1].localeCompare(b[1]))) {
+        options.set(id, id.startsWith('format:') ? { label, description: `Format: ${label}` }
+          : { label: label === 'UNK' ? 'Unknown' : label, description: PLATFORM_NAMES[label] ?? label });
+      }
+    }
+    const key = `${this.mode}:${[...options.keys()].join('|')}`;
     if (key !== this.chipKey) {
       this.chipKey = key;
-      this.platforms.replaceChildren(...platforms.map((platform) => {
-        const chip = button(platform, 'library-platform');
-        chip.setAttribute('aria-label', PLATFORM_NAMES[platform] ?? platform);
-        chip.title = PLATFORM_NAMES[platform] ?? platform;
-        chip.dataset.platform = platform;
+      this.platforms.setAttribute('aria-label', archive ? 'Filter by format' : 'Filter by platform or format');
+      this.platforms.replaceChildren(this.matchReference, ...[...options].map(([id, { label, description }]) => {
+        const chip = button(label, 'library-platform');
+        chip.setAttribute('aria-label', description);
+        chip.title = description;
+        chip.dataset.filter = id;
         chip.onclick = () => {
-          if (this.platformSelection.has(platform)) this.platformSelection.delete(platform);
-          else this.platformSelection.add(platform);
-          this.refreshResults();
+          if (archive) this.applyArchiveFilters({ format: this.archiveApplied.format === id ? '' : id });
+          else if (local) {
+            if (!id) local.clear();
+            else if (!local.delete(id)) local.add(id);
+            this.scroll.scrollTop = 0;
+            this.refreshResults();
+          }
         };
         return chip;
       }));
     }
-    for (const chip of this.platforms.querySelectorAll<HTMLButtonElement>('[data-platform]')) {
-      setPressed(chip, this.platformSelection.has(chip.dataset.platform ?? ''));
+    for (const chip of this.platforms.querySelectorAll<HTMLButtonElement>('[data-filter]')) {
+      const id = chip.dataset.filter ?? '';
+      setPressed(chip, archive ? id === this.archiveApplied.format : id ? !!local?.has(id) : !local?.size);
     }
   }
 
@@ -646,23 +713,26 @@ export class LibraryView {
     const archive = this.mode === 'archive';
     const source = archive ? (s.archive?.tracks ?? []) : online ? s.online
       : this.mode === 'favorites' ? s.favorites : s.tracks;
+    const local = this.mode === 'tracks' || this.mode === 'favorites' ? this.localFilters[this.mode] : undefined;
     this.refreshArchive();
-    this.refreshSearch();
-    if (!online && !archive) this.refreshPlatforms(source);
+    this.refreshFilterChips(source, local);
     if (s.referenceBpm === null) this.matching = false;
     this.match.disabled = s.referenceBpm === null;
     setPressed(this.match, this.matching);
     const refKey = s.referenceKey ?? null;
-    const matchLabel = this.matching && s.referenceBpm !== null
-      ? `${bpmNumber.format(s.referenceBpm)} BPM${refKey !== null ? ` · ${camelotLabel(refKey)}` : ''}` : 'Matching songs';
-    if (this.match.textContent !== matchLabel) this.match.textContent = matchLabel;
+    const matchLabel = s.referenceBpm === null ? ''
+      : `${bpmNumber.format(s.referenceBpm)} BPM${refKey !== null ? ` · ${camelotLabel(refKey)}` : ''}`;
+    this.matchReference.hidden = !local || !this.matching;
+    if (this.matchReference.textContent !== matchLabel) this.matchReference.textContent = matchLabel;
     this.match.style.setProperty('--key-color', refKey !== null && this.matching ? keyColor(refKey) : 'transparent');
+    this.match.title = this.matching ? `Matching songs · ${matchLabel}` : 'Matching songs';
     this.match.setAttribute('aria-label', this.matching
       ? `Songs close to ${matchLabel}, harmonic keys first` : 'Show songs that match the current track’s BPM and key');
 
     const tracks = online || archive ? source : filterCollection([...source], {
       query: this.localQuery,
-      platforms: Array.from(this.platformSelection),
+      platforms: [...local ?? []].filter((filter) => filter.startsWith('platform:')).map((filter) => filter.slice('platform:'.length)),
+      formatsWithoutPlatform: [...local ?? []].filter((filter) => filter.startsWith('format:')).map((filter) => filter.slice('format:'.length)),
       bpm: this.matching ? s.referenceBpm : null,
       key: this.matching ? refKey : null,
     });
@@ -670,11 +740,13 @@ export class LibraryView {
     const onlineTotal = online ? ` on Chiptune.app${s.onlineTotal > source.length ? ` · ${s.onlineTotal} found` : ''}` : '';
     const countText = archive
       ? s.archive ? `${(s.archive.matches ?? s.archive.total).toLocaleString('en')} ${s.archive.matches === undefined
-        ? 'tracks' : s.archive.matches === 1 ? 'matching track' : 'matching tracks'} · Page ${s.archive.page + 1} of ${s.archive.pages}` : ''
+        ? 'tracks' : s.archive.matches === 1 ? 'matching track' : 'matching tracks'}` : ''
       : `${count} ${count === 1 ? 'track' : 'tracks'}${onlineTotal}`;
     const searching = (online && s.onlineLoading) || (archive && !!s.archiveLoading && this.archiveIsFiltered);
     const status = searching && countText ? `${countText} · Searching…` : countText;
+    this.details.hidden = archive;
     if (this.details.textContent !== status) this.details.textContent = status;
+    if (archive) this.archiveNav.setAttribute('aria-label', status ? `Catalog folders and pages, ${status}` : 'Catalog folders and pages');
     const message = (archive && count > 0 ? s.archiveError : undefined) ?? s.message ?? '';
     if (this.message.textContent !== message) this.message.textContent = message;
     this.message.hidden = !message;
@@ -684,7 +756,8 @@ export class LibraryView {
     this.onlineFallback.hidden = !online || s.onlineAvailable || count > 0;
     this.onlineBack.hidden = !online;
     const query = this.archiveApplied.query.trim();
-    this.onlineSearch.hidden = !archive || count > 0 || !!s.archiveLoading || !s.onlineAvailable || query.length < 2;
+    this.onlineSearch.hidden = !archive || count > 0 || !!s.archiveLoading || !s.onlineAvailable ||
+      query.length < 2 || this.archiveQuery.trim() !== query;
     const onlineLabel = `Search Chiptune.app for “${query}”`;
     if (!this.onlineSearch.hidden && this.onlineSearch.textContent !== onlineLabel) this.onlineSearch.textContent = onlineLabel;
     if (count === 0) this.empty.textContent = this.emptyText();

@@ -395,10 +395,10 @@ export class LibraryController {
 
   private downloadFavorites(): void {
     const tracks = this.state.favorites.map((saved) => this.local.get(saved.id) ?? saved);
-    const url = URL.createObjectURL(new Blob([exportFavorites(tracks)], { type: 'application/json' }));
+    const url = URL.createObjectURL(new Blob([exportFavorites(tracks)], { type: 'text/plain;charset=utf-8' }));
     const link = document.createElement('a');
     link.href = url;
-    link.download = 'chiptune-dj-favorites.json';
+    link.download = 'chiptune-dj-favorites.txt';
     link.click();
     setTimeout(() => URL.revokeObjectURL(url), 1000);
   }

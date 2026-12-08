@@ -33,7 +33,14 @@ export interface CollectionState {
 
 export const EMPTY_COLLECTION_STATE: CollectionState = { favorites: [], queue: [] };
 const FAVORITES_SCHEMA = 'chiptune-dj.favorites';
+const FAVORITES_TEXT_VERSION = 'Chiptune DJ Favorites\t1';
+const FAVORITES_TEXT_COLUMNS = [
+  'Title', 'ID', 'Format', 'Source', 'Platform', 'Game', 'Artist', 'Page', 'Original path',
+  'BPM min', 'BPM max', 'Estimated BPM', 'Disc', 'Track', 'Key',
+];
+const FAVORITES_TEXT_HEADER = FAVORITES_TEXT_COLUMNS.join('\t');
 export const FAVORITES_MAX_BYTES = 1024 * 1024;
+const FAVORITES_MAX_TRACKS = 5000;
 const SOURCES = new Set(['catalog', 'set', 'local', 'online']);
 
 function normalize(text: string): string {
@@ -51,13 +58,16 @@ function tempoDistance(reference: number, range: TempoRange): number {
 
 export function filterCollection(
   tracks: CollectionTrack[],
-  options: { query: string; platforms: readonly string[]; bpm: number | null; key?: number | null },
+  options: { query: string; platforms: readonly string[]; formatsWithoutPlatform?: readonly string[]; bpm: number | null; key?: number | null },
 ): CollectionTrack[] {
   const words = normalize(options.query).trim().split(/\s+/).filter(Boolean);
   const platforms = new Set(options.platforms);
+  const formats = new Set(options.formatsWithoutPlatform);
   const reference = options.bpm && Number.isFinite(options.bpm) && options.bpm > 0 ? options.bpm : null;
   const matching = tracks.flatMap((track) => {
-    if (platforms.size && !platforms.has(track.platform ?? 'UNK')) return [];
+    const platform = track.platform ?? 'UNK';
+    const formatMatch = platform === 'UNK' && formats.has(track.ext.toUpperCase());
+    if ((platforms.size || formats.size) && !platforms.has(platform) && !formatMatch) return [];
     const searchText = normalize([track.name, track.game, track.artist, track.description, track.platform, track.ext]
       .filter(Boolean).join(' '));
     if (!words.every((word) => searchText.includes(word))) return [];
@@ -77,23 +87,23 @@ export function updateQueue(queue: readonly string[], selection: readonly string
 
 export function favoriteRecord(track: CollectionTrack): CollectionTrack {
   const { id, name, ext, source, playable, platform, game, artist, bpm, estimated, page, description } = track;
-  const { discNumber, trackNumber } = track;
-  return { id, name, ext, source, playable, platform, game, artist, bpm, estimated, page, description, discNumber, trackNumber };
+  const { discNumber, trackNumber, key } = track;
+  return { id, name, ext, source, playable, platform, game, artist, bpm, estimated, page, description, discNumber, trackNumber, key };
 }
 
 export function exportFavorites(tracks: CollectionTrack[]): string {
-  const items = tracks.map(({ id, name, ext, source, platform, game, artist, bpm, estimated, page, description, discNumber, trackNumber }) =>
-    ({ id, name, ext, source, platform, game, artist, bpm, estimated, page, description, discNumber, trackNumber }));
-  return JSON.stringify({ schema: FAVORITES_SCHEMA, version: 1, items }, null, 2) + '\n';
+  const rows = tracks.map((track) => [
+    track.name, track.id, track.ext, track.source, track.platform, track.game, track.artist, track.page, track.description,
+    track.bpm?.min, track.bpm?.max, track.estimated ? 'yes' : undefined, track.discNumber, track.trackNumber, track.key,
+  ].map(escapeFavoriteField).join('\t'));
+  return [FAVORITES_TEXT_VERSION, FAVORITES_TEXT_HEADER, ...rows, ''].join('\n');
 }
 
 export function parseFavorites(contents: string): CollectionTrack[] {
-  const json = JSON.parse(contents.replace(/^\uFEFF/, ''));
-  if (json?.schema !== FAVORITES_SCHEMA || json.version !== 1 || !Array.isArray(json.items) || json.items.length > 5000) {
-    throw new AppError('CORRUPT_FILE', 'This file is not a compatible favorites list');
-  }
+  const text = contents.replace(/^\uFEFF/, '').trimStart();
+  const records = text.startsWith('{') ? readLegacyFavorites(text) : readTextFavorites(text);
   const items = new Map<string, CollectionTrack>();
-  for (const item of json.items) {
+  for (const item of records) {
     if (!item || typeof item.id !== 'string' || typeof item.name !== 'string' || typeof item.ext !== 'string' ||
       typeof item.source !== 'string' || !SOURCES.has(item.source) || !item.name.trim() ||
       item.id.length > 1024 || item.name.length > 1024 || !/^[a-z0-9]{0,16}$/i.test(item.ext) ||
@@ -107,6 +117,7 @@ export function parseFavorites(contents: string): CollectionTrack[] {
       bpm: bpm && Number.isFinite(bpm.min) && Number.isFinite(bpm.max) && bpm.min > 0 && bpm.max >= bpm.min
         ? { min: bpm.min, max: bpm.max } : undefined,
       estimated: item.estimated === true,
+      key: optionalTrackOrdinal(item.key, 23),
       page: item.id.startsWith('chiptune:') ? chiptunePage(item.id.slice(9)) : item.source === 'catalog'
         ? optionalText(item.page, 2048) : undefined,
       description: optionalText(item.description, 2048),
@@ -115,6 +126,49 @@ export function parseFavorites(contents: string): CollectionTrack[] {
     });
   }
   return [...items.values()];
+}
+
+function escapeFavoriteField(value: string | number | undefined): string {
+  return String(value ?? '').replace(/\\/g, '\\\\').replace(/\t/g, '\\t').replace(/\r/g, '\\r').replace(/\n/g, '\\n');
+}
+
+const FAVORITES_FIELD_ESCAPES = { '\\': '\\', t: '\t', r: '\r', n: '\n' } as const;
+
+function readTextFavorites(text: string): Partial<CollectionTrack>[] {
+  const [version, columns, ...rows] = text.split(/\r\n?|\n/).filter((line) => line.trim());
+  if (version !== FAVORITES_TEXT_VERSION || columns !== FAVORITES_TEXT_HEADER || rows.length > FAVORITES_MAX_TRACKS) {
+    throw new AppError('CORRUPT_FILE', 'This file is not a compatible favorites list');
+  }
+  return rows.map((row) => {
+    const fields = row.split('\t').map((field) =>
+      field.replace(/\\([\\trn])/g, (_, escape: keyof typeof FAVORITES_FIELD_ESCAPES) => FAVORITES_FIELD_ESCAPES[escape]));
+    if (fields.length < 4 || fields.length > FAVORITES_TEXT_COLUMNS.length) {
+      throw new AppError('CORRUPT_FILE', 'The favorites file references an invalid track');
+    }
+    const [name, id, ext, source, platform, game, artist, page, description, bpmMin, bpmMax, estimated, disc, track, key] = fields;
+    return {
+      name, id, ext, source: source as CollectionTrack['source'],
+      platform: platform || undefined, game: game || undefined, artist: artist || undefined,
+      page: page || undefined, description: description || undefined,
+      bpm: bpmMin && bpmMax ? { min: Number(bpmMin), max: Number(bpmMax) } : undefined,
+      estimated: estimated === 'yes', discNumber: disc ? Number(disc) : undefined,
+      trackNumber: track ? Number(track) : undefined, key: key ? Number(key) : undefined,
+    };
+  });
+}
+
+function readLegacyFavorites(text: string): Partial<CollectionTrack>[] {
+  let json;
+  try {
+    json = JSON.parse(text);
+  } catch {
+    throw new AppError('CORRUPT_FILE', 'This file is not a compatible favorites list');
+  }
+  if (json?.schema !== FAVORITES_SCHEMA || json.version !== 1 || !Array.isArray(json.items) ||
+      json.items.length > FAVORITES_MAX_TRACKS) {
+    throw new AppError('CORRUPT_FILE', 'This file is not a compatible favorites list');
+  }
+  return json.items;
 }
 
 function optionalText(value: unknown, limit = 512): string | undefined {

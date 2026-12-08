@@ -41,6 +41,11 @@ const ICONS = {
   autoDj: [OUTLINE, '<path d="M16 3.937a9 9 0 1 0 5 8.063"/><path d="M11 12a1 1 0 1 0 2 0a1 1 0 1 0 -2 0"/><path d="M19 4a1 1 0 1 0 2 0a1 1 0 1 0 -2 0"/><path d="M20 4l-3.5 10l-2.5 2"/>'],  // outline/vinyl
   refresh: [OUTLINE, '<path d="M20 11a8.1 8.1 0 0 0 -15.5 -2m-.5 -4v4h4"/><path d="M4 13a8.1 8.1 0 0 0 15.5 2m.5 4v-4h-4"/>'], // outline/refresh
   download: [OUTLINE, '<path d="M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2 -2v-2"/><path d="M7 11l5 5l5 -5"/><path d="M12 4l0 12"/>'], // outline/download
+  importFile: [OUTLINE, '<path d="M5 16v4h14v-4M12 4v11m-4-4 4 4 4-4"/>'],
+  exportFile: [OUTLINE, '<path d="M5 16v4h14v-4M12 15V4m-4 4 4-4 4 4"/>'],
+  search: [OUTLINE, '<circle cx="10.5" cy="10.5" r="5.5"/><path d="m16 16 4 4"/>'],
+  more: [OUTLINE, '<circle cx="5" cy="12" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/>'],
+  metronome: [OUTLINE, '<path d="M9 4h6l4 15H5L9 4Zm3 12 6-8"/><circle cx="12" cy="16" r=".7"/>'],
   check: [OUTLINE, '<path d="M3 12a9 9 0 1 0 18 0a9 9 0 1 0 -18 0"/><path d="M9 12l2 2l4 -4"/>'], // outline/circle-check
   alert: [OUTLINE, '<path d="M12 9v4"/><path d="M10.363 3.591l-8.106 13.534a1.914 1.914 0 0 0 1.636 2.871h16.214a1.914 1.914 0 0 0 1.636 -2.87l-8.106 -13.536a1.914 1.914 0 0 0 -3.274 0"/><path d="M12 16h.01"/>'], // outline/alert-triangle
   roleDrums: [OUTLINE, '<path d="m2 2 8 8"/><path d="m22 2-8 8"/><ellipse cx="12" cy="9" rx="10" ry="5"/><path d="M7 13.4v7.9"/><path d="M12 14v8"/><path d="M17 13.4v7.9"/><path d="M2 9v8a10 5 0 0 0 20 0V9"/>'], // Lucide drum

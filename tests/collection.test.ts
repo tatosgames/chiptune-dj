@@ -26,22 +26,64 @@ describe('song collection', () => {
     expect(filterCollection([edge, variable], { query: '', platforms: [], bpm: 100 })).toEqual([variable, edge]);
   });
 
+  it('offers format filters for tracks without a known platform alongside platform filters', () => {
+    const records = [
+      track('DOS MIDI', { platform: 'DOS' }),
+      track('NES MIDI', { platform: 'NES' }),
+      track('Unknown AY', { platform: 'UNK', ext: 'AY' }),
+      track('Imported AY', { ext: 'ay' }),
+      track('Imported MIDI'),
+    ];
+    expect(filterCollection(records, { query: '', platforms: ['DOS'], formatsWithoutPlatform: ['AY'], bpm: null }))
+      .toEqual([records[0], records[2], records[3]]);
+  });
+
   it('keeps selection order and avoids duplicates on append and replace', () => {
     expect(updateQueue(['a', 'b'], ['b', 'd', 'c'], 'append')).toEqual(['a', 'b', 'd', 'c']);
     expect(updateQueue(['a', 'b'], ['d', 'c', 'd'], 'replace')).toEqual(['d', 'c']);
   });
 
-  it('round-trips metadata only and restores a safe source reference', () => {
-    const record = track('Remote', { page: 'https://other.invalid/', ticket: 'secret-ticket' });
-    const json = exportFavorites([record, record]);
-    expect(json).not.toContain('secret-ticket');
-    expect(parseFavorites(json)).toEqual([
-      expect.objectContaining({ id: record.id, playable: false, page: 'https://chiptune.app/?play=Remote' }),
+  it('exports one readable text row per favorite and restores its metadata and stable ID', () => {
+    const record = track('Remote', {
+      name: 'Étoiles — Track 03',
+      page: 'https://other.invalid/',
+      ticket: 'secret-ticket',
+      platform: 'NES',
+      game: 'Étoiles',
+      artist: 'A\tB\\C',
+      description: 'Original\\Track 03.mid\r\nNotes',
+      discNumber: 1,
+      trackNumber: 3,
+      bpm: { min: 95, max: 105 },
+      estimated: true,
+      key: 0,
+    });
+    const text = exportFavorites([record, record]);
+    expect(text.split('\n').slice(0, 3)).toEqual([
+      'Chiptune DJ Favorites\t1',
+      expect.stringMatching(/^Title\tID\tFormat/),
+      expect.stringMatching(/^Étoiles — Track 03\tchiptune:Remote\tMID\tcatalog/),
+    ]);
+    expect(text.split('\n')).toHaveLength(5);
+    expect(text).not.toContain('secret-ticket');
+    const { ticket, ...saved } = record;
+    expect(parseFavorites('\uFEFF' + text.replace(/\n/g, '\r\n'))).toEqual([
+      expect.objectContaining({ ...saved, playable: false, page: 'https://chiptune.app/?play=Remote' }),
+    ]);
+    expect(parseFavorites(exportFavorites([]))).toEqual([]);
+  });
+
+  it('still imports legacy JSON files', () => {
+    const record = track('Legacy', { description: 'Original/Legacy.mid', discNumber: 1, trackNumber: 2 });
+    const legacy = JSON.stringify({ schema: 'chiptune-dj.favorites', version: 1, items: [record] });
+    expect(parseFavorites(legacy)).toEqual([
+      expect.objectContaining({ ...record, playable: false, page: 'https://chiptune.app/?play=Legacy' }),
     ]);
   });
 
   it('rejects invalid favorite files instead of treating them as empty lists', () => {
     expect(() => parseFavorites('{"version":2,"items":[]}')).toThrow();
     expect(() => parseFavorites(exportFavorites([track('!')]))).toThrow();
+    expect(() => parseFavorites(exportFavorites([track('One')]).replace('\tMID\tcatalog', '\tMID\tunknown'))).toThrow();
   });
 });
