@@ -344,6 +344,9 @@ body:has(.library-dialog[open]) { overflow: hidden; }
   font-size: 13px;
 }
 .library-online-fallback { padding-inline: 8px; }
+.library-dialog .library-online-search { margin: 4px 0 0; color: #9cc8ff; }
+.library-dialog .library-online-back { justify-self: start; margin-bottom: 4px; }
+.library-track-source { color: #9cc8ff; text-decoration: underline; text-underline-offset: 2px; }
 
 .library-bottom {
   display: grid;

@@ -59,7 +59,8 @@ const EMPTY: LibraryViewState = {
   onlineAvailable: false, onlineLoading: false, onlineTotal: 0,
 };
 
-const MODES = { tracks: 'Tracks', favorites: 'Favorites', online: 'Online', archive: 'Browse' } as const;
+/** Tabs. Chiptune.app search ('online') has no tab: Browse offers it when its own search finds nothing. */
+const MODES = { tracks: 'Tracks', favorites: 'Favorites', archive: 'Browse' } as const;
 const PLATFORM_NAMES: Record<string, string> = {
   NES: 'Nintendo NES', SNS: 'Super Nintendo', N64: 'Nintendo 64', GBY: 'Game Boy',
   GEN: 'Mega Drive', SEG: 'Sega', PSX: 'PlayStation', ARC: 'Arcade',
@@ -133,6 +134,10 @@ export class LibraryView {
   private readonly archiveFolders = el('div', 'library-archive-folders');
   private readonly empty = el('p', 'library-empty');
   private readonly onlineFallback = el('a', 'library-source-page library-online-fallback', 'Open Chiptune.app');
+  /** Shown under an empty Browse search: runs the same words on the live Chiptune.app. */
+  private readonly onlineSearch = button('Search Chiptune.app', 'library-text-action library-online-search');
+  /** Back from Chiptune.app results to Browse. */
+  private readonly onlineBack = button('‹ Back to Browse', 'library-text-action library-online-back');
   private readonly scroll = el('div', 'library-scroll');
   private readonly bottom = el('footer', 'library-bottom');
   private readonly preview = el('div', 'library-preview');
@@ -178,7 +183,7 @@ export class LibraryView {
 
     const tabs = el('nav', 'library-tabs');
     tabs.setAttribute('aria-label', 'Library sections');
-    for (const [mode, label] of Object.entries(MODES) as [Mode, string][]) {
+    for (const [mode, label] of Object.entries(MODES) as [Exclude<Mode, 'online'>, string][]) {
       const tab = button(label, 'library-tab');
       tab.onclick = () => this.setMode(mode);
       this.modeButtons.set(mode, tab);
@@ -208,9 +213,12 @@ export class LibraryView {
         this.applyArchiveFilters();
         return;
       }
-      if (this.mode !== 'online' || this.submit.disabled) return;
-      this.searchedOnline = true;
-      this.handlers.onOnlineSearch(this.onlineQuery.trim());
+      // New words from Chiptune.app results search Browse first, like any search.
+      if (this.mode === 'online') {
+        this.archiveQuery = this.search.value;
+        this.setMode('archive');
+        this.applyArchiveFilters();
+      }
     };
 
     this.platforms.setAttribute('role', 'group');
@@ -257,8 +265,10 @@ export class LibraryView {
     this.onlineFallback.href = 'https://chiptune.app/';
     this.onlineFallback.target = '_blank';
     this.onlineFallback.rel = 'noopener noreferrer';
-    this.scroll.append(this.details, this.message, this.archiveFolders, this.results,
-      this.empty, this.archiveRetry, this.onlineFallback);
+    this.onlineSearch.onclick = () => this.searchOnline();
+    this.onlineBack.onclick = () => this.setMode('archive');
+    this.scroll.append(this.onlineBack, this.details, this.message, this.archiveFolders, this.results,
+      this.empty, this.archiveRetry, this.onlineSearch, this.onlineFallback);
 
     const stop = button('Stop preview', 'library-stop', 'remove');
     stop.onclick = () => {
@@ -333,7 +343,7 @@ export class LibraryView {
     this.rememberArchiveScroll();
     this.mode = mode;
     for (const [key, tab] of this.modeButtons) {
-      if (key === mode) tab.setAttribute('aria-current', 'page');
+      if (key === (mode === 'online' ? 'archive' : mode)) tab.setAttribute('aria-current', 'page');
       else tab.removeAttribute('aria-current');
     }
     this.localActions.hidden = mode !== 'tracks';
@@ -348,6 +358,17 @@ export class LibraryView {
     else this.scroll.scrollTop = 0;
     this.refreshResults();
     this.ensureArchive();
+  }
+
+  /** Runs the current Browse words on the live Chiptune.app (for songs added after the published snapshot). */
+  private searchOnline(): void {
+    const query = this.archiveApplied.query.trim();
+    if (!this.state.onlineAvailable || query.length < 2) return;
+    this.onlineQuery = query;
+    this.searchedOnline = true;
+    this.setMode('online');
+    this.handlers.onOnlineSearch(query);
+    this.onlineBack.focus({ preventScroll: true });
   }
 
   private ensureArchive(): void {
@@ -454,9 +475,8 @@ export class LibraryView {
   private refreshSearch(): void {
     const online = this.mode === 'online';
     const archive = this.mode === 'archive';
-    this.search.disabled = online && !this.state.onlineAvailable;
     this.submit.hidden = !online && !archive;
-    this.submit.disabled = online && (!this.state.onlineAvailable || this.onlineQuery.trim().length < 2);
+    this.submit.disabled = false;
   }
 
   private refreshPlatforms(tracks: readonly CollectionTrack[]): void {
@@ -512,7 +532,7 @@ export class LibraryView {
       key: this.matching ? refKey : null,
     });
     const count = tracks.length;
-    const onlineTotal = online && s.onlineTotal > source.length ? ` · ${s.onlineTotal} online` : '';
+    const onlineTotal = online ? ` on Chiptune.app${s.onlineTotal > source.length ? ` · ${s.onlineTotal} found` : ''}` : '';
     const countText = archive
       ? s.archive ? `${(s.archive.matches ?? s.archive.total).toLocaleString('en')} ${s.archive.matches === undefined
         ? 'tracks' : s.archive.matches === 1 ? 'matching track' : 'matching tracks'} · Page ${s.archive.page + 1} of ${s.archive.pages}` : ''
@@ -527,6 +547,11 @@ export class LibraryView {
     this.scroll.setAttribute('aria-busy', String((online && s.onlineLoading) || (archive && !!s.archiveLoading)));
     this.empty.hidden = count > 0 || (archive && !this.archiveIsFiltered && !!s.archive?.directories.length);
     this.onlineFallback.hidden = !online || s.onlineAvailable || count > 0;
+    this.onlineBack.hidden = !online;
+    const query = this.archiveApplied.query.trim();
+    this.onlineSearch.hidden = !archive || count > 0 || !!s.archiveLoading || !s.onlineAvailable || query.length < 2;
+    const onlineLabel = `Search Chiptune.app for “${query}”`;
+    if (!this.onlineSearch.hidden && this.onlineSearch.textContent !== onlineLabel) this.onlineSearch.textContent = onlineLabel;
     if (count === 0) this.empty.textContent = this.emptyText();
 
     const favorites = new Set(s.favoriteIds);
@@ -587,6 +612,7 @@ export class LibraryView {
       if (!this.state.onlineAvailable) return 'Online search is unavailable.';
       if (this.state.onlineLoading) return 'Searching…';
       if (!this.searchedOnline && this.state.online.length === 0) return 'Search for a track or game.';
+      return 'Nothing found on Chiptune.app either.';
     }
     if (this.mode === 'favorites' && !this.state.favorites.length) return 'Save a track to see it here.';
     if (this.mode === 'tracks' && !this.state.tracks.length) return 'Add a file to get started.';
@@ -620,8 +646,16 @@ export class LibraryView {
     if (track.ext && track.platform) metadata.append(el('span', 'library-track-format', track.ext));
     metadata.append(el('span', 'library-track-bpm', tempoLabel(track)));
     if (track.key !== undefined) metadata.append(this.keyChip(track.key));
-    content.append(title, metadata);
     const publicPage = httpsLink(track.page);
+    if (publicPage) {
+      const link = el('a', 'library-track-source', 'source');
+      link.href = publicPage.href;
+      link.target = '_blank';
+      link.rel = 'noopener noreferrer';
+      link.setAttribute('aria-label', `Source page of ${track.name}`);
+      metadata.append(link);
+    }
+    content.append(title, metadata);
     const canPlay = !track.unavailable && track.playable && (available || !!publicPage);
     if (!canPlay) {
       const reason = track.description ?? (!available && track.source !== 'online'
@@ -659,15 +693,6 @@ export class LibraryView {
     actions.append(play, heart, select);
     face.append(content, actions);
 
-    if (publicPage && (!available || track.unavailable)) {
-      const onlineActions = el('div', 'library-track-links');
-      const link = el('a', 'library-source-page', 'Open source page');
-      link.href = publicPage.href;
-      link.target = '_blank';
-      link.rel = 'noopener noreferrer';
-      onlineActions.append(link);
-      face.append(onlineActions);
-    }
     item.append(swipeIndicator, face);
     if (aliases?.length) {
       const alternatives = el('details', 'library-track-aliases');

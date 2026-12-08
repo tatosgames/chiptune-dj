@@ -45,9 +45,9 @@ The project owner has authorized the internal and licensed audio assets for this
 
 Filter **Tracks** or **Favorites** by title, game, console, or BPM similar to the playing track. The heart toggles a favorite, the check button selects a track, and the play button starts an isolated preview. On touch, swipe left to toggle a favorite or right to select a track. Stop the preview to resume the main set.
 
-In **Browse**, open a folder or search titles and paths in the published Chiptune.app snapshot. A partial last word such as `green hil` finds `Green Hill`. Title matches appear first, and alternate matches for the same song can be expanded from its row. Use **Playable** and **Format** to narrow the results. Returning to a folder restores its previous page and scroll position. **Online** searches the live Chiptune.app catalog.
+In **Browse**, open a folder or search titles and paths in the published Chiptune.app snapshot. A partial last word such as `green hil` finds `Green Hill`. Title matches appear first, and alternate matches for the same song can be expanded from its row. Use **Playable** and **Format** to narrow the results. Returning to a folder restores its previous page and scroll position. When a Browse search finds nothing, **Search Chiptune.app** runs the same words on the live site, for songs added after the published snapshot; **Back to Browse** returns. Each track shows a small **source** link to its Chiptune.app page.
 
-Use the selection bar to append tracks or replace upcoming tracks in the queue. In **Online**, the blue + on a track not yet on the device saves it locally and adds it to the end of the queue in one step. Export or import favorites as a versioned JSON file from **Favorites**. Imported files, favorites, and the queue are stored on the device.
+Use the selection bar to append tracks or replace upcoming tracks in the queue. On a Chiptune.app result not yet on the device, the blue + saves it locally and adds it to the end of the queue in one step. Export or import favorites as a versioned JSON file from **Favorites**. Imported files, favorites, and the queue are stored on the device.
 
 The Library, preview and decks play MIDI, tracker modules, AY, GBS, GYM, HES, KSS, NSF, NSFE, SAP, SPC, VGM/VGZ, USF/MiniUSF, GSF/MiniGSF, and ROM-independent PSID files. VGM support depends on the chips used. The bundled arcade tracks use a separate decoder for YM2151, OKIM6295 and MultiPCM. Bundled MiniUSF tracks load their cataloged companion automatically. For a local MiniUSF or MiniGSF import, add the corresponding `.usflib` or `.gsflib` with its original name. Online imports support files the Worker can validate and fetch individually.
 
@@ -67,7 +67,7 @@ Console tracks show position by elapsed time. Auto DJ crossfades without beat ma
 | Speaker (header) | Volume matching on/off: every track is brought to the same loudness (measured on the notes' audio while the next track waits, or during the first minute of playback), remembered per track |
 | Key chip (Camelot code, e.g. 8A) | Key of the playing track, read from its notes; in the library, Matching songs sorts by BPM and harmonic key |
 | + File | Adds files from the phone to the library |
-| Library | Opens the full collection, favorites, and online search |
+| Library | Opens your tracks, favorites, and the Chiptune.app catalog (Browse) |
 
 ## Visualizer
 
