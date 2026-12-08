@@ -3,6 +3,7 @@
  * Runs in src/audio/engine-worker.ts, off the audio thread.
  */
 import { ConsoleEngine } from './console-engine';
+import { KEEP_MAX_BYTES } from './engine-image';
 import { AudioAnalyzer } from '../dj/audio-analysis';
 import type { TrackAnalysis } from '../dj/analysis';
 
@@ -61,9 +62,15 @@ export function analyzeConsoleTrack(request: Omit<AnalysisRequest, 'id'>): Track
 }
 
 let release: ReturnType<typeof setTimeout> | undefined;
+let largeInstance = false;
+
+/** Whether the last analysis used an instance too large to keep (the worker is then closed to free it). */
+export function analysisWasLarge(): boolean { return largeInstance; }
 
 /** Keeps the instance for the next analysis, and lets its memory go when none follows within half a minute. */
 function keep(module: WebAssembly.Module, engine: ConsoleEngine): void {
+  largeInstance = engine.memoryBytes > KEEP_MAX_BYTES;
+  if (largeInstance) return;
   last = { module, engine };
   clearTimeout(release);
   release = setTimeout(() => { last = null; }, 30_000);

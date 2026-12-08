@@ -5,7 +5,7 @@
  * (src/audio/engine-image.ts), or for MIDI the parsed song.
  */
 import { ConsoleEngine } from './console-engine';
-import type { EngineImage } from './engine-image';
+import { KEEP_MAX_BYTES, type EngineImage } from './engine-image';
 import { XmpEngine, type ModuleMeta } from './xmp-engine';
 import { toErrorInfo } from '../errors';
 
@@ -29,8 +29,6 @@ export interface Opened {
   meta: ModuleMeta;
 }
 
-/** Instances larger than this are not kept between requests (the console emulators hold tens of megabytes). */
-const KEEP_MAX_BYTES = 16 * 1024 * 1024;
 /** A kept instance is let go when no request follows within this time. */
 const KEEP_MS = 30_000;
 

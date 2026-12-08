@@ -104,6 +104,11 @@ class EngineWorker {
   private start(): Worker {
     const worker = new Worker(new URL('./engine-worker.ts', import.meta.url), { type: 'module' });
     worker.onmessage = (ev: MessageEvent<WorkerResponse>) => {
+      // Before the next request can reach it (requests run one at a time, so nothing else is in progress).
+      if (ev.data.release && this.worker === worker) {
+        worker.terminate();
+        this.worker = null;
+      }
       this.pending.get(ev.data.id)?.resolve(ev.data);
       this.pending.delete(ev.data.id);
     };

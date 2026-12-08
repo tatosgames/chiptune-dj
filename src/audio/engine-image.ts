@@ -30,3 +30,10 @@ export class Adoption {
     return end >= this.image.byteLength;
   }
 }
+
+/**
+ * A decoder instance larger than this is not kept in a worker for the next track (an N64 or GBA emulator holds tens
+ * of megabytes). The worker says so in its answer and is closed, which frees the memory at once instead of when
+ * the browser's garbage collector gets to it.
+ */
+export const KEEP_MAX_BYTES = 16 * 1024 * 1024;

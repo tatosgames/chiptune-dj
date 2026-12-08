@@ -3,7 +3,8 @@
  * (src/audio/engine-open.ts) and the Auto DJ analysis of console tracks (src/audio/console-analysis.ts).
  * One request at a time; the mixer runs one worker per kind of job.
  */
-import { analyzeConsoleTrack, type AnalysisRequest } from './console-analysis';
+import { analysisWasLarge, analyzeConsoleTrack, type AnalysisRequest } from './console-analysis';
+import { KEEP_MAX_BYTES } from './engine-image';
 import { openTrack, type Opened, type OpenRequest } from './engine-open';
 import type { TrackAnalysis } from '../dj/analysis';
 import { toErrorInfo, type ErrorInfo } from '../errors';
@@ -16,6 +17,8 @@ export interface WorkerResponse {
   id: number;
   analysis?: TrackAnalysis;
   opened?: Opened;
+  /** The worker holds the garbage of a large decoder: close it to free that memory now. */
+  release?: boolean;
   error?: ErrorInfo;
 }
 
@@ -29,11 +32,13 @@ scope.onmessage = async (ev) => {
   try {
     if (request.kind === 'open') {
       const opened = await openTrack(request);
-      scope.postMessage({ id: request.id, opened }, [opened.image.memory]);
+      scope.postMessage({ id: request.id, opened, release: opened.image.memory.byteLength > KEEP_MAX_BYTES }, [opened.image.memory]);
     } else {
-      scope.postMessage({ id: request.id, analysis: analyzeConsoleTrack(request) });
+      const analysis = analyzeConsoleTrack(request);
+      scope.postMessage({ id: request.id, analysis, release: analysisWasLarge() });
     }
   } catch (err) {
-    scope.postMessage({ id: request.id, error: toErrorInfo(err, `worker.${request.kind}`) });
+    // A failed decoder is not kept, whatever its size: closing the worker frees it now.
+    scope.postMessage({ id: request.id, error: toErrorInfo(err, `worker.${request.kind}`), release: true });
   }
 };
