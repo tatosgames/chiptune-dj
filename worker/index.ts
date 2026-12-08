@@ -186,6 +186,13 @@ function looksLikeAudio(bytes: Uint8Array, ext: string): boolean {
         if (bytes[i] === 0x0d && bytes[i + 1] === 0x0a && bytes[i + 2] === 0x1a) return true;
       }
       return false;
+    case 'V2M': {
+      // No signature: a plausible header (time division, length) and not an HTML error page.
+      if (bytes.length < 64 || bytes[0] === 0x3c) return false;
+      const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+      const timediv = view.getUint32(0, true);
+      return timediv > 0 && timediv < 1 << 24;
+    }
     case 'PDX': {
       // 96 big-endian (offset, length) entries; samples follow the table and stay inside the file.
       if (bytes.length < 96 * 8) return false;

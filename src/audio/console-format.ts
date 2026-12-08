@@ -1,4 +1,4 @@
-export type ConsoleDecoder = 'gme' | 'usf' | 'gsf' | 'arcade' | 'sid' | 'mdx';
+export type ConsoleDecoder = 'gme' | 'usf' | 'gsf' | 'arcade' | 'sid' | 'mdx' | 'v2m';
 
 const GME_FORMATS = new Set(['AY', 'GBS', 'GYM', 'HES', 'KSS', 'NSF', 'NSFE', 'SAP', 'SPC', 'VGM', 'VGZ']);
 const SEGA_CLOCKS = [0x0c, 0x10, 0x2c];
@@ -17,6 +17,7 @@ export function consoleDecoder(ext: string, data?: Uint8Array): ConsoleDecoder |
   if (format === 'GSF' || format === 'MINIGSF') return 'gsf';
   if (format === 'SID') return 'sid';
   if (format === 'MDX') return 'mdx';
+  if (format === 'V2M') return 'v2m';
 }
 
 function vgmDecoder(data: Uint8Array): ConsoleDecoder | undefined {
@@ -49,6 +50,8 @@ export function consoleFormat(data: Uint8Array, ext = ''): string | undefined {
   // VGZ is gzip-wrapped VGM. GYM logs can omit the GYMX header.
   if (data[0] === 0x1f && data[1] === 0x8b && (format === 'VGZ' || format === 'VGM')) return 'VGZ';
   if (format === 'MDX' && isMdx(data)) return 'MDX';
+  // Farbrausch V2 modules have no signature; the decoder checks the version when it loads them.
+  if (format === 'V2M' && data.length >= 64) return 'V2M';
   return format === 'GYM' ? format : undefined;
 }
 
