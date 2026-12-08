@@ -159,7 +159,8 @@ describe.each(samples())('$name', (sample) => {
     expect(validDownload(sample.bytes, ext)).toBe(true);
   });
 
-  it('plays and keeps every capability it declares', async () => {
+  // Emulated formats (Mega Drive VGZ) take about 5 s here when the whole suite runs in parallel.
+  it('plays and keeps every capability it declares', { timeout: 20_000 }, async () => {
     const { engine, bytes } = await engineFor(sample);
     try {
       const meta = engine.load(bytes, 48000);
