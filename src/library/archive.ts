@@ -1,6 +1,6 @@
 import { AppError } from '../errors';
 import { chiptunePage, type CollectionTrack } from './collection';
-import { archiveBucket, archiveFileName, archivePlayableSource, archiveSourceUrl, archiveWords } from './archive-index.mjs';
+import { archiveBucket, archiveFileName, archivePlayableSource, archiveSourceUrl, archiveTitlePrefix, archiveTrackTitle, archiveWords } from './archive-index.mjs';
 import { archiveGameKey, archivePlatform } from './archive-platforms';
 
 interface ArchiveManifest {
@@ -8,7 +8,7 @@ interface ArchiveManifest {
   snapshot: string;
   counts: { tracks: number; uniqueSongIds: number };
   chunkSize: number;
-  search?: { formats: string[]; buckets: number[]; ranked?: boolean; aliases?: boolean };
+  search?: { formats: string[]; buckets: number[]; ranked?: boolean; aliases?: boolean; titleOrder?: boolean };
 }
 
 interface Folder {
@@ -30,6 +30,7 @@ interface ArchiveFile {
   path: string;
   name?: string;
   ext?: string;
+  numbered?: boolean;
   sourceUrl: string | null | 1;
 }
 
@@ -65,6 +66,8 @@ export class LibraryArchive {
   private manifest?: ArchiveManifest;
   private readonly cache = new Map<string, unknown>();
   private lastSearch?: { key: string; matches: ArchiveMatches };
+  private titleRanks?: Uint32Array;
+  private titlePrefixes?: string;
   private readonly mergedFolders = new Map<number, { name: string; sources: ArchiveDirectory[] }>();
   private readonly mergedIds = new Map<string, number>();
 
@@ -103,7 +106,10 @@ export class LibraryArchive {
     const offset = start % chunkSize;
     const entries = (await Promise.all(chunks)).flat().slice(offset, offset + end - start);
     if (entries.length !== end - start) throw new AppError('CORRUPT_FILE', 'This catalog page is incomplete');
-    return entries;
+    if (!manifest.search?.titleOrder || !entries.some((entry) => entry.type === 'file')) return entries;
+    const prefixes = await this.readTitlePrefixes(snapshot, signal);
+    return entries.map((entry, i) => entry.type === 'file' && bitIsSet(prefixes, start + i)
+      ? { ...entry, numbered: true } : entry);
   }
 
   private browsePage(path: string, entries: ArchiveEntry[], page: number, pages: number,
@@ -214,10 +220,11 @@ export class LibraryArchive {
         chunks.set(id, await this.read(`${snapshot}/entries-${id}.json`, signal));
       }));
     }
+    const prefixes = search.titleOrder && selected.length ? await this.readTitlePrefixes(snapshot, signal) : '';
     const trackAt = (position: number) => {
       const entry = chunks.get(Math.floor(position / chunkSize))?.[position % chunkSize];
       if (entry?.type !== 'file') throw new AppError('CORRUPT_FILE', 'This catalog page is incomplete');
-      return toTrack(entry, online);
+      return toTrack(entry, online, bitIsSet(prefixes, position));
     };
     const tracks = selected.map(trackAt);
     const aliases = Object.fromEntries(selected.flatMap((position, index) => {
@@ -269,6 +276,10 @@ export class LibraryArchive {
           if (bitIsSet(bits, position)) positions.push(position);
         }
       }
+      if (search.titleOrder && positions.length > 1) {
+        const order = await this.readTitleRanks(snapshot, signal);
+        positions = positions.slice().sort((a, b) => order[a] - order[b]);
+      }
       if (search.ranked && terms.length && positions.length > 1) {
         const titles = terms.map((term) => {
           const exact = listFor(`n:${term}`);
@@ -308,6 +319,22 @@ export class LibraryArchive {
     return { positions: grouped, alternatives };
   }
 
+  private async readTitleRanks(snapshot: string, signal: AbortSignal): Promise<Uint32Array> {
+    if (this.titleRanks) return this.titleRanks;
+    const bytes = atob(await this.read<string>(`${snapshot}/title-order-v1.json`, signal));
+    if (bytes.length % 4) throw new AppError('CORRUPT_FILE', 'Invalid catalog title order');
+    const ranks = new Uint32Array(bytes.length / 4);
+    for (let i = 0, offset = 0; i < ranks.length; i++, offset += 4) {
+      ranks[i] = bytes.charCodeAt(offset) | (bytes.charCodeAt(offset + 1) << 8) |
+        (bytes.charCodeAt(offset + 2) << 16) | (bytes.charCodeAt(offset + 3) << 24);
+    }
+    return this.titleRanks = ranks;
+  }
+
+  private async readTitlePrefixes(snapshot: string, signal: AbortSignal): Promise<string> {
+    return this.titlePrefixes ??= atob(await this.read<string>(`${snapshot}/title-prefixes-v1.json`, signal));
+  }
+
   private async loadManifest(signal: AbortSignal): Promise<ArchiveManifest> {
     if (this.manifest) return this.manifest;
     const manifest = await this.read<ArchiveManifest>('manifest.json', signal);
@@ -332,12 +359,16 @@ export class LibraryArchive {
   }
 }
 
-function toTrack(entry: ArchiveFile, online: boolean): CollectionTrack {
+function toTrack(entry: ArchiveFile, online: boolean, numbered = entry.numbered === true): CollectionTrack {
   const file = archiveFileName(entry.path);
   const ext = (entry.ext ?? file.ext).toUpperCase();
   const sourceUrl = entry.sourceUrl === 1 ? archiveSourceUrl(entry.path) : entry.sourceUrl;
+  const rawName = entry.name ?? file.name;
+  const { name, game } = archiveTrackTitle(rawName, entry.path, numbered);
+  const prefix = archiveTitlePrefix(rawName);
   return {
-    id: `chiptune:${entry.id}`, name: entry.name ?? file.name, ext, description: entry.path,
+    id: `chiptune:${entry.id}`, name, game, ext, description: entry.path,
+    ...(prefix?.kind === 'disc' ? { discNumber: prefix.disc, trackNumber: prefix.number } : {}),
     source: 'online', page: chiptunePage(entry.id),
     playable: online && !!archivePlayableSource(sourceUrl, ext),
   };

@@ -86,12 +86,13 @@ describe('published library archive', () => {
     const makeEntry = (path: string, sourceUrl: 1 | string | null) => ({ type: 'file', id: path, path, sourceUrl });
     const { archive, signal } = setup({
       'manifest.json': { ...manifest, schemaVersion: 2 },
-      'folders-0.json': [{ path: '', start: 0, count: 4 }],
+      'folders-0.json': [{ path: '', start: 0, count: 5 }],
       'entries-0.json': [
         makeEntry('Été/Theme #1?.XM', 1),
         makeEntry('Été/Alternate.XM', 'https://gifx.co/music/custom.xm'),
         makeEntry('Été/.hidden', null),
         makeEntry('Été/Broken.XM', 'https://gifx.co/music/a%2Fb.xm'),
+        makeEntry('Xenogears/CD 1 - 02.Stars of Tears (Opening Theme).mid', 1),
       ],
     });
     const result = await archive.browse(0, 0, true, signal);
@@ -100,7 +101,53 @@ describe('published library archive', () => {
       { name: 'Alternate', ext: 'XM', playable: true },
       { name: '.hidden', ext: '', playable: false },
       { name: 'Broken', ext: 'XM', playable: false },
+      { name: 'Stars of Tears (Opening Theme)', discNumber: 1, trackNumber: 2,
+        description: 'Xenogears/CD 1 - 02.Stars of Tears (Opening Theme).mid', ext: 'MID', playable: true },
     ]);
+  });
+
+  it('uses clean titles across search pages and leaves original paths and folder sequence intact', async () => {
+    const makeEntry = (path: string) => ({ type: 'file', id: path, path, sourceUrl: 1 });
+    const entries = [
+      makeEntry('Nintendo Game Boy Advance/Demo/01 - Zebra.minigsf'),
+      makeEntry('Nintendo Game Boy Advance/Demo/02 BGM #02.minigsf'),
+      makeEntry('Nintendo Game Boy Advance/Demo/99 Luftballons.minigsf'),
+      ...Array.from({ length: 48 }, (_, index) => makeEntry(`Other/Alpha ${index + 1}.minigsf`)),
+    ];
+    const indexes: Record<string, Record<string, number[]>> = {};
+    for (const [key, postings] of Object.entries({
+      'f:minigsf': entries.map((_, index) => index),
+      't:demo': [0, 3], 'n:demo': [0],
+    })) {
+      (indexes[`search-${archiveBucket(key)}.json`] ??= {})[key] = postings;
+    }
+    const order = Buffer.alloc(entries.length * 4);
+    [50, 49, 0, ...Array.from({ length: 48 }, (_, index) => index + 1)].forEach((rank, index) =>
+      order.writeUInt32LE(rank, index * 4));
+    const { archive, paths, signal } = setup({
+      'manifest.json': { ...manifest, search: {
+        formats: ['minigsf'], titleOrder: true, ranked: true,
+        buckets: Object.keys(indexes).map((name) => Number(name.slice(7, -5))),
+      } },
+      'folders-0.json': [{ path: '', start: 0, count: 3 }],
+      'entries-0.json': entries,
+      'title-order-v1.json': order.toString('base64'),
+      'title-prefixes-v1.json': Buffer.from([1]).toString('base64'),
+      ...indexes,
+    });
+    const folder = await archive.browse(0, 0, true, signal);
+    expect(folder.tracks.map(({ name }) => name)).toEqual(['Zebra', 'Demo — BGM #02', '99 Luftballons']);
+    expect(paths()).not.toContain('title-order-v1.json');
+    const filters = { query: '', format: 'minigsf', playable: false };
+    const first = await archive.search(filters, 0, true, signal);
+    const last = await archive.search(filters, 1, true, signal);
+    expect(first.tracks.slice(0, 3).map(({ name }) => name)).toEqual(['99 Luftballons', 'Alpha 1', 'Alpha 2']);
+    expect(last.tracks.map(({ name }) => name)).toEqual(['Alpha 48', 'Demo — BGM #02', 'Zebra']);
+    expect(last.tracks[1]).toMatchObject({ game: 'Demo', description: entries[1].path, playable: true });
+    expect(last.tracks[2]).toMatchObject({ id: `chiptune:${entries[0].id}`, description: entries[0].path });
+    const ranked = await archive.search({ ...filters, query: 'demo ' }, 0, true, signal);
+    expect(ranked.tracks.map(({ name }) => name)).toEqual(['Zebra', 'Alpha 1']);
+    expect(paths().filter((name) => name === 'title-order-v1.json')).toHaveLength(1);
   });
 
   it('matches an unfinished last word, prioritizes titles and groups matching aliases before paging', async () => {

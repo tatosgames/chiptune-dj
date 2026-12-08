@@ -10,6 +10,8 @@ export interface CollectionTrack {
   platform?: string;
   game?: string;
   artist?: string;
+  discNumber?: number;
+  trackNumber?: number;
   bpm?: TempoRange;
   /** Musical key 0..23 (src/dj/key.ts), from the notes of tracker and MIDI files. */
   key?: number;
@@ -75,12 +77,13 @@ export function updateQueue(queue: readonly string[], selection: readonly string
 
 export function favoriteRecord(track: CollectionTrack): CollectionTrack {
   const { id, name, ext, source, playable, platform, game, artist, bpm, estimated, page, description } = track;
-  return { id, name, ext, source, playable, platform, game, artist, bpm, estimated, page, description };
+  const { discNumber, trackNumber } = track;
+  return { id, name, ext, source, playable, platform, game, artist, bpm, estimated, page, description, discNumber, trackNumber };
 }
 
 export function exportFavorites(tracks: CollectionTrack[]): string {
-  const items = tracks.map(({ id, name, ext, source, platform, game, artist, bpm, estimated, page, description }) =>
-    ({ id, name, ext, source, platform, game, artist, bpm, estimated, page, description }));
+  const items = tracks.map(({ id, name, ext, source, platform, game, artist, bpm, estimated, page, description, discNumber, trackNumber }) =>
+    ({ id, name, ext, source, platform, game, artist, bpm, estimated, page, description, discNumber, trackNumber }));
   return JSON.stringify({ schema: FAVORITES_SCHEMA, version: 1, items }, null, 2) + '\n';
 }
 
@@ -107,6 +110,8 @@ export function parseFavorites(contents: string): CollectionTrack[] {
       page: item.id.startsWith('chiptune:') ? chiptunePage(item.id.slice(9)) : item.source === 'catalog'
         ? optionalText(item.page, 2048) : undefined,
       description: optionalText(item.description, 2048),
+      discNumber: optionalTrackOrdinal(item.discNumber, 99),
+      trackNumber: optionalTrackOrdinal(item.trackNumber, 999),
     });
   }
   return [...items.values()];
@@ -114,6 +119,10 @@ export function parseFavorites(contents: string): CollectionTrack[] {
 
 function optionalText(value: unknown, limit = 512): string | undefined {
   return typeof value === 'string' ? value.slice(0, limit) : undefined;
+}
+
+function optionalTrackOrdinal(value: unknown, limit: number): number | undefined {
+  return typeof value === 'number' && Number.isInteger(value) && value >= 0 && value <= limit ? value : undefined;
 }
 
 export function chiptunePage(rawId: string): string {

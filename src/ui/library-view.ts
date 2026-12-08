@@ -777,7 +777,9 @@ export class LibraryView {
     const title = el('strong', 'library-track-title', track.name);
     const metadata = el('div', 'library-track-meta');
     metadata.append(el('span', 'library-track-platform', track.platform ?? track.ext));
-    if (track.game && track.game !== track.name) metadata.append(el('span', 'library-track-game', track.game));
+    if (track.game && track.game !== track.name && !track.name.startsWith(`${track.game} — `)) {
+      metadata.append(el('span', 'library-track-game', track.game));
+    }
     if (track.ext && track.platform) metadata.append(el('span', 'library-track-format', track.ext));
     const tempo = tempoLabel(track);
     if (tempo) metadata.append(el('span', 'library-track-bpm', tempo));

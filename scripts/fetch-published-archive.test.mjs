@@ -4,9 +4,12 @@ import { mkdtemp, readdir, readFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
+import { ARCHIVE_TITLE_FILES } from './build-archive-titles.mjs';
 import { fetchPublishedArchive } from './fetch-published-archive.mjs';
 
 const SNAPSHOT = 'a'.repeat(24);
+const MANIFEST_PATH = '/catalog/chiptune-app/manifest.json';
+const SNAPSHOT_PATH = `/catalog/chiptune-app/${SNAPSHOT}`;
 
 /**
  * A published site serving `files`; other paths answer 404, or 403 with the Worker's refusal when `worker` is set (as
@@ -25,26 +28,33 @@ async function site(files, { html = [], worker = false, blocked = [] } = {}) {
 }
 
 function archive(entryChunks, tracks = entryChunks * 256) {
-  const base = `/catalog/chiptune-app/${SNAPSHOT}`;
   const files = {
-    '/catalog/chiptune-app/manifest.json': JSON.stringify({ schemaVersion: 1, snapshot: SNAPSHOT, counts: { tracks }, chunkSize: 256,
+    [MANIFEST_PATH]: JSON.stringify({ schemaVersion: 1, snapshot: SNAPSHOT, counts: { tracks }, chunkSize: 256,
       search: { buckets: [3, 7], aliases: true } }),
-    [`${base}/folders-0.json`]: '[]', [`${base}/folders-1.json`]: '[]',
-    [`${base}/search-3.json`]: '{}', [`${base}/search-7.json`]: '{}', [`${base}/aliases-0.json`]: '[]',
+    [`${SNAPSHOT_PATH}/folders-0.json`]: '[]', [`${SNAPSHOT_PATH}/folders-1.json`]: '[]',
+    [`${SNAPSHOT_PATH}/search-3.json`]: '{}', [`${SNAPSHOT_PATH}/search-7.json`]: '{}', [`${SNAPSHOT_PATH}/aliases-0.json`]: '[]',
   };
-  for (let i = 0; i < entryChunks; i++) files[`${base}/entries-${i}.json`] = `[${i}]`;
+  for (let i = 0; i < entryChunks; i++) files[`${SNAPSHOT_PATH}/entries-${i}.json`] = `[${i}]`;
   return files;
 }
 
-test('copies the whole published archive, byte for byte', async () => {
+function addTitleIndexes(files) {
+  const manifest = JSON.parse(files[MANIFEST_PATH]);
+  manifest.search.titleOrder = true;
+  files[MANIFEST_PATH] = JSON.stringify(manifest);
+  for (const name of Object.values(ARCHIVE_TITLE_FILES)) files[`${SNAPSHOT_PATH}/${name}`] = '"AAAAAA=="';
+}
+
+test('copies the whole published archive and its title indexes byte for byte', async () => {
   const files = archive(40);
+  addTitleIndexes(files);
   const s = await site(files);
   const dist = await mkdtemp(join(tmpdir(), 'archive-'));
   try {
     const result = await fetchPublishedArchive(s.url, dist);
     assert.deepEqual({ ...result, bytes: undefined }, { snapshot: SNAPSHOT, entries: 40, folders: 2, search: 2, bytes: undefined });
     const copied = await readdir(join(dist, 'catalog/chiptune-app', SNAPSHOT));
-    assert.equal(copied.length, 40 + 2 + 2 + 1);
+    assert.equal(copied.length, Object.keys(files).length - 1);
     for (const [path, body] of Object.entries(files)) assert.equal(await readFile(join(dist, path), 'utf8'), body);
   } finally {
     await s.close();
@@ -54,16 +64,43 @@ test('copies the whole published archive, byte for byte', async () => {
 
 test('copies compact archives and rejects a missing chunk declared by the manifest', async (t) => {
   const files = archive(2);
-  const manifestPath = '/catalog/chiptune-app/manifest.json';
-  files[manifestPath] = JSON.stringify({ ...JSON.parse(files[manifestPath]), schemaVersion: 2,
+  addTitleIndexes(files);
+  files[MANIFEST_PATH] = JSON.stringify({ ...JSON.parse(files[MANIFEST_PATH]), schemaVersion: 2,
     chunks: { entries: 2, folders: 2 } });
   const live = await site(files, { worker: true });
   const dist = await mkdtemp(join(tmpdir(), 'archive-'));
   t.after(() => live.close());
   t.after(() => rm(dist, { recursive: true, force: true }));
   assert.equal((await fetchPublishedArchive(live.url, dist)).entries, 2);
+  const titlePath = `${SNAPSHOT_PATH}/${ARCHIVE_TITLE_FILES.order}`;
+  delete files[titlePath];
+  await assert.rejects(fetchPublishedArchive(live.url, dist), /title-order-v1\.json: HTTP 403/);
+  addTitleIndexes(files);
   delete files[`/catalog/chiptune-app/${SNAPSHOT}/entries-1.json`];
   await assert.rejects(fetchPublishedArchive(live.url, dist), /entries-1\.json: HTTP 403/);
+});
+
+test('adds title indexes to an older snapshot without replacing its source entries', async (t) => {
+  const files = archive(1, 3);
+  const entries = [
+    { type: 'file', id: 'a', path: 'Folder/Zulu.mid' },
+    { type: 'file', id: 'b', path: 'Folder/Apple.mid' },
+    { type: 'file', id: 'c', path: 'Folder/Beta.mid' },
+  ];
+  const entryPath = `${SNAPSHOT_PATH}/entries-0.json`;
+  files[entryPath] = JSON.stringify(entries);
+  const live = await site(files);
+  const dist = await mkdtemp(join(tmpdir(), 'archive-'));
+  t.after(() => live.close());
+  t.after(() => rm(dist, { recursive: true, force: true }));
+  const result = await fetchPublishedArchive(live.url, dist);
+  assert.equal(result.snapshot, SNAPSHOT);
+  assert.equal(await readFile(join(dist, entryPath), 'utf8'), files[entryPath]);
+  const manifest = JSON.parse(await readFile(join(dist, MANIFEST_PATH), 'utf8'));
+  assert.equal(manifest.search.titleOrder, true);
+  const rank = Buffer.from(JSON.parse(await readFile(join(dist, SNAPSHOT_PATH, ARCHIVE_TITLE_FILES.order), 'utf8')), 'base64');
+  assert.ok(rank.readUInt32LE(4) < rank.readUInt32LE(8) && rank.readUInt32LE(8) < rank.readUInt32LE(0));
+  assert.equal(JSON.parse(await readFile(join(dist, SNAPSHOT_PATH, ARCHIVE_TITLE_FILES.prefixes), 'utf8')), 'AA==');
 });
 
 test('refuses an incomplete archive so the live site is left as it is', async () => {

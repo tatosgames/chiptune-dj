@@ -4,6 +4,7 @@ import { join, resolve } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { parseArgs } from 'node:util';
 import { archiveBucket, archiveFileName, archivePlayableSource, archivePrefixes, archiveSourceUrl, archiveTerms } from '../src/library/archive-index.mjs';
+import { ARCHIVE_TITLE_FILES, buildArchiveTitles } from './build-archive-titles.mjs';
 
 const CHUNK_SIZE = 256;
 const SCHEMA_VERSION = 1;
@@ -201,8 +202,14 @@ async function writeChunks(db, proof, staging) {
   const buckets = [...shards.keys()].sort((a, b) => a - b);
   for (const id of buckets) await writeChunk('search', id, shards.get(id));
   if (aliasPairs.length) await writeChunk('aliases', 0, aliasPairs);
-  const search = { formats: [...formats].sort(), buckets, ranked: true, aliases: !!aliasPairs.length };
   const chunks = { entries: Math.ceil(entryIndex / CHUNK_SIZE), folders: Math.ceil(folders.length / CHUNK_SIZE) };
+  await buildArchiveTitles(staging, chunks.entries);
+  for (const filename of Object.values(ARCHIVE_TITLE_FILES)) {
+    digest.update(filename + '\n');
+    digest.update(await readFile(join(staging, filename)));
+    digest.update('\n');
+  }
+  const search = { formats: [...formats].sort(), buckets, ranked: true, aliases: !!aliasPairs.length, titleOrder: true };
   return { snapshot: digest.digest('hex').slice(0, 24), search, chunks };
 }
 

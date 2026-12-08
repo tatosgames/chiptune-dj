@@ -2,16 +2,17 @@
  * Automatic deploys (Cloudflare Workers Builds, on every push to main) build from Git, which does not hold the
  * Chiptune.app snapshot (work/, about 375 MB) that `npm run catalog:pack` packages into dist/catalog/. A deploy
  * without it would delete the Browse archive from the site, because Wrangler uploads exactly what is in dist/.
- * So this step downloads the archive that is already published, and the deploy keeps it unchanged (Wrangler only
- * uploads files whose content changed). A new snapshot is still published with a local `npm run deploy`.
+ * So this step downloads the published archive and builds any missing title indexes from its entries. Wrangler
+ * uploads only files whose content changed. A new source snapshot is still published with a local `npm run deploy`.
  *
  * Fails the build, leaving the live site untouched, when the published archive cannot be read in full. When the site
  * has never had an archive (no manifest at all), the app is deployed without one; Browse appears after the first local
  * `npm run deploy`.
  */
-import { mkdir, writeFile } from 'node:fs/promises';
+import { mkdir, stat, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { parseArgs } from 'node:util';
+import { ARCHIVE_TITLE_FILES, buildArchiveTitles } from './build-archive-titles.mjs';
 
 const DEFAULT_SITE = 'https://chiptune-dj.risingpixel.workers.dev';
 const PARALLEL = 32;
@@ -97,7 +98,18 @@ export async function fetchPublishedArchive(site, dist) {
   // The entries hold every track and folder: an archive with fewer is not complete.
   const minEntries = Math.ceil((manifest.counts?.tracks ?? 1) / (manifest.chunkSize ?? 256));
   if (entries < minEntries || folders < 1) throw new Error(`Incomplete archive: ${entries} entry chunks, ${folders} folder chunks`);
-  await save(join(dist, 'catalog', 'chiptune-app', 'manifest.json'), manifestBody);
+  const titleFiles = Object.values(ARCHIVE_TITLE_FILES);
+  let publishedManifest = manifestBody;
+  if (manifest.search?.titleOrder) {
+    const bodies = await Promise.all(titleFiles.map((name) => get(`${base}${name}`)));
+    for (const [i, name] of titleFiles.entries()) await save(join(out, name), bodies[i]);
+  } else if (manifest.search) {
+    await buildArchiveTitles(out, entries);
+    for (const name of titleFiles) bytes += (await stat(join(out, name))).size;
+    manifest.search.titleOrder = true;
+    publishedManifest = Buffer.from(JSON.stringify(manifest) + '\n');
+  }
+  await save(join(dist, 'catalog', 'chiptune-app', 'manifest.json'), publishedManifest);
   return { snapshot: manifest.snapshot, entries, folders, search: buckets.length, bytes };
 }
 

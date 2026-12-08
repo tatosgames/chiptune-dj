@@ -8,6 +8,64 @@ export function archiveFileName(path) {
     : { name: filename, ext: '' };
 }
 
+const trackPrefix = /^(\d{1,3})(?:\s*[-–—._)]\s+|\s+[-–—._)]\s*|\s+)(?=\S)/u;
+const discTrackPrefix = /^(?:CD|Disc|Disk)\s*(\d{1,2})\s*[-–—._]\s*(?:Track\s*)?(\d{1,3})(?:\s*[-–—._)]\s*|\s+)(?=\S)/iu;
+const splitTrackPrefix = /^(\d{2,3})([a-z])(?:\s*[-–—._)]\s*|\s+)(?=\p{L})/iu;
+const compactTrackPrefix = /^(0\d{1,2})([-–—._])(?=\p{L})/u;
+const decorativeEdges = /^(?!-\d)[-–—_~\s]+|[-–—_~\s]+$/gu;
+const decorativeFrame = /^([=*#!+·•★])\1*\s*(\p{L}.*?)\s*\1+$/u;
+const wordChain = /^\p{L}+(?:_\p{L}+){2,}$/u;
+const genericTitle = /^(?:(?:\d{1,3})[\s._)–—-]+)?(?:(?:bgm|track|audio[\s_-]*track|song)[\s._#–—-]*\d{1,4}|bgm|track|song|untitled|unknown)$/iu;
+const containerFolder = /^(?:(?:cd|disc|disk|volume|vol\.?|part)\s*[-_.]?\s*(?:\d+|[a-z])?|(?:original\s+)?(?:game\s+)?(?:rips?|soundtrack|ost|audio|music|bgm|arranged|tracks?|midis?|vgm|vgz|minigsf|gsf|miniusf|usf|nsfe?|spc|sid|modules?)|\d+)$/iu;
+
+function cleanArchiveTitle(name) {
+  const normalized = name.normalize('NFC').replace(/\s+/gu, ' ').trim();
+  const title = normalized.replace(decorativeEdges, '') || normalized || name;
+  return decorativeFrame.exec(title)?.[2] ?? title;
+}
+
+function parseTitlePrefix(title) {
+  const disc = discTrackPrefix.exec(title);
+  if (disc) return { kind: 'disc', disc: Number(disc[1]), number: Number(disc[2]), length: disc[0].length };
+  const split = splitTrackPrefix.exec(title);
+  if (split) return { kind: 'split', number: Number(split[1]), suffix: split[2].toLowerCase(), length: split[0].length };
+  const compact = compactTrackPrefix.exec(title);
+  if (compact) return { kind: 'compact', number: Number(compact[1]), separator: compact[2], length: compact[0].length };
+  const prefix = trackPrefix.exec(title);
+  if (prefix) return { kind: 'plain', number: Number(prefix[1]), length: prefix[0].length };
+}
+
+export function archiveTitlePrefix(name) {
+  return parseTitlePrefix(cleanArchiveTitle(name));
+}
+
+function expandTitleWords(title) {
+  if (!wordChain.test(title)) return title;
+  const words = title.split('_');
+  if (words.some((word) => word.length === 1 && !/^[ai]$/iu.test(word)) ||
+      words.filter((word) => word.length >= 3).length < 2) return title;
+  return words.join(' ');
+}
+
+export function archiveDisplayTitle(name, stripPrefix) {
+  const title = cleanArchiveTitle(name);
+  const prefix = parseTitlePrefix(title);
+  if (!prefix) return expandTitleWords(title);
+  const rest = title.slice(prefix.length);
+  const repeated = /^(?:BGM|Track)\s*#\s*(\d{1,3})$/iu.exec(rest);
+  const shortTitle = prefix.kind === 'disc' || stripPrefix ||
+    (prefix.kind === 'plain' && repeated && Number(repeated[1]) === prefix.number);
+  return expandTitleWords(shortTitle ? cleanArchiveTitle(rest) : title);
+}
+
+export function archiveTrackTitle(name, path, stripPrefix) {
+  const title = archiveDisplayTitle(name, stripPrefix);
+  if (!genericTitle.test(title)) return { name: title };
+  const folders = path.split('/').slice(0, -1).map(cleanArchiveTitle);
+  const game = folders.findLast((folder) => /\p{L}/u.test(folder) && !containerFolder.test(folder) && !genericTitle.test(folder));
+  return game ? { name: `${game} — ${title}`, game } : { name: title };
+}
+
 export function archiveSourceUrl(path) {
   return `https://gifx.co/music/${path.split('/').map(encodeURIComponent).join('/')}`;
 }
