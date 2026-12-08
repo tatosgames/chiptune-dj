@@ -61,11 +61,28 @@ test('refuses an incomplete archive so the live site is left as it is', async ()
   }
 });
 
-test('treats the app page served for a missing manifest as an error', async () => {
-  const s = await site({}, { html: ['/catalog/chiptune-app/manifest.json'] });
+test('a site that never published an archive deploys without one', async () => {
+  for (const options of [{}, { html: ['/catalog/chiptune-app/manifest.json'] }]) {
+    const s = await site({}, options);
+    const dist = await mkdtemp(join(tmpdir(), 'archive-'));
+    try {
+      assert.deepEqual(await fetchPublishedArchive(s.url, dist), { snapshot: null });
+      assert.deepEqual(await readdir(dist), []);
+    } finally {
+      await s.close();
+      await rm(dist, { recursive: true, force: true });
+    }
+  }
+});
+
+test('an archive data file answered with the app page is an error', async () => {
+  const files = archive(4);
+  const s = await site(files, { html: [`/catalog/chiptune-app/${SNAPSHOT}/search-7.json`] });
+  const dist = await mkdtemp(join(tmpdir(), 'archive-'));
   try {
-    await assert.rejects(fetchPublishedArchive(s.url, tmpdir()), /HTML/);
+    await assert.rejects(fetchPublishedArchive(s.url, dist), /HTML/);
   } finally {
     await s.close();
+    await rm(dist, { recursive: true, force: true });
   }
 });

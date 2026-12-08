@@ -24,7 +24,7 @@ AudioWorklet and the service worker need a secure context: `localhost` works; fr
 
 Cloudflare Workers serves the PWA and the Online library API on the same origin. GitHub Actions only runs tests and checks the build.
 
-**Automatic deploys.** Cloudflare Workers Builds deploys every push to `main` (set up once in the dashboard: Workers & Pages → `chiptune-dj` → Settings → Builds → Connect → `tatosgames/chiptune-dj`, branch `main`, build command `npm run build:auto`, deploy command `npx wrangler deploy`; Node.js comes from `.node-version`). Git does not hold the Chiptune.app snapshot, so `build:auto` copies the Browse archive that is already published (`scripts/fetch-published-archive.mjs`) and the deploy keeps it unchanged; if the copy is incomplete the build fails and the live site stays as it is. The installed PWA then offers the new version on its own (top-bar button).
+**Automatic deploys.** Cloudflare Workers Builds deploys every push to `main` (set up once in the dashboard: Workers & Pages → `chiptune-dj` → Settings → Builds → Connect → `tatosgames/chiptune-dj`, branch `main`, build command `npm run build:auto`, deploy command `npx wrangler deploy`; Node.js comes from `.node-version`). Git does not hold the Chiptune.app snapshot, so `build:auto` copies the Browse archive that is already published (`scripts/fetch-published-archive.mjs`) and the deploy keeps it unchanged; if the copy is incomplete the build fails and the live site stays as it is (a site that never had an archive is deployed without Browse until the first local deploy). The installed PWA then offers the new version on its own (top-bar button).
 
 **New catalog snapshot.** Publish it with a local deploy, as below; the automatic deploys carry it on from then.
 

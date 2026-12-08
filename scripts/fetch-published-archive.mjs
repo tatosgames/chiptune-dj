@@ -5,7 +5,9 @@
  * So this step downloads the archive that is already published, and the deploy keeps it unchanged (Wrangler only
  * uploads files whose content changed). A new snapshot is still published with a local `npm run deploy`.
  *
- * Fails the build, leaving the live site untouched, when the published archive cannot be read in full.
+ * Fails the build, leaving the live site untouched, when the published archive cannot be read in full. When the site
+ * has never had an archive (no manifest at all), the app is deployed without one; Browse appears after the first local
+ * `npm run deploy`.
  */
 import { mkdir, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
@@ -56,7 +58,8 @@ async function downloadSeries(base, out, prefix, save) {
 
 export async function fetchPublishedArchive(site, dist) {
   const root = `${site.replace(/\/$/, '')}/catalog/chiptune-app/`;
-  const manifestBody = await get(`${root}manifest.json`);
+  const manifestBody = await get(`${root}manifest.json`, { optional: true });
+  if (!manifestBody) return { snapshot: null };
   const manifest = JSON.parse(manifestBody.toString('utf8'));
   if (manifest.schemaVersion !== 1 || !/^[0-9a-f]{24}$/.test(manifest.snapshot)) throw new Error('Unexpected archive manifest');
   const out = join(dist, 'catalog', 'chiptune-app', manifest.snapshot);
@@ -90,6 +93,7 @@ if (import.meta.main) {
   } });
   try {
     const result = await fetchPublishedArchive(values.site, values.dist);
+    if (!result.snapshot) console.warn('No Browse archive is published yet: deploying the app without it. Run npm run deploy locally to publish one.');
     console.log(JSON.stringify(result));
   } catch (error) {
     console.error(`The published Browse archive could not be copied, so nothing is deployed: ${error.message}`);
