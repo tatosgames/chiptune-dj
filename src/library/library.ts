@@ -2,6 +2,7 @@ import { AppError } from '../errors';
 import { reportError } from '../error-center';
 import type { Track } from '../dj/player';
 import { detectFormat, isCompanionExtension, playableExtension } from '../formats/registry';
+import { readTags, type TrackTags } from '../formats/tags';
 import { chiptunePage, EMPTY_COLLECTION_STATE, type CollectionState, type CollectionTrack } from './collection';
 import { readMidiTempo } from './midi-tempo';
 import { companionReferences, localPsfCompanions, psfLibraryNames, resolveCompanions } from './psf-companions';
@@ -65,6 +66,12 @@ function catalogFileUrl(base: string, file: string): string {
   }
   // Keep valid path punctuation (for example commas and ampersands) literal across static hosts.
   return `${base}${parts.map((part) => encodeURI(part).replace(/[?#]/g, encodeURIComponent)).join('/')}`;
+}
+
+/** Tags written in a local console file (src/formats/tags.ts); VGZ stays compressed here, so it shows its file name. */
+function fileTags(file: StoredFile): TrackTags | undefined {
+  const bytes = new Uint8Array(file.data);
+  return detectFormat(bytes, extOf(file.name))?.family === 'console' ? readTags(bytes) : undefined;
 }
 
 function extOf(name: string): string {
@@ -187,14 +194,15 @@ export class Library {
     }
     return all
       .filter((file) => !isCompanionExtension(extOf(file.name)))
-      .map((f) => ({
+      .map((f) => ({ f, tags: f.track ? undefined : fileTags(f) }))
+      .map(({ f, tags }) => ({
         id: f.id,
-        name: f.track?.name ?? titleFromFile(f.name),
+        name: f.track?.name ?? tags?.title ?? titleFromFile(f.name),
         source: 'local' as const,
         ext: f.track?.ext ?? extOf(f.name),
         platform: f.track?.platform ?? /^([A-Z0-9]{3}) - /.exec(f.name)?.[1],
-        game: f.track?.game,
-        artist: f.track?.artist,
+        game: f.track?.game ?? tags?.game,
+        artist: f.track?.artist ?? tags?.artist,
         page: f.track?.page,
         description: f.track?.description,
         bpm: readMidiTempo(f.data) ?? f.track?.bpm,

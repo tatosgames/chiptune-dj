@@ -74,6 +74,8 @@ export interface ModuleMeta {
   /** Rows of the pattern played at each order position. */
   orderRows: number[];
   durationMs: number;
+  /** Title, artist, game written in the file (src/formats/tags.ts), console formats. */
+  tags?: import('../formats/tags').TrackTags;
   /** Songs in a multi-song file (console formats) and the one playing, from 0. Absent: a single song. */
   subsongs?: number;
   subsong?: number;

@@ -2,6 +2,7 @@ import { capabilitiesOf, onGrid } from '../audio/deck-engine';
 import type { Mixer } from '../audio/mixer';
 import type { Player, Track } from '../dj/player';
 import { deckBpm } from '../dj/tempo';
+import { tagLine } from '../formats/tags';
 import { Visualizer } from './visualizer';
 import { icon, type IconName } from './icons';
 import { onError } from '../error-center';
@@ -358,7 +359,7 @@ export class View {
     this.title.textContent = meta?.title || track?.name || '';
     const liveBpm = deckBpm(meta, info, s.tempoFactor);
     const tempo = Number.isFinite(liveBpm) && liveBpm > 0 ? bpmLabel(liveBpm) : '';
-    const trackMeta = meta ? [meta.format, tempo].filter(Boolean).join(' · ') : '';
+    const trackMeta = meta ? [meta.format, tempo, tagLine(meta.tags)].filter(Boolean).join(' · ') : '';
     if (this.trackMeta.textContent !== trackMeta) this.trackMeta.textContent = trackMeta;
     this.trackMeta.hidden = !trackMeta;
 
