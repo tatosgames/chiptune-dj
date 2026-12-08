@@ -51,7 +51,7 @@ Use the selection bar to append tracks or replace upcoming tracks in the queue. 
 
 The Library, preview and decks play MIDI, tracker modules, AY, GBS, GYM, HES, KSS, NSF, NSFE, SAP, SPC, VGM/VGZ, USF/MiniUSF, GSF/MiniGSF, and ROM-independent PSID files. VGM support depends on the chips used. The bundled arcade tracks use a separate decoder for YM2151, OKIM6295 and MultiPCM. Bundled MiniUSF tracks load their cataloged companion automatically. For a local MiniUSF or MiniGSF import, add the corresponding `.usflib` or `.gsflib` with its original name. Online imports support files the Worker can validate and fetch individually.
 
-Console tracks show position by elapsed time. Auto DJ crossfades without beat matching when a console track is involved. Pattern loops remain available for tracker and MIDI tracks. PSID supports restart, with seeking unavailable. RSID and ROM-dependent SID tunes require full C64 ROM emulation. MDX/PDX and V2M remain outside the supported formats.
+Console tracks show position by elapsed time. Auto DJ crossfades without beat matching when a console track is involved. The loop button repeats two bars of audio on console tracks (one bar when two would pass 16 s), timed from the track's BPM or, when it is unknown, from the beat heard so far. Channel strips show level and note for SPC, NSF/NSFE (base APU), GBS and Mega Drive VGM; other console decoders have no per-channel control yet. PSID supports restart, with seeking unavailable. RSID and ROM-dependent SID tunes require full C64 ROM emulation. MDX/PDX and V2M remain outside the supported formats.
 
 ## Controls
 
@@ -60,7 +60,7 @@ Console tracks show position by elapsed time. Auto DJ crossfades without beat ma
 | ▶ (gate) | Unlocks audio and starts the first queued track, if any |
 | ⏮ ▶ ⏭ | Previous (restart if past 3 s), play/pause, next (with Auto DJ: mix in on the next beat) |
 | ◀ Pat / Pat ▶ | Jump one order position back or forward, landing at the end of the current pattern |
-| ⟲ Loop | Repeat the current pattern until turned off (switches seamlessly at pattern end) |
+| ⟲ Loop | Repeat the current pattern until turned off (switches seamlessly at pattern end). On console tracks: repeat two bars from now; mutes changed while it repeats apply when it is released |
 | Channel strip | Tap to mute/unmute; **S** to solo (tap S again to restore the previous mutes) |
 | Auto DJ | Preloads the next track and mixes it in at the end of the current one's music (analysed intro and outro). Hold the button, or right-click it, to pick the transition: automatic (chosen from the energy of both ends, the tempo match and the key), fade, filter, echo out, cut on the beat or channel swap |
 | Speaker (header) | Volume matching on/off: every track is brought to the same loudness (measured on the notes' audio while the next track waits, or during the first minute of playback), remembered per track |

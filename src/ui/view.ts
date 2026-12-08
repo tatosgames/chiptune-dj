@@ -321,7 +321,7 @@ export class View {
       this.playBtn.setAttribute('aria-label', v.playing ? 'Pause' : 'Play');
     }
     this.loopBtn.setAttribute('aria-pressed', String(s.loopPattern));
-    this.loopBtn.disabled = meta?.timeline === 'time';
+    this.loopBtn.setAttribute('aria-label', meta?.timeline === 'time' ? 'Loop two bars' : 'Loop pattern');
     this.backBtn.disabled = this.forwardBtn.disabled = meta?.seekable === false;
     this.backBtn.setAttribute('aria-label', meta?.timeline === 'time' ? 'Previous time segment' : 'Previous pattern');
     this.forwardBtn.setAttribute('aria-label', meta?.timeline === 'time' ? 'Next time segment' : 'Next pattern');
@@ -371,7 +371,7 @@ export class View {
       strip.solo.setAttribute('aria-pressed', String(v.solo === ch));
       const level = c && v.playing ? c.volume / 64 : 0;
       strip.vu.style.height = `calc(${Math.min(1, level) * 100}% - ${Math.min(1, level) * 36}px)`;
-      strip.note.textContent = c && c.volume > 0 ? noteName(c.note) : '···';
+      strip.note.textContent = !c || c.volume <= 0 ? '···' : c.note >= 0 ? noteName(c.note) : '♪';
     }
 
     this.error.textContent = v.error ?? this.lastError;

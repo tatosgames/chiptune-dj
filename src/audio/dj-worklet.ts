@@ -7,6 +7,7 @@
 import { XmpEngine } from './xmp-engine';
 import { MidiEngine } from './midi-engine';
 import { ConsoleEngine } from './console-engine';
+import { BeatTracker, LOOP_MAX_SECONDS, TimeLoop, loopSeconds } from './time-loop';
 import { isMidi, type DeckEngine } from './deck-engine';
 import { AppError, describeBytes, toErrorInfo } from '../errors';
 import { rowsPerSecond } from '../dj/tempo';
@@ -54,6 +55,9 @@ class Deck {
   tempoFactor = 1;
   loopPattern = false;
   loopOrder = -1;
+  /** Console decks: the audio loop, and recent output for a beat estimate. */
+  timeLoop: TimeLoop | null = null;
+  beats: BeatTracker | null = null;
   pendingJump: PendingJump | null = null;
   pendingStart: PendingStart | null = null;
   lastPos = -1;
@@ -165,6 +169,8 @@ class DjMixerProcessor extends AudioWorkletProcessor {
           d.tempoFactor = 1;
           d.loopPattern = false;
           d.loopOrder = -1;
+          d.timeLoop = null;
+          d.beats = engine.kind === 'console' ? new BeatTracker(sampleRate) : null;
           d.pendingJump = null;
           d.pendingStart = null;
           d.lastPos = -1;
@@ -223,12 +229,28 @@ class DjMixerProcessor extends AudioWorkletProcessor {
           engine.setPosition(cmd.order, cmd.row);
           if (d.loopPattern) d.loopOrder = cmd.order;
           d.pendingJump = null;
+          d.beats?.reset();
+          // A console loop starts over from the new position, with the same length.
+          if (d.timeLoop && !d.timeLoop.done) d.timeLoop = new TimeLoop(d.timeLoop.length);
         } else {
           d.pendingJump = { order: cmd.order, row: cmd.row, quantize: cmd.quantize };
         }
         break;
       case 'loopPattern':
-        if (engine.kind === 'console') break;
+        if (engine.kind === 'console') {
+          if (!d.loaded) break;
+          d.loopPattern = cmd.enabled;
+          d.loopOrder = -1;
+          if (cmd.enabled && !d.timeLoop) {
+            const seconds = cmd.seconds && cmd.seconds > 0 ? Math.min(LOOP_MAX_SECONDS, cmd.seconds)
+              : loopSeconds(d.beats?.beatSeconds() ?? 0);
+            d.timeLoop = new TimeLoop(seconds * sampleRate);
+          } else if (!cmd.enabled && d.timeLoop) {
+            d.timeLoop.release();
+            if (d.timeLoop.done) d.timeLoop = null;
+          }
+          break;
+        }
         d.loopPattern = cmd.enabled;
         d.loopOrder = cmd.enabled && d.loaded ? (cmd.order ?? engine.head()[H_POS]) : -1;
         break;
@@ -240,6 +262,8 @@ class DjMixerProcessor extends AudioWorkletProcessor {
         d.playing = false;
         d.loaded = false;
         d.meter = null;
+        d.timeLoop = null;
+        d.loopPattern = false;
         d.resetEngine();
         break;
     }
@@ -409,9 +433,20 @@ class DjMixerProcessor extends AudioWorkletProcessor {
         }
         try {
           this.applyEdges(id);
-          const { left, right } = d.engine!.render(n);
-          out[0].set(left, offset);
-          out[1].set(right, offset);
+          const loop = d.timeLoop;
+          let left: Float32Array, right: Float32Array;
+          if (loop) {
+            const engineOut = loop.needsEngine ? d.engine!.render(n) : null;
+            left = out[0].subarray(offset, offset + n);
+            right = out[1].subarray(offset, offset + n);
+            loop.process(engineOut?.left ?? left, engineOut?.right ?? right, left, right, n);
+            if (loop.done) d.timeLoop = null;
+          } else {
+            ({ left, right } = d.engine!.render(n));
+            out[0].set(left, offset);
+            out[1].set(right, offset);
+          }
+          d.beats?.add(left, right, n);
           if (d.meter) {
             // Live measurement (a track that started without one): report once, after enough playback.
             d.meter.add(left, right, n);

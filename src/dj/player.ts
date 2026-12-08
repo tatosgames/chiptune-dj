@@ -1,3 +1,4 @@
+import { loopSeconds } from '../audio/time-loop';
 import { reportError } from '../error-center';
 import type { DeckId, DeckState, MixerCommand, MixerEvent, Quantize, TrackLoadOptions } from '../audio/protocol';
 import type { ModuleMeta } from '../audio/xmp-engine';
@@ -401,8 +402,15 @@ export class Player {
   }
 
   toggleLoop(): void {
-    if (this.mixer.meta[this.active]?.timeline === 'time') return;
     const s = this.mixer.state[this.active];
+    if (this.mixer.meta[this.active]?.timeline === 'time') {
+      // Console tracks have no patterns: loop two bars of audio, from the track's BPM when known.
+      if (this.mix) return;
+      const bpm = this.track?.bpm;
+      const beat = bpm && bpm.min > 0 && Math.abs(bpm.max - bpm.min) < 0.5 ? (60 / bpm.min) * s.tempoFactor : 0;
+      this.mixer.send({ type: 'loopPattern', deck: this.active, enabled: !s.loopPattern, ...(beat ? { seconds: loopSeconds(beat) } : {}) });
+      return;
+    }
     this.mixer.send({ type: 'loopPattern', deck: this.active, enabled: !s.loopPattern });
     if (this.mix?.seek && this.mix.phase !== 'loading') {
       this.mixer.send({ type: 'loopPattern', deck: this.mix.to, enabled: !s.loopPattern, order: this.mix.seek.order });

@@ -2,6 +2,7 @@
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
+#include <math.h>
 #include "gme.h"
 
 #define EXPORT(name) extern "C" __attribute__((export_name(#name)))
@@ -86,6 +87,25 @@ EXPORT(dj_mute) void dj_mute(Deck* deck, int channel, int muted) {
 /* The DJ API expresses values above one as slower. GME expresses values above one as faster. */
 EXPORT(dj_tempo) void dj_tempo(Deck* deck, double duration_multiplier) {
   if (deck != NULL && deck->emu != NULL && duration_multiplier > 0.0) gme_set_tempo(deck->emu, 1.0 / duration_multiplier);
+}
+/* Writes [level 0..255 or -1 if unknown, MIDI note or 0] per voice; returns the voice count written. */
+EXPORT(dj_meters) int dj_meters(const Deck* deck, int32_t* out, int max) {
+  if (deck == NULL || deck->emu == NULL || out == NULL) return 0;
+  int count = gme_voice_count(deck->emu);
+  if (count > max) count = max;
+  for (int i = 0; i < count; i++) {
+    int level;
+    double hz;
+    gme_voice_meter(deck->emu, i, &level, &hz);
+    int note = 0;
+    if (level > 0 && hz > 8.0 && hz < 20000.0) {
+      note = (int)lround(69.0 + 12.0 * log2(hz / 440.0));
+      if (note < 1 || note > 127) note = 0;
+    }
+    out[i * 2] = level;
+    out[i * 2 + 1] = note;
+  }
+  return count;
 }
 EXPORT(dj_title) const char* dj_title(const Deck* deck) { return deck == NULL ? "" : deck->title; }
 EXPORT(dj_voice_name) const char* dj_voice_name(const Deck* deck, int channel) {

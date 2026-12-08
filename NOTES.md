@@ -58,3 +58,11 @@
 2. MIDI engine (spessasynth_lib, GXSCC-FM GM 0.33 as default SoundFont) behind the same deck interface.
 3. game-music-emu in WASM (same wasi-sdk approach) for NSF/SPC/VGM/GBS.
 4. Auto DJ settings in the UI (fade length, exit point, max stretch).
+
+## 2026-12-08: console channels and loop
+
+- Channel strips on console tracks now show level and note. Game Music Emu was extended with `gme_voice_meter` (patch in `native/gme-voice-meter.patch`), reading the chip state: SPC DSP envelope and volume (level only, the pitch depends on the sample), NES base APU, Game Boy APU, YM2612 carriers' envelope with F-number/block, SN76489. NSF expansion chips and YM2413 VGM report no level.
+- Mute already worked on every Game Music Emu format (measured offline: muting a voice removes its share of the output within 0.1 s); it only lacked visible feedback. Arcade VGZ, USF, GSF and SID have no channels yet. SID voice mute needs Emscripten 4.0.23, which could not be installed here (download blocked).
+- The loop button now works on console tracks: `src/audio/time-loop.ts` records two bars of output and replays them from memory, with 256-frame crossfades at the wrap and on release. Length from the track BPM when known, otherwise from an onset autocorrelation of the last 12 s (70 to 160 BPM).
+- Tested: tsc, all Vitest suites (6 new loop tests), headless Chromium on the production build with DK Country "Aquatic Ambiance" (SPC): strips show activity, mute marks the strip, the loop estimated about 6.4 s (75 BPM, two bars), time stopped advancing while it repeated and resumed after release, no page errors. Not tested by ear or on a phone.
+

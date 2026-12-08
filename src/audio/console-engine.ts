@@ -18,11 +18,13 @@ interface ConsoleExports {
   dj_seekable?(context: number): number;
   dj_voices?(context: number): number;
   dj_mute?(context: number, voice: number, muted: number): void;
+  dj_meters?(context: number, out: number, max: number): number;
   dj_tempo?(context: number, durationFactor: number): void;
   dj_title?(context: number): number;
 }
 
 const FRAMES = 128;
+const MAX_VOICES = 32;
 const SEGMENT_SECONDS = 10;
 const MAX_DURATION_MS = 60 * 60 * 1000;
 const DEFAULT_DURATION_MS = 150_000;
@@ -38,6 +40,8 @@ export class ConsoleEngine implements DeckEngine {
   private readonly right = new Float32Array(FRAMES);
   private readonly headData = new Int32Array(13);
   private channels: ChannelState[] = [];
+  private meters = 0;
+  private meterView: Int32Array | null = null;
   private position = 0;
   private duration = 0;
   private rate = 0;
@@ -82,6 +86,7 @@ export class ConsoleEngine implements DeckEngine {
       if (!this.context) throw new AppError('CORRUPT_FILE', `Could not decode this ${this.format} track`);
       this.output = ex.malloc(FRAMES * 4);
       if (!this.output) throw new AppError('ENGINE_INIT_FAILED', 'The console audio buffer could not be allocated');
+      if (ex.dj_meters) this.meters = ex.malloc(MAX_VOICES * 8);
     } catch (error) {
       this.dispose();
       throw error;
@@ -95,8 +100,8 @@ export class ConsoleEngine implements DeckEngine {
     this.ended = false;
     const reported = ex.dj_duration(this.context);
     this.duration = reported > 0 ? Math.min(MAX_DURATION_MS, reported) : DEFAULT_DURATION_MS;
-    const count = ex.dj_mute && ex.dj_voices ? Math.min(32, Math.max(0, ex.dj_voices(this.context))) : 0;
-    this.channels = Array.from({ length: count }, () => ({ volume: 0, note: 0, instrument: 0, eventNote: 0, eventIns: 0 }));
+    const count = ex.dj_mute && ex.dj_voices ? Math.min(MAX_VOICES, Math.max(0, ex.dj_voices(this.context))) : 0;
+    this.channels = Array.from({ length: count }, () => ({ volume: 0, note: -1, instrument: 0, eventNote: 0, eventIns: 0 }));
     const length = Math.ceil(this.duration / (1000 * SEGMENT_SECONDS));
     const orderRows = Array.from({ length }, (_, i) =>
       Math.min(SEGMENT_SECONDS, Math.ceil(this.duration / 1000) - i * SEGMENT_SECONDS));
@@ -128,14 +133,32 @@ export class ConsoleEngine implements DeckEngine {
     this.position = Math.min(this.duration, this.position + count * 1000 / (this.rate * this.durationFactor));
     this.ended = this.position >= this.duration || count < frames;
     this.updatePosition();
+    this.readMeters();
     return { left, right };
+  }
+
+  /** Per-voice level (0..64, as tracker channel volume) and 0-based note (C-0 = 0, -1 if unpitched) from the chip state. */
+  private readMeters(): void {
+    const ex = this.exports;
+    if (!this.meters || !ex.dj_meters || !this.channels.length) return;
+    const count = ex.dj_meters(this.context, this.meters, this.channels.length);
+    if (this.meterView?.buffer !== ex.memory.buffer) this.meterView = new Int32Array(ex.memory.buffer, this.meters, MAX_VOICES * 2);
+    const m = this.meterView!;
+    for (let i = 0; i < count; i++) {
+      const c = this.channels[i];
+      const level = m[i * 2];
+      c.volume = level > 0 ? Math.round(level / 4) : 0;
+      c.note = level > 0 && m[i * 2 + 1] > 0 ? m[i * 2 + 1] - 12 : -1;
+    }
   }
 
   dispose(): void {
     if (this.context) this.exports.dj_close(this.context);
     if (this.output) this.exports.free(this.output);
-    this.context = this.output = 0;
+    if (this.meters) this.exports.free(this.meters);
+    this.context = this.output = this.meters = 0;
     this.pcm = null;
+    this.meterView = null;
   }
 
   head(): Int32Array { return this.headData; }

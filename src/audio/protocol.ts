@@ -28,7 +28,8 @@ export type MixerCommand =
   | { type: 'pause'; deck: DeckId }
   | { type: 'muteMask'; deck: DeckId; muted: boolean[] }
   | { type: 'jump'; deck: DeckId; order: number; row?: number; quantize: Quantize }
-  | { type: 'loopPattern'; deck: DeckId; enabled: boolean; order?: number }
+  /** Trackers and MIDI repeat a pattern (bar); console decks repeat `seconds` of audio (estimated from the beat when absent). */
+  | { type: 'loopPattern'; deck: DeckId; enabled: boolean; order?: number; seconds?: number }
   | { type: 'tempo'; deck: DeckId; factor: number }
   | { type: 'unload'; deck: DeckId };
 

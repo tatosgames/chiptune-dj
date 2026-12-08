@@ -1,0 +1,560 @@
+diff --git a/gme/Gb_Apu.cpp b/gme/Gb_Apu.cpp
+index 12c8b72..f1ac76c 100644
+--- a/gme/Gb_Apu.cpp
++++ b/gme/Gb_Apu.cpp
+@@ -1,3 +1,4 @@
++// Modified by Lucatronico Chiptune DJ on 2026-12-08: per-voice level and pitch meters (gme_voice_meter).
+ // Gb_Snd_Emu 0.1.5. http://www.slack.net/~ant/
+ 
+ #include "Gb_Apu.h"
+@@ -310,3 +311,32 @@ int Gb_Apu::read_register( blip_time_t time, unsigned addr )
+ 
+ 	return data;
+ }
++
++void Gb_Apu::osc_meter( int i, int* level, double* hz ) const
++{
++	*level = 0;
++	*hz = 0;
++	Gb_Osc const& o = *oscs [i];
++	if ( !o.enabled || !o.output_select )
++		return;
++	int f = o.frequency();
++	switch ( i )
++	{
++	case 0:
++	case 1:
++		*level = o.volume * 17;
++		if ( *level )
++			*hz = 131072.0 / (2048 - f);
++		break;
++	case 2: {
++		static int const levels [4] = { 0, 255, 128, 64 };
++		*level = levels [o.volume & 3];
++		if ( *level )
++			*hz = 65536.0 / (2048 - f);
++		break;
++	}
++	case 3:
++		*level = o.volume * 17;
++		break;
++	}
++}
+diff --git a/gme/Gb_Apu.h b/gme/Gb_Apu.h
+index cde3d80..f94c834 100644
+--- a/gme/Gb_Apu.h
++++ b/gme/Gb_Apu.h
+@@ -1,3 +1,4 @@
++// Modified by Lucatronico Chiptune DJ on 2026-12-08: per-voice level and pitch meters (gme_voice_meter).
+ // Nintendo Game Boy PAPU sound chip emulator
+ 
+ // Gb_Snd_Emu 0.1.5
+@@ -50,6 +51,9 @@ public:
+ 
+ 	void set_tempo( double );
+ 
++	// Activity of oscillator i: level 0..255 and pitch in Hz (0 if none)
++	void osc_meter( int i, int* level, double* hz ) const;
++
+ public:
+ 	Gb_Apu();
+ private:
+diff --git a/gme/Gbs_Emu.cpp b/gme/Gbs_Emu.cpp
+index dd8aeb6..90b7aa1 100644
+--- a/gme/Gbs_Emu.cpp
++++ b/gme/Gbs_Emu.cpp
+@@ -1,3 +1,4 @@
++// Modified by Lucatronico Chiptune DJ on 2026-12-08: per-voice level and pitch meters (gme_voice_meter).
+ // Game_Music_Emu https://bitbucket.org/mpyne/game-music-emu/
+ 
+ #include "Gbs_Emu.h"
+@@ -295,3 +296,11 @@ blargg_err_t Gbs_Emu::run_clocks( blip_time_t& duration, int )
+ 
+ 	return 0;
+ }
++
++bool Gbs_Emu::voice_meter_( int i, int* level, double* hz ) const
++{
++	if ( i >= Gb_Apu::osc_count )
++		return false;
++	apu.osc_meter( i, level, hz );
++	return true;
++}
+diff --git a/gme/Gbs_Emu.h b/gme/Gbs_Emu.h
+index ef39f43..bc462be 100644
+--- a/gme/Gbs_Emu.h
++++ b/gme/Gbs_Emu.h
+@@ -1,3 +1,4 @@
++// Modified by Lucatronico Chiptune DJ on 2026-12-08: per-voice level and pitch meters (gme_voice_meter).
+ // Nintendo Game Boy GBS music file emulator
+ 
+ // Game_Music_Emu https://bitbucket.org/mpyne/game-music-emu/
+@@ -57,6 +58,7 @@ protected:
+ 	void set_voice( int, Blip_Buffer*, Blip_Buffer*, Blip_Buffer* );
+ 	void update_eq( blip_eq_t const& );
+ 	void unload();
++	bool voice_meter_( int, int*, double* ) const;
+ private:
+ 	// rom
+ 	enum { bank_size = 0x4000 };
+diff --git a/gme/Music_Emu.cpp b/gme/Music_Emu.cpp
+index c42f9ad..53d8737 100644
+--- a/gme/Music_Emu.cpp
++++ b/gme/Music_Emu.cpp
+@@ -1,3 +1,4 @@
++// Modified by Lucatronico Chiptune DJ on 2026-12-08: per-voice level and pitch meters (gme_voice_meter).
+ // Game_Music_Emu https://bitbucket.org/mpyne/game-music-emu/
+ 
+ #include "Music_Emu.h"
+@@ -479,3 +480,14 @@ void         Gme_Info_::set_tempo_( double )                { }
+ blargg_err_t Gme_Info_::start_track_( int )                 { return "Use full emulator for playback"; }
+ blargg_err_t Gme_Info_::play_( long, sample_t* )            { return "Use full emulator for playback"; }
+ 
++
++void Music_Emu::voice_meter( int index, int* level, double* hz ) const
++{
++	*level = -1;
++	*hz = 0;
++	if ( index < 0 || index >= voice_count() || !voice_meter_( index, level, hz ) )
++	{
++		*level = -1;
++		*hz = 0;
++	}
++}
+diff --git a/gme/Music_Emu.h b/gme/Music_Emu.h
+index 91af014..7cf13c6 100644
+--- a/gme/Music_Emu.h
++++ b/gme/Music_Emu.h
+@@ -1,3 +1,4 @@
++// Modified by Lucatronico Chiptune DJ on 2026-12-08: per-voice level and pitch meters (gme_voice_meter).
+ // Common interface to game music file emulators
+ 
+ // Game_Music_Emu https://bitbucket.org/mpyne/game-music-emu/
+@@ -103,6 +104,10 @@ public:
+ 	// Disables echo effect at SPC files
+ 	void disable_echo( bool disable );
+ 
++	// Current activity of voice i: level from 0 (silent) to 255, or -1 when the
++	// emulator cannot report it; pitch in Hz, or 0 when it has no musical pitch.
++	void voice_meter( int index, int* level, double* hz ) const;
++
+ 	// Change overall output amplitude, where 1.0 results in minimal clamping.
+ 	// Must be called before set_sample_rate().
+ 	void set_gain( double );
+@@ -157,6 +162,7 @@ protected:
+ 	virtual void enable_accuracy_( bool /* enable */ ) { }
+ 	virtual void mute_voices_( int mask );
+ 	virtual void disable_echo_( bool /* disable */);
++	virtual bool voice_meter_( int /* index */, int* /* level */, double* /* hz */ ) const { return false; }
+ 	virtual void set_tempo_( double );
+ 	virtual blargg_err_t start_track_( int ); // tempo is set before this
+ 	virtual blargg_err_t play_( long count, sample_t* out ) = 0;
+diff --git a/gme/Nes_Apu.cpp b/gme/Nes_Apu.cpp
+index 0718aa0..6bca6c9 100644
+--- a/gme/Nes_Apu.cpp
++++ b/gme/Nes_Apu.cpp
+@@ -1,3 +1,4 @@
++// Modified by Lucatronico Chiptune DJ on 2026-12-08: per-voice level and pitch meters (gme_voice_meter).
+ // Nes_Snd_Emu 0.1.8. http://www.slack.net/~ant/
+ 
+ #include "Nes_Apu.h"
+@@ -389,3 +390,38 @@ int Nes_Apu::read_status( nes_time_t time )
+ 
+ 	return result;
+ }
++
++void Nes_Apu::osc_meter( int i, double clock, int* level, double* hz ) const
++{
++	*level = 0;
++	*hz = 0;
++	switch ( i )
++	{
++	case 0:
++	case 1: {
++		Nes_Square const& sq = i ? square2 : square1;
++		int p = sq.period();
++		if ( p < 8 )
++			return;
++		*level = sq.volume() * 17;
++		if ( *level )
++			*hz = clock / (16.0 * (p + 1));
++		break;
++	}
++	case 2: {
++		int p = triangle.period();
++		if ( !triangle.length_counter || !triangle.linear_counter || p < 3 )
++			return;
++		*level = 200;
++		*hz = clock / (32.0 * (p + 1));
++		break;
++	}
++	case 3:
++		*level = noise.volume() * 17;
++		break;
++	case 4:
++		if ( dmc.length_counter || !dmc.silence )
++			*level = 160;
++		break;
++	}
++}
+diff --git a/gme/Nes_Apu.h b/gme/Nes_Apu.h
+index 1650e6b..a71fbc4 100644
+--- a/gme/Nes_Apu.h
++++ b/gme/Nes_Apu.h
+@@ -1,3 +1,4 @@
++// Modified by Lucatronico Chiptune DJ on 2026-12-08: per-voice level and pitch meters (gme_voice_meter).
+ // NES 2A03 APU sound chip emulator
+ 
+ // Nes_Snd_Emu 0.1.8
+@@ -94,6 +95,10 @@ public:
+ 	// accounted for (i.e. inserting CPU wait states).
+ 	void run_until( nes_time_t );
+ 
++public:
++	// Activity of oscillator i: level 0..255 and pitch in Hz (0 if none) for a CPU clock
++	void osc_meter( int i, double clock_rate, int* level, double* hz ) const;
++
+ public:
+ 	Nes_Apu();
+ 	BLARGG_DISABLE_NOTHROW
+diff --git a/gme/Nsf_Emu.cpp b/gme/Nsf_Emu.cpp
+index 812504c..dbdf304 100644
+--- a/gme/Nsf_Emu.cpp
++++ b/gme/Nsf_Emu.cpp
+@@ -1,3 +1,4 @@
++// Modified by Lucatronico Chiptune DJ on 2026-12-08: per-voice level and pitch meters (gme_voice_meter).
+ // Game_Music_Emu https://bitbucket.org/mpyne/game-music-emu/
+ 
+ #include "Nsf_Emu.h"
+@@ -764,3 +765,11 @@ blargg_err_t Nsf_Emu::run_clocks( blip_time_t& duration, int )
+ 
+ 	return 0;
+ }
++
++bool Nsf_Emu::voice_meter_( int i, int* level, double* hz ) const
++{
++	if ( i >= Nes_Apu::osc_count )
++		return false; // expansion chips
++	apu.osc_meter( i, clock_rate_, level, hz );
++	return true;
++}
+diff --git a/gme/Nsf_Emu.h b/gme/Nsf_Emu.h
+index af72c1a..a0c5335 100644
+--- a/gme/Nsf_Emu.h
++++ b/gme/Nsf_Emu.h
+@@ -1,3 +1,4 @@
++// Modified by Lucatronico Chiptune DJ on 2026-12-08: per-voice level and pitch meters (gme_voice_meter).
+ // Nintendo NES/Famicom NSF music file emulator
+ 
+ // Game_Music_Emu https://bitbucket.org/mpyne/game-music-emu/
+@@ -61,6 +62,7 @@ protected:
+ 	void set_voice( int, Blip_Buffer*, Blip_Buffer*, Blip_Buffer* );
+ 	void update_eq( blip_eq_t const& );
+ 	void unload();
++	bool voice_meter_( int, int*, double* ) const;
+ protected:
+ 	enum { bank_count = 8 };
+ 	byte initial_banks [bank_count];
+diff --git a/gme/Sms_Apu.cpp b/gme/Sms_Apu.cpp
+index f42bdad..b4d04fa 100644
+--- a/gme/Sms_Apu.cpp
++++ b/gme/Sms_Apu.cpp
+@@ -1,3 +1,4 @@
++// Modified by Lucatronico Chiptune DJ on 2026-12-08: per-voice level and pitch meters (gme_voice_meter).
+ // Sms_Snd_Emu 0.1.4. http://www.slack.net/~ant/
+ 
+ #include "Sms_Apu.h"
+@@ -328,3 +329,19 @@ void Sms_Apu::write_data( blip_time_t time, int data )
+ 		noise.shifter = 0x8000;
+ 	}
+ }
++
++void Sms_Apu::osc_meter( int i, double clock, int* level, double* hz ) const
++{
++	Sms_Osc const& o = *oscs [i];
++	*level = o.output ? o.volume * 4 : 0;
++	*hz = 0;
++	if ( *level > 255 ) *level = 255;
++	if ( i < 3 && *level )
++	{
++		int p = squares [i].period;
++		if ( p > 1 && clock > 0 )
++			*hz = clock / (32.0 * p);
++		else
++			*level = 0; // period 0/1 is used as a DC level for samples
++	}
++}
+diff --git a/gme/Sms_Apu.h b/gme/Sms_Apu.h
+index ec8bc87..1bdf68e 100644
+--- a/gme/Sms_Apu.h
++++ b/gme/Sms_Apu.h
+@@ -1,3 +1,4 @@
++// Modified by Lucatronico Chiptune DJ on 2026-12-08: per-voice level and pitch meters (gme_voice_meter).
+ // Sega Master System SN76489 PSG sound chip emulator
+ 
+ // Sms_Snd_Emu 0.1.4
+@@ -42,6 +43,9 @@ public:
+ 	// start a new frame at time 0.
+ 	void end_frame( blip_time_t );
+ 
++	// Activity of oscillator i: level 0..255 and pitch in Hz (0 if none) for a chip clock
++	void osc_meter( int i, double clock_rate, int* level, double* hz ) const;
++
+ public:
+ 	Sms_Apu();
+ 	~Sms_Apu();
+diff --git a/gme/Snes_Spc.h b/gme/Snes_Spc.h
+index ec2db1b..51e50fa 100644
+--- a/gme/Snes_Spc.h
++++ b/gme/Snes_Spc.h
+@@ -1,3 +1,4 @@
++// Modified by Lucatronico Chiptune DJ on 2026-12-08: per-voice level and pitch meters (gme_voice_meter).
+ // SNES SPC-700 APU emulator
+ 
+ // Game_Music_Emu https://bitbucket.org/mpyne/game-music-emu/
+@@ -119,6 +120,8 @@ public:
+ 	};
+ 	regs_t& smp_regs() { return m.cpu_regs; }
+ 
++	Spc_Dsp const& dsp_state() const { return dsp; }
++
+ 	uint8_t* smp_ram() { return m.ram.ram; }
+ 
+ 	void run_until( time_t t ) { run_until_( t ); }
+diff --git a/gme/Spc_Dsp.h b/gme/Spc_Dsp.h
+index 8e05114..1371cd1 100644
+--- a/gme/Spc_Dsp.h
++++ b/gme/Spc_Dsp.h
+@@ -1,3 +1,4 @@
++// Modified by Lucatronico Chiptune DJ on 2026-12-08: per-voice level and pitch meters (gme_voice_meter).
+ // Fast SNES SPC-700 DSP emulator (about 3x speed of accurate one)
+ 
+ // Game_Music_Emu https://bitbucket.org/mpyne/game-music-emu/
+@@ -35,6 +36,9 @@ public:
+ 	// Reads/writes DSP registers. For accuracy, you must first call spc_run_dsp()
+ 	// to catch the DSP up to present.
+ 	int  read ( int addr ) const;
++
++	// Envelope level (0..0x7FF) of voice v
++	int  voice_env( int v ) const { return m.voices [v].env; }
+ 	void write( int addr, int data );
+ 
+ 	// Runs DSP for specified number of clocks (~1024000 per second). Every 32 clocks
+diff --git a/gme/Spc_Emu.cpp b/gme/Spc_Emu.cpp
+index 0b69e30..6bb6a7f 100644
+--- a/gme/Spc_Emu.cpp
++++ b/gme/Spc_Emu.cpp
+@@ -1,7 +1,10 @@
++// Modified by Lucatronico Chiptune DJ on 2026-12-08: per-voice level and pitch meters (gme_voice_meter).
+ // Game_Music_Emu https://bitbucket.org/mpyne/game-music-emu/
+ 
+ #include "Spc_Emu.h"
+ 
++#include <math.h>
++
+ #include "blargg_endian.h"
+ #include <stdlib.h>
+ #include <string.h>
+@@ -373,3 +376,17 @@ blargg_err_t Spc_Emu::play_( long count, sample_t* out )
+ 	check( remain == 0 );
+ 	return 0;
+ }
++
++bool Spc_Emu::voice_meter_( int i, int* level, double* hz ) const
++{
++	Spc_Dsp const& dsp = apu.dsp_state();
++	int l = (int8_t) dsp.read( i * 0x10 + Spc_Dsp::v_voll );
++	int r = (int8_t) dsp.read( i * 0x10 + Spc_Dsp::v_volr );
++	int vol = l < 0 ? -l : l;
++	if ( (r < 0 ? -r : r) > vol ) vol = r < 0 ? -r : r;
++	// Square root: SNES mixes are often quiet, and a linear meter would hardly move
++	double v = 255.0 * sqrt( dsp.voice_env( i ) / 2047.0 * vol / 128.0 );
++	*level = v > 255 ? 255 : (int) v;
++	*hz = 0; // pitch depends on the sample's own tuning
++	return true;
++}
+diff --git a/gme/Spc_Emu.h b/gme/Spc_Emu.h
+index c83cd45..01b2b10 100644
+--- a/gme/Spc_Emu.h
++++ b/gme/Spc_Emu.h
+@@ -1,3 +1,4 @@
++// Modified by Lucatronico Chiptune DJ on 2026-12-08: per-voice level and pitch meters (gme_voice_meter).
+ // Super Nintendo SPC music file emulator
+ 
+ // Game_Music_Emu https://bitbucket.org/mpyne/game-music-emu/
+@@ -68,6 +69,7 @@ protected:
+ 	void disable_echo_( bool disable );
+ 	void set_tempo_( double );
+ 	void enable_accuracy_( bool );
++	bool voice_meter_( int, int*, double* ) const;
+ private:
+ 	byte const* file_data;
+ 	long        file_size;
+diff --git a/gme/Vgm_Emu.cpp b/gme/Vgm_Emu.cpp
+index a5e5e27..206453e 100644
+--- a/gme/Vgm_Emu.cpp
++++ b/gme/Vgm_Emu.cpp
+@@ -1,3 +1,4 @@
++// Modified by Lucatronico Chiptune DJ on 2026-12-08: per-voice level and pitch meters (gme_voice_meter).
+ // Game_Music_Emu https://bitbucket.org/mpyne/game-music-emu/
+ 
+ #include "Vgm_Emu.h"
+@@ -525,3 +526,33 @@ blargg_err_t Vgm_Emu::play_( long count, sample_t* out )
+ 	Dual_Resampler::dual_play( count, out, blip_buf );
+ 	return 0;
+ }
++
++bool Vgm_Emu::voice_meter_( int i, int* level, double* hz ) const
++{
++	if ( !uses_fm )
++	{
++		psg [0].osc_meter( i, psg_rate, level, hz );
++		return true;
++	}
++	if ( !ym2612 [0].enabled() )
++		return false; // YM2413 music
++	if ( i < 7 )
++	{
++		int fnum, block;
++		ym2612 [0].channel_meter( i, level, &fnum, &block );
++		double clock = get_le32( header().ym2612_rate ) & ~0xC0000000;
++		*hz = fnum ? fnum * clock / 144.0 * (1 << block) / (1 << 21) : 0;
++		return true;
++	}
++	// PSG: the loudest of its four oscillators
++	*level = 0;
++	*hz = 0;
++	for ( int o = 0; o < Sms_Apu::osc_count; o++ )
++	{
++		int l;
++		double f;
++		psg [0].osc_meter( o, psg_rate, &l, &f );
++		if ( l > *level ) { *level = l; *hz = f; }
++	}
++	return true;
++}
+diff --git a/gme/Vgm_Emu.h b/gme/Vgm_Emu.h
+index a2d847d..5b5ecd1 100644
+--- a/gme/Vgm_Emu.h
++++ b/gme/Vgm_Emu.h
+@@ -1,3 +1,4 @@
++// Modified by Lucatronico Chiptune DJ on 2026-12-08: per-voice level and pitch meters (gme_voice_meter).
+ // Sega Master System/Mark III, Sega Genesis/Mega Drive, BBC Micro VGM music file emulator
+ 
+ // Game_Music_Emu https://bitbucket.org/mpyne/game-music-emu/
+@@ -72,6 +73,7 @@ protected:
+ 	void mute_voices_( int mask ) override;
+ 	void set_voice( int, Blip_Buffer*, Blip_Buffer*, Blip_Buffer* ) override;
+ 	void update_eq( blip_eq_t const& ) override;
++	bool voice_meter_( int, int*, double* ) const override;
+ private:
+ 	// removed; use disable_oversampling() and set_tempo() instead
+ 	Vgm_Emu( bool oversample, double tempo = 1.0 );
+diff --git a/gme/Ym2612_Nuked.cpp b/gme/Ym2612_Nuked.cpp
+index 43b639c..9c44774 100644
+--- a/gme/Ym2612_Nuked.cpp
++++ b/gme/Ym2612_Nuked.cpp
+@@ -1,3 +1,4 @@
++// Modified by Lucatronico Chiptune DJ on 2026-12-08: per-voice level and pitch meters (gme_voice_meter).
+ // Game_Music_Emu https://bitbucket.org/mpyne/game-music-emu/
+ 
+ // Based on Nuked OPN2 ym3438.c and ym3438.h
+@@ -1882,3 +1883,41 @@ void Ym2612_Nuked_Emu::run(int pair_count, Ym2612_Nuked_Emu::sample_t *out)
+ }
+ 
+ #endif /* VGM_YM2612_NUKED */
++
++void Ym2612_Nuked_Emu::channel_meter( int ch, int* level, int* fnum, int* block ) const
++{
++	*level = 0;
++	*fnum = 0;
++	*block = 0;
++	Ym2612_NukedImpl::ym3438_t const* chip = reinterpret_cast<Ym2612_NukedImpl::ym3438_t const*>(impl);
++	if ( !chip || ch < 0 || ch > 6 )
++		return;
++	if ( ch == 6 || (ch == 5 && chip->dacen) )
++	{
++		if ( ch == 6 && chip->dacen )
++		{
++			int d = chip->dacdata - 0x100;
++			d = (d < 0 ? -d : d) * 2;
++			*level = d > 255 ? 255 : d;
++		}
++		return;
++	}
++	if ( !chip->pan_l [ch] && !chip->pan_r [ch] )
++		return;
++	int best = 1023;
++	for ( int op = 0; op < 4; op++ )
++	{
++		if ( !Ym2612_NukedImpl::fm_algorithm [op][5][chip->connect [ch]] )
++			continue;
++		int att = chip->eg_out [op * 6 + ch];
++		if ( att < best )
++			best = att;
++	}
++	// eg_out is attenuation in 0.09375 dB steps; show a 48 dB range
++	double db = best * 0.09375;
++	if ( db >= 48 )
++		return;
++	*level = (int) (255 * (1 - db / 48));
++	*fnum = chip->fnum [ch];
++	*block = chip->block [ch];
++}
+diff --git a/gme/Ym2612_Nuked.h b/gme/Ym2612_Nuked.h
+index 6c265b1..5e09b20 100644
+--- a/gme/Ym2612_Nuked.h
++++ b/gme/Ym2612_Nuked.h
+@@ -1,3 +1,4 @@
++// Modified by Lucatronico Chiptune DJ on 2026-12-08: per-voice level and pitch meters (gme_voice_meter).
+ // YM2612 FM sound chip emulator interface
+ 
+ // Game_Music_Emu https://bitbucket.org/mpyne/game-music-emu/
+@@ -35,6 +36,11 @@ public:
+ 	typedef short sample_t;
+ 	enum { out_chan_count = 2 }; // stereo
+ 	void run( int pair_count, sample_t* out );
++
++	// Activity of channel ch: level 0..255 from the carriers' envelopes, and
++	// F-number/block of its frequency (both 0 when silent). Channel 5 reports
++	// the DAC as channel 6 when the DAC replaces it.
++	void channel_meter( int ch, int* level, int* fnum, int* block ) const;
+ };
+ 
+ #endif
+diff --git a/gme/gme.cpp b/gme/gme.cpp
+index 26d995d..8222a52 100644
+--- a/gme/gme.cpp
++++ b/gme/gme.cpp
+@@ -1,3 +1,4 @@
++// Modified by Lucatronico Chiptune DJ on 2026-12-08: per-voice level and pitch meters (gme_voice_meter).
+ // Game_Music_Emu https://bitbucket.org/mpyne/game-music-emu/
+ 
+ #include "Music_Emu.h"
+@@ -409,6 +410,7 @@ void      gme_ignore_silence ( Music_Emu* me, int disable )         { me->ignore
+ void      gme_set_tempo      ( Music_Emu* me, double t )            { me->set_tempo( t ); }
+ void      gme_mute_voice     ( Music_Emu* me, int index, int mute ) { me->mute_voice( index, mute != 0 ); }
+ void      gme_mute_voices    ( Music_Emu* me, int mask )            { me->mute_voices( mask ); }
++void      gme_voice_meter    ( Music_Emu const* me, int i, int* level, double* hz ) { me->voice_meter( i, level, hz ); }
+ void      gme_disable_echo   ( Music_Emu* me, int disable )         { me->disable_echo( disable ); }
+ void      gme_enable_accuracy( Music_Emu* me, int enabled )         { me->enable_accuracy( enabled ); }
+ void      gme_clear_playlist ( Music_Emu* me )                      { me->clear_playlist(); }
+diff --git a/gme/gme.h b/gme/gme.h
+index 8b0eed4..c7b0060 100644
+--- a/gme/gme.h
++++ b/gme/gme.h
+@@ -1,3 +1,4 @@
++// Modified by Lucatronico Chiptune DJ on 2026-12-08: per-voice level and pitch meters (gme_voice_meter).
+ /* Game music emulator library C interface (also usable from C++) */
+ 
+ /* Game_Music_Emu 0.6.6 */
+@@ -190,6 +191,9 @@ BLARGG_EXPORT void gme_mute_voice( Music_Emu*, int index, int mute );
+ voices, 0 unmutes them all, 0x01 mutes just the first voice, etc. */
+ BLARGG_EXPORT void gme_mute_voices( Music_Emu*, int muting_mask );
+ 
++/* Current activity of voice i: level 0..255 (-1 if unknown) and pitch in Hz (0 if none) */
++BLARGG_EXPORT void gme_voice_meter( Music_Emu const*, int index, int* level, double* hz );
++
+ /* Disable/Enable echo effect for SPC files */
+ /* Available since 0.6.4 */
+ BLARGG_EXPORT void gme_disable_echo( Music_Emu*, int disable );

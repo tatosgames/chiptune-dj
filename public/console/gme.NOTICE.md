@@ -3,6 +3,12 @@
 `gme.wasm` is built from Game Music Emu 0.6.6 at revision
 `579fc3b64ae20fe3c1adbd4561c44c9f222136b9` and `native/gme_glue.cpp`.
 
+The Game Music Emu source in this build is modified: it adds `gme_voice_meter`,
+which reports the current level and pitch of each voice from the emulated chip
+registers (SPC, NSF/NSFE base APU, GBS, VGM with YM2612 or SN76489). Every
+modified file starts with a notice line, and `native/gme-voice-meter.patch`
+holds the complete change against the revision above.
+
 Game Music Emu is licensed under GNU Lesser General Public License version 2.1.
 The complete license is in `gme.LICENSE.txt`. `gme-source.tar.gz` contains the
 exact Game Music Emu source checkout, wrapper and build script for this WASM.
