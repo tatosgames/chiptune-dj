@@ -27,6 +27,7 @@ export interface CollectionTrack {
 export interface CollectionState {
   favorites: CollectionTrack[];
   queue: string[];
+  magicMix?: CollectionTrack[];
   /** Set when the user empties the queue, so an empty queue is not refilled with the whole collection on the next start. */
   queueCleared?: boolean;
 }

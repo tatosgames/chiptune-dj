@@ -8,6 +8,7 @@ interface ArchiveManifest {
   snapshot: string;
   counts: { tracks: number; uniqueSongIds: number };
   chunkSize: number;
+  chunks?: { entries: number; folders: number };
   search?: { formats: string[]; buckets: number[]; ranked?: boolean; aliases?: boolean; titleOrder?: boolean };
 }
 
@@ -52,6 +53,7 @@ export interface ArchiveFilters {
 }
 
 const PAGE_SIZE = 48;
+const MAGIC_MIX_SAMPLE_CHUNKS = 16;
 const PLATFORM_SOURCES = new Set(['VGM Rips', 'vgmusic.com MIDI']);
 type ArchiveEntry = ArchiveDirectory | ArchiveFile;
 
@@ -69,6 +71,56 @@ export class LibraryArchive {
   private titlePrefixes?: string;
   private readonly mergedFolders = new Map<number, { name: string; sources: ArchiveDirectory[] }>();
   private readonly mergedIds = new Map<string, number>();
+
+  async sampleMagicMix(signal: AbortSignal): Promise<CollectionTrack[]> {
+    const manifest = await this.loadManifest(signal);
+    signal.throwIfAborted();
+    const { snapshot, chunkSize } = manifest;
+    const chunks = await this.magicMixChunkCount(manifest, signal);
+    const groups = Math.min(chunks, MAGIC_MIX_SAMPLE_CHUNKS);
+    const prefixes = manifest.search?.titleOrder ? await this.readTitlePrefixes(snapshot, signal) : '';
+    const sampled = new Map<string, CollectionTrack>();
+
+    // Sample one chunk per evenly spaced part of the archive. Adjacent chunks often contain the same games.
+    for (let start = 0; start < groups; start += 4) {
+      signal.throwIfAborted();
+      const batch = await Promise.all(Array.from({ length: Math.min(4, groups - start) }, async (_, i) => {
+        const group = start + i;
+        const from = Math.floor(group * chunks / groups);
+        const to = Math.floor((group + 1) * chunks / groups);
+        const id = from + Math.floor(Math.random() * (to - from));
+        return { id, entries: await this.read<ArchiveEntry[]>(`${snapshot}/entries-${id}.json`, signal) };
+      }));
+      signal.throwIfAborted();
+      for (const { id, entries } of batch) {
+        for (const [offset, entry] of entries.entries()) {
+          if (entry.type !== 'file' || sampled.has(entry.id)) continue;
+          const track = toTrack(entry, true, bitIsSet(prefixes, id * chunkSize + offset));
+          if (track.playable) sampled.set(entry.id, track);
+        }
+      }
+    }
+    return [...sampled.values()];
+  }
+
+  private async magicMixChunkCount(manifest: ArchiveManifest, signal: AbortSignal): Promise<number> {
+    const { snapshot, chunkSize, chunks, search } = manifest;
+    if (chunks && Number.isSafeInteger(chunks.entries) && chunks.entries > 0) return chunks.entries;
+    // Legacy snapshots shipped bitsets spanning all entries, including directories. Only use their length.
+    const minimum = Math.ceil(manifest.counts.tracks / chunkSize);
+    if (search?.titleOrder) {
+      const prefixes = await this.readTitlePrefixes(snapshot, signal);
+      return Math.max(minimum, Math.ceil(prefixes.length * 8 / chunkSize));
+    }
+    const legacyBucket = archiveBucket('p:yes');
+    if (search?.buckets.includes(legacyBucket)) {
+      const legacy = await this.read<Record<string, string | number[]>>(`${snapshot}/search-${legacyBucket}.json`, signal);
+      if (typeof legacy['p:yes'] === 'string') {
+        return Math.max(minimum, Math.ceil(atob(legacy['p:yes']).length * 8 / chunkSize));
+      }
+    }
+    return minimum;
+  }
 
   async browse(id: number, page: number, online: boolean, signal: AbortSignal): Promise<ArchivePage> {
     const manifest = await this.loadManifest(signal);

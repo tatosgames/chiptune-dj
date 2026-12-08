@@ -74,8 +74,9 @@ export async function fetchPublishedArchive(site, dist) {
   if (!manifestBody) return { snapshot: null };
   const manifest = JSON.parse(manifestBody.toString('utf8'));
   if (![1, 2].includes(manifest.schemaVersion) || !/^[0-9a-f]{24}$/.test(manifest.snapshot)) throw new Error('Unexpected archive manifest');
-  const chunks = manifest.schemaVersion === 2 ? manifest.chunks : undefined;
-  if (manifest.schemaVersion === 2 && ![chunks?.entries, chunks?.folders].every((n) => Number.isSafeInteger(n) && n > 0)) {
+  const chunks = manifest.chunks;
+  if ((manifest.schemaVersion === 2 || chunks !== undefined) &&
+      ![chunks?.entries, chunks?.folders].every((n) => Number.isSafeInteger(n) && n > 0)) {
     throw new Error('Unexpected archive chunk counts');
   }
   const out = join(dist, 'catalog', 'chiptune-app', manifest.snapshot);
@@ -99,7 +100,8 @@ export async function fetchPublishedArchive(site, dist) {
   const minEntries = Math.ceil((manifest.counts?.tracks ?? 1) / (manifest.chunkSize ?? 256));
   if (entries < minEntries || folders < 1) throw new Error(`Incomplete archive: ${entries} entry chunks, ${folders} folder chunks`);
   const titleFiles = Object.values(ARCHIVE_TITLE_FILES);
-  let publishedManifest = manifestBody;
+  let manifestChanged = !chunks;
+  if (!chunks) manifest.chunks = { entries, folders };
   if (manifest.search?.titleOrder) {
     const bodies = await Promise.all(titleFiles.map((name) => get(`${base}${name}`)));
     for (const [i, name] of titleFiles.entries()) await save(join(out, name), bodies[i]);
@@ -107,8 +109,9 @@ export async function fetchPublishedArchive(site, dist) {
     await buildArchiveTitles(out, entries);
     for (const name of titleFiles) bytes += (await stat(join(out, name))).size;
     manifest.search.titleOrder = true;
-    publishedManifest = Buffer.from(JSON.stringify(manifest) + '\n');
+    manifestChanged = true;
   }
+  const publishedManifest = manifestChanged ? Buffer.from(JSON.stringify(manifest) + '\n') : manifestBody;
   await save(join(dist, 'catalog', 'chiptune-app', 'manifest.json'), publishedManifest);
   return { snapshot: manifest.snapshot, entries, folders, search: buckets.length, bytes };
 }

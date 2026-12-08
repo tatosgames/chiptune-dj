@@ -18,9 +18,16 @@ interface StoredFile {
   companions?: Record<string, ArrayBuffer>;
 }
 
+export interface MagicAudio {
+  data: ArrayBuffer;
+  companions?: Record<string, ArrayBuffer>;
+}
+
 const DB_NAME = 'chiptune-dj';
 const STORE = 'files';
 const STATE_STORE = 'collection';
+const MAGIC_DB_NAME = 'chiptune-dj-magic-mix';
+const MAGIC_AUDIO_STORE = 'audio';
 
 export interface LibraryTrack extends CollectionTrack {
   getData: Track['getData'];
@@ -32,13 +39,10 @@ export function supportedFormat(ext: string): boolean {
   return playableExtension(ext);
 }
 
-function openDb(): Promise<IDBDatabase> {
+function openDb(name: string, version: number, upgrade: (db: IDBDatabase) => void): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
-    const req = indexedDB.open(DB_NAME, 2);
-    req.onupgradeneeded = () => {
-      if (!req.result.objectStoreNames.contains(STORE)) req.result.createObjectStore(STORE, { keyPath: 'id' });
-      if (!req.result.objectStoreNames.contains(STATE_STORE)) req.result.createObjectStore(STATE_STORE);
-    };
+    const req = indexedDB.open(name, version);
+    req.onupgradeneeded = () => upgrade(req.result);
     req.onsuccess = () => {
       req.result.onversionchange = () => req.result.close();
       resolve(req.result);
@@ -86,11 +90,21 @@ export function titleFromFile(name: string): string {
 /** Tracks from the bundled set (public/set) plus files the user added, kept in IndexedDB. */
 export class Library {
   private db: Promise<IDBDatabase> | null = null;
+  private magicDb: Promise<IDBDatabase> | null = null;
   private cache = new Map<string, Promise<ArrayBuffer>>();
 
   private database(): Promise<IDBDatabase> {
-    this.db ??= openDb();
+    this.db ??= openDb(DB_NAME, 2, (db) => {
+      if (!db.objectStoreNames.contains(STORE)) db.createObjectStore(STORE, { keyPath: 'id' });
+      if (!db.objectStoreNames.contains(STATE_STORE)) db.createObjectStore(STATE_STORE);
+    });
     return this.db;
+  }
+
+  private magicDatabase(): Promise<IDBDatabase> {
+    // Keep older open clients on the existing collection schema.
+    this.magicDb ??= openDb(MAGIC_DB_NAME, 1, (db) => { db.createObjectStore(MAGIC_AUDIO_STORE); });
+    return this.magicDb;
   }
 
   async setTracks(): Promise<LibraryTrack[]> {
@@ -245,6 +259,21 @@ export class Library {
   async saveCollection(state: CollectionState): Promise<void> {
     const db = await this.database();
     await tx(db, 'readwrite', (s) => s.put(state, 'state'), STATE_STORE);
+  }
+
+  async magicAudioKeys(): Promise<string[]> {
+    const db = await this.magicDatabase();
+    return await tx<string[]>(db, 'readonly', (s) => s.getAllKeys() as IDBRequest<string[]>, MAGIC_AUDIO_STORE);
+  }
+
+  async readMagicAudio(key: string): Promise<MagicAudio | undefined> {
+    const db = await this.magicDatabase();
+    return await tx<MagicAudio | undefined>(db, 'readonly', (s) => s.get(key), MAGIC_AUDIO_STORE);
+  }
+
+  async saveMagicAudio(key: string, audio: MagicAudio): Promise<void> {
+    const db = await this.magicDatabase();
+    await tx(db, 'readwrite', (s) => s.put(audio, key), MAGIC_AUDIO_STORE);
   }
 
   async addFiles(files: FileList | File[]): Promise<number> {

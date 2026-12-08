@@ -38,7 +38,7 @@ function setup() {
   };
   const playlist = [current, next].map(({ id, name, ext, getData }): Track => ({ id, name, ext, getData, source: 'set' }));
   const player = {
-    active: 0, onChange: vi.fn(), setPlaylist: vi.fn<(tracks: Track[]) => void>(),
+    active: 0, onChange: vi.fn(), onTrackChange: vi.fn(), setPlaylist: vi.fn<(tracks: Track[]) => void>(),
     playlist, track: playlist[0], mix: null as { seek: boolean } | null, index: 0,
   };
   const mixer = { state: [{ loaded: false }] };

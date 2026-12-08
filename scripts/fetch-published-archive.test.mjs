@@ -45,7 +45,7 @@ function addTitleIndexes(files) {
   for (const name of Object.values(ARCHIVE_TITLE_FILES)) files[`${SNAPSHOT_PATH}/${name}`] = '"AAAAAA=="';
 }
 
-test('copies the whole published archive and its title indexes byte for byte', async () => {
+test('copies the whole published archive and records the exact legacy chunk counts', async () => {
   const files = archive(40);
   addTitleIndexes(files);
   const s = await site(files);
@@ -55,7 +55,11 @@ test('copies the whole published archive and its title indexes byte for byte', a
     assert.deepEqual({ ...result, bytes: undefined }, { snapshot: SNAPSHOT, entries: 40, folders: 2, search: 2, bytes: undefined });
     const copied = await readdir(join(dist, 'catalog/chiptune-app', SNAPSHOT));
     assert.equal(copied.length, Object.keys(files).length - 1);
-    for (const [path, body] of Object.entries(files)) assert.equal(await readFile(join(dist, path), 'utf8'), body);
+    for (const [path, body] of Object.entries(files)) {
+      const copiedBody = await readFile(join(dist, path), 'utf8');
+      if (path === MANIFEST_PATH) assert.deepEqual(JSON.parse(copiedBody), { ...JSON.parse(body), chunks: { entries: 40, folders: 2 } });
+      else assert.equal(copiedBody, body);
+    }
   } finally {
     await s.close();
     await rm(dist, { recursive: true, force: true });
@@ -98,6 +102,7 @@ test('adds title indexes to an older snapshot without replacing its source entri
   assert.equal(await readFile(join(dist, entryPath), 'utf8'), files[entryPath]);
   const manifest = JSON.parse(await readFile(join(dist, MANIFEST_PATH), 'utf8'));
   assert.equal(manifest.search.titleOrder, true);
+  assert.deepEqual(manifest.chunks, { entries: 1, folders: 2 });
   const rank = Buffer.from(JSON.parse(await readFile(join(dist, SNAPSHOT_PATH, ARCHIVE_TITLE_FILES.order), 'utf8')), 'base64');
   assert.ok(rank.readUInt32LE(4) < rank.readUInt32LE(8) && rank.readUInt32LE(8) < rank.readUInt32LE(0));
   assert.equal(JSON.parse(await readFile(join(dist, SNAPSHOT_PATH, ARCHIVE_TITLE_FILES.prefixes), 'utf8')), 'AA==');

@@ -36,12 +36,18 @@ export interface Track {
   bpm?: TempoRange;
   getData(priority?: RequestPriority): Promise<ArrayBuffer>;
   getCompanions?(priority?: RequestPriority): Promise<Record<string, ArrayBuffer>>;
+  /** Prepared remote tracks share a single download for audio and companion files. */
+  getAudio?(priority: RequestPriority): Promise<TrackBytes>;
+  onLoadError?(phase: 'preload' | 'play'): void;
+  onEnded?(): void;
+  /** Allow a queued remote track to load at the end if it missed the crossfade window. */
+  waitAtEnd?: boolean;
 }
 
 type TrackBytes = [ArrayBuffer, Record<string, ArrayBuffer> | undefined];
 
 async function readTrack(track: Track, priority: RequestPriority): Promise<TrackBytes> {
-  return Promise.all([track.getData(priority), track.getCompanions?.(priority)]);
+  return track.getAudio?.(priority) ?? Promise.all([track.getData(priority), track.getCompanions?.(priority)]);
 }
 
 export interface AutoDjSettings {
@@ -254,6 +260,9 @@ export class Player {
       const info = reportError(err, 'player.playIndex', { track: track.name, source: track.source, ext: track.ext });
       this.error = `${track.name}: ${info.message}`;
       this.changed();
+      queueMicrotask(() => {
+        if (token === this.currentLoadToken) track.onLoadError?.('play');
+      });
       return;
     } finally {
       if (token === this.currentLoadToken) this.loading = false;
@@ -576,6 +585,7 @@ export class Player {
       if (token !== this.nextLoadToken) return;
       const info = reportError(err, 'player.preloadNext', { track: track.name, source: track.source, ext: track.ext });
       this.error = `${track.name}: ${info.message}`;
+      track.onLoadError?.('preload');
     }
     this.changed();
   }
@@ -881,8 +891,13 @@ export class Player {
         break;
       case 'ended':
         if (ev.deck !== this.active || this.timers.pause !== null || this.mix) break;
+        if (this.nextIndex() < 0 && this.track?.onEnded) {
+          this.mixer.send({ type: 'pause', deck: this.active });
+          this.track.onEnded();
+          break;
+        }
         if (this.autoDj && this.nextReady) this.startMix('beat');
-        else if (!this.autoDj) {
+        else if (!this.autoDj || this.track?.waitAtEnd || this.tracks[this.nextIndex()]?.waitAtEnd) {
           const ni = this.nextIndex();
           if (ni >= 0) void this.playIndex(ni);
           else this.mixer.send({ type: 'pause', deck: this.active });

@@ -1,10 +1,20 @@
 import { filterCollection, type CollectionTrack } from '../library/collection';
 import type { ArchiveDirectory, ArchiveFilters, ArchivePage } from '../library/archive';
+import type { MagicMixAction, MagicMixViewState } from '../library/magic-mix';
 import { camelotLabel, keyColor, keyCompatibility, keyName } from '../dj/key';
 import { icon, type IconName } from './icons';
 import './library.css';
 
-type Mode = 'tracks' | 'favorites' | 'online' | 'archive';
+type Mode = 'tracks' | 'favorites' | 'online' | 'archive' | 'magic';
+type MagicMixControl = Exclude<MagicMixAction, 'replace'>;
+interface MagicMixRow {
+  position: number;
+  playing: boolean;
+  played: boolean;
+  ready: boolean;
+  offline: boolean;
+  replace: boolean;
+}
 
 interface ArchivePosition {
   page: number;
@@ -29,6 +39,7 @@ export interface LibraryViewHandlers {
   onAddFiles(files: File[]): void;
   onExport(): void;
   onImport(file: File): void;
+  onMagicMix?(action: MagicMixAction, id?: string): void;
 }
 
 export interface LibraryViewState {
@@ -50,6 +61,7 @@ export interface LibraryViewState {
   archive?: ArchivePage;
   archiveLoading?: boolean;
   archiveError?: string;
+  magicMix?: MagicMixViewState;
   message?: string;
 }
 
@@ -60,7 +72,7 @@ const EMPTY: LibraryViewState = {
 };
 
 /** Tabs. Chiptune.app search ('online') has no tab: Browse offers it when its own search finds nothing. */
-const MODES = { tracks: 'Tracks', favorites: 'Favorites', archive: 'Browse' } as const;
+const MODES = { tracks: 'Tracks', favorites: 'Favorites', archive: 'Browse', magic: 'Magic Mix' } as const;
 interface ArchiveGroupAppearance {
   icon: IconName;
   color: string;
@@ -185,6 +197,8 @@ export class LibraryView {
   private readonly archiveVisibility = el('div', 'library-archive-visibility');
   private readonly archiveVisibilityMessage = el('span');
   private readonly archiveUndo = button('Undo', 'library-text-action');
+  private readonly magicToolbar = el('div', 'library-magic-toolbar');
+  private readonly magicButtons = new Map<MagicMixControl, HTMLButtonElement>();
   private readonly empty = el('p', 'library-empty');
   private readonly onlineFallback = el('a', 'library-source-page library-online-fallback', 'Open Chiptune.app');
   /** Shown under an empty Browse search: runs the same words on the live Chiptune.app. */
@@ -247,7 +261,8 @@ export class LibraryView {
     const tabs = el('nav', 'library-tabs');
     tabs.setAttribute('aria-label', 'Library sections');
     for (const [mode, label] of Object.entries(MODES) as [Exclude<Mode, 'online'>, string][]) {
-      const tab = button(label, 'library-tab');
+      const tab = button(label, 'library-tab', mode === 'magic' ? 'transitionAuto' : undefined);
+      if (mode === 'magic') tab.append(el('span', '', label));
       tab.onclick = () => this.setMode(mode);
       this.modeButtons.set(mode, tab);
       tabs.append(tab);
@@ -314,7 +329,17 @@ export class LibraryView {
     this.favoritesActions.append(this.favoritesMenuButton, this.favoritesMenu, favoritesInput);
     headingActions.append(this.localActions, this.favoritesActions);
     heading.append(headingActions);
-    header.append(heading, tabs, this.form, this.filters);
+    this.magicToolbar.setAttribute('role', 'group');
+    this.magicToolbar.setAttribute('aria-label', 'Magic Mix controls');
+    this.magicToolbar.append(
+      this.magicButton('generate', 'New Mix', 'transitionAuto'),
+      this.magicButton('play', 'Play Mix', 'play'),
+      this.magicButton('remove', 'Remove Mix', 'remove'),
+      this.magicButton('preload', 'Preload 8', 'importFile'),
+      this.magicButton('download', 'Download for offline', 'download'),
+      this.magicButton('cancel', 'Cancel download', 'remove'),
+    );
+    header.append(heading, tabs, this.form, this.filters, this.magicToolbar);
 
     this.archiveUp.onclick = () => {
       this.openArchiveAncestor(this.archiveTrail.length - 2);
@@ -328,7 +353,6 @@ export class LibraryView {
     this.archiveNav.append(this.archiveUp, this.archivePath, this.archivePrevious, this.archivePage, this.archiveNext);
 
     this.message.setAttribute('role', 'status');
-    this.results.setAttribute('aria-label', 'Track list');
     this.onlineFallback.href = 'https://chiptune.app/';
     this.onlineFallback.target = '_blank';
     this.onlineFallback.rel = 'noopener noreferrer';
@@ -423,7 +447,31 @@ export class LibraryView {
     if (restoreFocus) this.favoritesMenuButton.focus();
   }
 
+  private magicButton(action: MagicMixControl, label: string, glyph: IconName): HTMLButtonElement {
+    const control = button(label, `library-magic-action library-magic-${action}`, glyph);
+    control.append(el('span', '', label));
+    control.onclick = () => this.handlers.onMagicMix?.(action);
+    this.magicButtons.set(action, control);
+    return control;
+  }
+
+  private refreshMagic(mix: MagicMixViewState | undefined): void {
+    const current = mix?.tracks.length ?? 0;
+    const remaining = current - (mix?.active ? mix.consumed + Number(!!mix.playingId) : 0);
+    const busy = !!mix?.busy;
+    for (const [action, control] of this.magicButtons) {
+      control.hidden = action === 'cancel' ? !mix?.downloading
+        : action === 'remove' ? !mix?.active : !current && action !== 'generate';
+      if (action === 'generate') control.disabled = busy || !this.state.onlineAvailable;
+      if (action === 'play') control.disabled = busy || !!mix?.active;
+      if (action === 'preload') control.disabled = busy || !!mix?.downloading || !remaining || !this.state.onlineAvailable;
+      if (action === 'download') control.disabled = busy || !!mix?.downloading || !this.state.onlineAvailable ||
+        (mix?.offline.length ?? 0) >= current;
+    }
+  }
+
   private changeSearch(immediate = false): void {
+    if (this.mode === 'magic') return;
     const value = this.search.value;
     this.clearSearch.hidden = !value;
     if (this.mode === 'tracks' || this.mode === 'favorites') {
@@ -461,7 +509,12 @@ export class LibraryView {
     }
     this.localActions.hidden = mode !== 'tracks';
     this.favoritesActions.hidden = mode !== 'favorites';
-    this.filters.hidden = mode === 'online';
+    this.form.hidden = mode === 'magic';
+    this.filters.hidden = mode === 'online' || mode === 'magic';
+    this.magicToolbar.hidden = mode !== 'magic';
+    this.results.setAttribute('aria-label', mode === 'magic' ? 'Magic Mix tracks' : 'Track list');
+    if (mode === 'magic') this.details.setAttribute('aria-live', 'polite');
+    else this.details.removeAttribute('aria-live');
     this.search.value = mode === 'archive' ? this.archiveQuery : mode === 'online' ? this.onlineQuery : this.localQuery;
     this.search.placeholder = mode === 'archive' ? 'Search tracks or folders'
       : mode === 'online' ? 'Search Chiptune.app' : mode === 'favorites' ? 'Search favorites' : 'Search tracks';
@@ -703,10 +756,13 @@ export class LibraryView {
     const s = this.state;
     const online = this.mode === 'online';
     const archive = this.mode === 'archive';
-    const source = archive ? (s.archive?.tracks ?? []) : online ? s.online
+    const magic = this.mode === 'magic';
+    const mix = magic ? s.magicMix : undefined;
+    const source = magic ? (mix?.tracks ?? []) : archive ? (s.archive?.tracks ?? []) : online ? s.online
       : this.mode === 'favorites' ? s.favorites : s.tracks;
     const local = this.mode === 'tracks' || this.mode === 'favorites' ? this.localFilters[this.mode] : undefined;
     this.refreshArchive();
+    if (magic) this.refreshMagic(mix);
     this.refreshFilterChips(source, local);
     if (s.referenceBpm === null) this.matching = false;
     this.match.disabled = s.referenceBpm === null;
@@ -721,7 +777,7 @@ export class LibraryView {
     this.match.setAttribute('aria-label', this.matching
       ? `Songs close to ${matchLabel}, harmonic keys first` : 'Show songs that match the current track’s BPM and key');
 
-    const tracks = online || archive ? source : filterCollection([...source], {
+    const tracks = !local ? source : filterCollection([...source], {
       query: this.localQuery,
       platforms: [...local ?? []].filter((filter) => filter.startsWith('platform:')).map((filter) => filter.slice('platform:'.length)),
       formatsWithoutPlatform: [...local ?? []].filter((filter) => filter.startsWith('format:')).map((filter) => filter.slice('format:'.length)),
@@ -730,20 +786,27 @@ export class LibraryView {
     });
     const count = tracks.length;
     const onlineTotal = online ? ` on Chiptune.app${s.onlineTotal > source.length ? ` · ${s.onlineTotal} found` : ''}` : '';
-    const countText = archive
+    const countText = magic
+      ? [
+          `${count} ${count === 1 ? 'track' : 'tracks'}`,
+          mix?.active ? `${mix.consumed} played` : '',
+          mix?.ready.length ? `${mix.ready.length} ready` : '',
+          mix?.savingOffline || mix?.offline.length ? `${mix?.offline.length ?? 0}/${count} offline` : '',
+        ].filter(Boolean).join(' · ')
+      : archive
       ? s.archive ? `${(s.archive.matches ?? s.archive.total).toLocaleString('en')} ${s.archive.matches === undefined
         ? 'tracks' : s.archive.matches === 1 ? 'matching track' : 'matching tracks'}` : ''
       : `${count} ${count === 1 ? 'track' : 'tracks'}${onlineTotal}`;
     const searching = (online && s.onlineLoading) || (archive && !!s.archiveLoading && this.archiveIsFiltered);
     const status = searching && countText ? `${countText} · Searching…` : countText;
-    this.details.hidden = archive;
+    this.details.hidden = archive || (magic && !count);
     if (this.details.textContent !== status) this.details.textContent = status;
     if (archive) this.archiveNav.setAttribute('aria-label', status ? `Catalog folders and pages, ${status}` : 'Catalog folders and pages');
-    const message = (archive && count > 0 ? s.archiveError : undefined) ?? s.message ?? '';
+    const message = magic ? (mix?.message ?? '') : (archive && count > 0 ? s.archiveError : undefined) ?? s.message ?? '';
     if (this.message.textContent !== message) this.message.textContent = message;
     this.message.hidden = !message;
     this.results.hidden = count === 0;
-    this.scroll.setAttribute('aria-busy', String((online && s.onlineLoading) || (archive && !!s.archiveLoading)));
+    this.scroll.setAttribute('aria-busy', String((online && s.onlineLoading) || (archive && !!s.archiveLoading) || !!mix?.busy));
     this.empty.hidden = count > 0 || (archive && !this.archiveIsFiltered && !!s.archive?.directories.length);
     this.onlineFallback.hidden = !online || s.onlineAvailable || count > 0;
     this.onlineBack.hidden = !online;
@@ -758,14 +821,25 @@ export class LibraryView {
     const selected = new Set(s.selectedIds);
     const importing = new Set(s.importingIds ?? []);
     const available = new Map(s.tracks.map((track) => [track.id, track]));
-    const rows = tracks.map((track) => ({
+    const ready = new Set(mix?.ready);
+    const offline = new Set(mix?.offline);
+    const rows = tracks.map((track, index) => ({
       track,
       aliases: archive ? s.archive?.aliases?.[track.id] : undefined,
       liked: favorites.has(track.id),
-      selected: selected.has(track.id),
+      selected: !magic && selected.has(track.id),
       playing: s.previewId === track.id,
       available: available.has(track.id),
       importing: importing.has(track.id),
+      magic: mix ? {
+        position: index + 1,
+        playing: track.id === mix.playingId,
+        played: index < mix.consumed,
+        ready: ready.has(track.id),
+        offline: offline.has(track.id),
+        replace: index >= mix.consumed && track.id !== mix.playingId && track.id !== mix.lockedId &&
+          !mix.busy && !mix.downloading && s.onlineAvailable,
+      } : undefined,
     }));
     const rowsKey = JSON.stringify([this.mode, rows]);
     if (rowsKey !== this.rowKey) {
@@ -775,7 +849,7 @@ export class LibraryView {
         ? Array.from(this.results.children).indexOf(focused?.closest('.library-track') ?? this.results) : -1;
       this.rowKey = rowsKey;
       this.results.replaceChildren(...rows.map((row) =>
-        this.trackRow(row.track, row.liked, row.selected, row.playing, row.available, row.aliases, row.importing),
+        this.trackRow(row.track, row.liked, row.selected, row.playing, row.available, row.aliases, row.importing, row.magic),
       ));
       if (focusKey) {
         const buttons = Array.from(this.results.querySelectorAll<HTMLButtonElement>('button:not(:disabled)'));
@@ -788,11 +862,12 @@ export class LibraryView {
 
     const active = s.previewId !== null || s.previewLoading;
     this.preview.hidden = !active;
-    this.selection.hidden = selected.size === 0;
-    this.bottom.hidden = !active && selected.size === 0;
+    this.selection.hidden = magic || selected.size === 0;
+    this.bottom.hidden = !active && this.selection.hidden;
     const selectedText = `${selected.size} selected`;
     if (this.selectedCount.textContent !== selectedText) this.selectedCount.textContent = selectedText;
-    const current = [...s.tracks, ...s.favorites, ...s.online, ...(s.archive?.tracks ?? [])].find((track) => track.id === s.previewId);
+    const current = [...s.tracks, ...s.favorites, ...s.online, ...(s.archive?.tracks ?? []), ...(s.magicMix?.tracks ?? [])]
+      .find((track) => track.id === s.previewId);
     const previewTitle = s.previewLoading ? 'Loading preview…' : (current?.name ?? 'Preview playing');
     if (this.previewTitle.textContent !== previewTitle) this.previewTitle.textContent = previewTitle;
     if (archive && s.archive && !s.archiveLoading && !s.archiveError && this.archiveScrollTarget !== undefined) {
@@ -803,6 +878,10 @@ export class LibraryView {
   }
 
   private emptyText(): string {
+    if (this.mode === 'magic') {
+      if (this.state.magicMix?.busy) return 'Preparing mix…';
+      return this.state.onlineAvailable ? 'Generate a mix from the online catalog.' : 'The online catalog is unavailable.';
+    }
     if (this.mode === 'archive') {
       if (this.state.archiveError) return this.state.archiveError;
       if (this.state.archiveLoading || !this.state.archive) return this.archiveIsFiltered ? 'Searching…' : 'Loading catalog…';
@@ -831,10 +910,12 @@ export class LibraryView {
   }
 
   private trackRow(track: CollectionTrack, liked: boolean, selected: boolean, previewing: boolean, available: boolean,
-    aliases?: CollectionTrack[], importing = false): HTMLLIElement {
+    aliases?: CollectionTrack[], importing = false, magic?: MagicMixRow): HTMLLIElement {
     const item = el('li', 'library-track');
     item.classList.toggle('is-selected', selected);
     item.classList.toggle('is-previewing', previewing);
+    item.classList.toggle('is-magic-playing', !!magic?.playing);
+    if (magic?.playing) item.setAttribute('aria-current', 'true');
     const swipeIndicator = el('span', 'library-swipe-icon');
     swipeIndicator.setAttribute('aria-hidden', 'true');
     const face = el('div', 'library-track-face');
@@ -849,6 +930,13 @@ export class LibraryView {
     const tempo = tempoLabel(track);
     if (tempo) metadata.append(el('span', 'library-track-bpm', tempo));
     if (track.key !== undefined) metadata.append(this.keyChip(track.key));
+    if (magic) {
+      const status = [
+        magic.playing ? 'Playing' : magic.played ? 'Played' : '',
+        magic.offline ? 'Offline' : magic.ready ? 'Ready' : '',
+      ].filter(Boolean).join(' · ');
+      if (status) metadata.append(el('span', 'library-magic-track-status', status));
+    }
     const publicPage = httpsLink(track.page);
     if (publicPage) {
       const link = el('a', 'library-track-source', 'source');
@@ -858,7 +946,14 @@ export class LibraryView {
       link.setAttribute('aria-label', `Source page of ${track.name}`);
       metadata.append(link);
     }
-    content.append(title, metadata);
+    if (magic) {
+      const heading = el('div', 'library-magic-track-heading');
+      const position = el('span', 'library-magic-track-position', String(magic.position).padStart(2, '0'));
+      position.setAttribute('aria-hidden', 'true');
+      heading.append(position, title);
+      content.append(heading);
+    } else content.append(title);
+    content.append(metadata);
     const canPlay = !track.unavailable && track.playable && (available || !!publicPage);
     if (!canPlay) {
       const reason = track.description ?? (!available && track.source !== 'online'
@@ -877,23 +972,35 @@ export class LibraryView {
     const glyph = heart.querySelector('.library-heart');
     if (glyph && liked) glyph.textContent = '♥';
     heart.onclick = () => this.handlers.onLike(track);
-    // An online track not yet on this device: + saves it here and adds it to the queue in one go.
-    const fetchAndQueue = canPlay && !available && track.source === 'online';
-    const select = fetchAndQueue
-      ? button(`Download and add ${track.name} to the queue`, 'library-track-action library-select library-fetch', 'add')
-      : button(selected ? `Deselect ${track.name}` : `Select ${track.name}`, 'library-track-action library-select', selected ? 'check' : 'add');
-    select.dataset.libraryFocus = `select:${track.id}`;
-    if (fetchAndQueue) {
-      select.disabled = importing;
-      select.classList.toggle('is-busy', importing);
-      select.setAttribute('aria-busy', String(importing));
-      select.onclick = () => this.handlers.onOnlineImport(track);
+    actions.append(play, heart);
+    let swipeSelect: (() => void) | undefined;
+    if (magic) {
+      const replace = button(`Replace ${track.name}`, 'library-track-action', 'queueReplace');
+      replace.disabled = !magic.replace;
+      replace.title = 'Replace track';
+      replace.dataset.libraryFocus = `replace:${track.id}`;
+      replace.onclick = () => this.handlers.onMagicMix?.('replace', track.id);
+      actions.append(replace);
     } else {
-      select.disabled = !canPlay || !available;
-      setPressed(select, selected);
-      select.onclick = () => this.handlers.onSelect(track);
+      // An online track not yet on this device: + saves it here and adds it to the queue in one go.
+      const fetchAndQueue = canPlay && !available && track.source === 'online';
+      const select = fetchAndQueue
+        ? button(`Download and add ${track.name} to the queue`, 'library-track-action library-select library-fetch', 'add')
+        : button(selected ? `Deselect ${track.name}` : `Select ${track.name}`, 'library-track-action library-select', selected ? 'check' : 'add');
+      select.dataset.libraryFocus = `select:${track.id}`;
+      if (fetchAndQueue) {
+        select.disabled = importing;
+        select.classList.toggle('is-busy', importing);
+        select.setAttribute('aria-busy', String(importing));
+        select.onclick = () => this.handlers.onOnlineImport(track);
+      } else {
+        select.disabled = !canPlay || !available;
+        setPressed(select, selected);
+        select.onclick = () => this.handlers.onSelect(track);
+      }
+      if (!select.disabled) swipeSelect = () => select.click();
+      actions.append(select);
     }
-    actions.append(play, heart, select);
     face.append(content, actions);
 
     item.append(swipeIndicator, face);
@@ -906,7 +1013,7 @@ export class LibraryView {
       alternatives.append(paths);
       item.append(alternatives);
     }
-    this.bindSwipe(item, face, swipeIndicator, () => heart.click(), select.disabled ? undefined : () => select.click());
+    this.bindSwipe(item, face, swipeIndicator, () => heart.click(), swipeSelect);
     return item;
   }
 

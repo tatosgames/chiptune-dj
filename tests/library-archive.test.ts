@@ -23,6 +23,40 @@ function setup(assets: Record<string, unknown>) {
 afterEach(() => vi.unstubAllGlobals());
 
 describe('published library archive', () => {
+  it('samples distinct playable songs across bounded entry chunks using the original paths', async () => {
+    const random = vi.spyOn(Math, 'random').mockReturnValue(0.999);
+    try {
+      const assets: Record<string, unknown> = {
+        'manifest.json': { ...manifest, chunks: { entries: 32, folders: 1 } },
+      };
+      for (let chunk = 1; chunk < 32; chunk += 2) {
+        assets[`entries-${chunk}.json`] = [
+          { type: 'directory', id: 1, name: 'Tracker', count: 15 },
+          { ...track, id: String(chunk), path: `Tracker/Mix${chunk}/Intro.xm`, sourceUrl: 1 },
+          { ...track, id: 'alternate' },
+          { ...track, id: 'unavailable', sourceUrl: null },
+        ];
+      }
+      const { archive, paths, signal } = setup(assets);
+      const candidates = await archive.sampleMagicMix(signal);
+      expect(paths()).toEqual(['manifest.json', ...Array.from({ length: 16 }, (_, i) => `entries-${2 * i + 1}.json`)]);
+      expect(candidates).toHaveLength(17);
+      expect(candidates.at(-1)).toMatchObject({ id: 'chiptune:31', description: 'Tracker/Mix31/Intro.xm', playable: true });
+    } finally {
+      random.mockRestore();
+    }
+  });
+
+  it('uses the entire extent of older catalogs without filtering by the obsolete playable bits', async () => {
+    const legacy = archiveBucket('p:yes');
+    const { archive, signal } = setup({
+      'manifest.json': { ...manifest, search: { buckets: [legacy] } },
+      [`search-${legacy}.json`]: { 'p:yes': Buffer.alloc(33).toString('base64') },
+      'entries-0.json': [], 'entries-1.json': [{ ...track }],
+    });
+    await expect(archive.sampleMagicMix(signal)).resolves.toMatchObject([{ id: 'chiptune:song', playable: true }]);
+  });
+
   it('merges source collections, distributes VGM and VGMusic by machine and keeps distinct versions', async () => {
     const dir = (id: number, name: string, count = 1) => ({ type: 'directory' as const, id, name, count });
     const file = (id: string, path: string, sourceUrl: string | null = null) =>

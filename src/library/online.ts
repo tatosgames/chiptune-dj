@@ -15,6 +15,17 @@ interface SearchItem {
 const RECENT_AUDIO_LIMIT = 8;
 const RECENT_AUDIO_BYTES = 16 * 1024 * 1024;
 
+function checkRateLimit(response: Response): void {
+  if (response.status !== 429) return;
+  const header = response.headers.get('Retry-After');
+  const milliseconds = header && /^\d+$/.test(header)
+    ? Number(header) * 1000 : header ? Date.parse(header) - Date.now() : NaN;
+  const retryAfterMs = Number.isFinite(milliseconds) ? Math.max(1000, milliseconds) : 60_000;
+  throw new AppError('NETWORK_FAILED', 'Too many requests; try again shortly', {
+    details: { status: 429, retryAfterMs },
+  });
+}
+
 export class OnlineLibrary {
   private readonly base = (import.meta.env.VITE_LIBRARY_WORKER_URL as string | undefined)?.trim().replace(/\/+$/, '');
   private readonly recentAudio = new Map<string, ArrayBuffer>();
@@ -100,7 +111,10 @@ export class OnlineLibrary {
           const request = () => {
             const url = new URL(this.url('companion', 'ticket', ticket!));
             url.searchParams.set('name', path);
-            return fetch(url);
+            return fetch(url).then((response) => {
+              checkRateLimit(response);
+              return response;
+            });
           };
           let response = await request();
           if (response.status === 410 || response.status === 400) {
@@ -128,6 +142,7 @@ export class OnlineLibrary {
   private async fetchAudio(track: CollectionTrack): Promise<ArrayBuffer> {
     if (track.ticket) {
       const response = await fetch(this.url('audio', 'ticket', track.ticket));
+      checkRateLimit(response);
       if (response.ok) {
         this.tickets.set(track.id, track.ticket);
         return response.arrayBuffer();
@@ -139,6 +154,7 @@ export class OnlineLibrary {
     const ticket = await this.refreshTicket(track);
     if (!ticket) throw new AppError('NETWORK_FAILED', 'This file cannot be imported from Chiptune.app');
     const response = await fetch(this.url('audio', 'ticket', ticket));
+    checkRateLimit(response);
     if (!response.ok) throw new AppError('NETWORK_FAILED', 'This file is not available; open the track on Chiptune.app', { details: { status: response.status } });
     this.tickets.set(track.id, ticket);
     return response.arrayBuffer();
@@ -149,10 +165,10 @@ export class OnlineLibrary {
       const url = new URL(this.url('track', 'id', track.id.slice(9)));
       url.searchParams.set('path', track.description);
       const response = await fetch(url);
+      checkRateLimit(response);
       if (response.ok) return ((await response.json()) as SearchItem).ticket;
       if (response.status !== 404) {
-        throw new AppError('NETWORK_FAILED', response.status === 429
-          ? 'Too many requests; try again shortly' : 'Chiptune.app track lookup is not available', {
+        throw new AppError('NETWORK_FAILED', 'Chiptune.app track lookup is not available', {
           details: { status: response.status },
         });
       }
