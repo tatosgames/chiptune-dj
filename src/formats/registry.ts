@@ -92,10 +92,16 @@ export const FORMATS: readonly FormatSpec[] = [
   { id: 'XM', family: 'tracker', engine: 'xmp', extensions: ['XM'], online: true, check: (b) => ascii(b, 0, 'Extended Module: ') },
   { id: 'S3M', family: 'tracker', engine: 'xmp', extensions: ['S3M'], online: true, check: (b) => ascii(b, 44, 'SCRM') },
   { id: 'IT', family: 'tracker', engine: 'xmp', extensions: ['IT'], online: true, check: (b) => ascii(b, 0, 'IMPM') },
-  ...OTHER_TRACKERS.map((ext): FormatSpec => ({ id: ext, family: 'tracker', engine: 'xmp', extensions: [ext] })),
+  // No common signature: libxmp checks them when they load. Online (The Mod Archive), only error pages are refused.
+  ...OTHER_TRACKERS.map((ext): FormatSpec => ({
+    id: ext, family: 'tracker', engine: 'xmp', extensions: [ext], online: true, check: (b) => b.length >= 64 && notHtml(b),
+  })),
 
   { id: 'MIDI', family: 'midi', engine: 'midi', extensions: ['MID', 'MIDI', 'RMI', 'SMF', 'KAR'], online: true,
     signature: isMidi, check: (b) => b.length >= 14 && (ascii(b, 0, 'MThd') || (ascii(b, 0, 'RIFF') && ascii(b, 8, 'RMID'))) },
+  // Doom and other DMX games: converted to MIDI before playback (src/formats/mus.ts).
+  { id: 'MUS', family: 'midi', engine: 'midi', extensions: ['MUS'], online: true, convertTo: 'MIDI',
+    signature: (b) => b.length >= 16 && ascii(b, 0, 'MUS\x1a') },
 
   // Game Music Emu.
   { id: 'NSF', family: 'console', engine: 'gme', extensions: ['NSF'], online: true,

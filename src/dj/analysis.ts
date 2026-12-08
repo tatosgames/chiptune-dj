@@ -263,7 +263,8 @@ export function finishAnalysis(raw: RawStep[], loopsTo: number, channels: number
   let outroStartIdx = lastIdx;
   while (outroStartIdx > firstIdx && lastIdx - outroStartIdx < MAX_OUTRO_STEPS - 1 && steps[outroStartIdx - 1].energy <= median * OUTRO_ENERGY) outroStartIdx--;
   if (outroStartIdx === lastIdx && steps[lastIdx]?.energy > median * OUTRO_ENERGY) {
-    outroStartIdx = Math.max(firstIdx + 1, lastIdx - (DEFAULT_OUTRO_STEPS - 1));
+    // (a one-step song keeps that step)
+    outroStartIdx = Math.min(lastIdx, Math.max(firstIdx + 1, lastIdx - (DEFAULT_OUTRO_STEPS - 1)));
   }
   // At least about one typical step of music: a final bar holding a single closing note is not an outro on its own.
   const typicalMs = medianOf(steps.slice(firstIdx, lastIdx + 1).map((s) => s.durationMs));

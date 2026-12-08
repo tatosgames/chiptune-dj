@@ -7,6 +7,8 @@ import type { TransitionKind } from '../dj/transitions';
 import { AppError, toErrorInfo } from '../errors';
 import type { TrackAnalysis } from '../dj/analysis';
 import { readTags, songTitle, type TrackTags } from '../formats/tags';
+import { detectFormat } from '../formats/registry';
+import { musToMidi } from '../formats/mus';
 import type { AnalysisRequest, AnalysisResponse } from './console-analysis';
 import { reportError } from '../error-center';
 
@@ -53,6 +55,14 @@ function getConsoleModule(decoder: ConsoleDecoder): Promise<WebAssembly.Module> 
   });
   consoleModules.set(decoder, pending);
   return pending;
+}
+
+/** Formats played through another format's engine are converted first (Doom MUS to MIDI). */
+function convertForPlayback(data: ArrayBuffer, ext?: string): ArrayBuffer {
+  const bytes = new Uint8Array(data);
+  const spec = detectFormat(bytes, ext);
+  if (spec?.convertTo === 'MIDI' && spec.id === 'MUS') return musToMidi(bytes).slice().buffer;
+  return data;
 }
 
 function cloneCompanions(companions: Record<string, ArrayBuffer>): Record<string, ArrayBuffer> {
@@ -264,6 +274,7 @@ export class Mixer {
   async load(deck: DeckId, data: ArrayBuffer, name?: string, options: TrackLoadOptions = {}): Promise<ModuleMeta> {
     const id = ++this.loadSeq;
     this.latestLoad[deck] = id;
+    data = convertForPlayback(data, options.ext);
     const format = consoleFormat(new Uint8Array(data), options.ext);
     const vgm = format === 'VGZ' ? await expandVgz(data) : null;
     const decoder = format && consoleDecoder(format, vgm ?? new Uint8Array(data));

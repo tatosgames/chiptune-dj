@@ -1,4 +1,4 @@
-import { ONLINE_AUDIO_EXTENSIONS, ONLINE_COMPANION_EXTENSIONS } from '../formats/registry.ts';
+import { ONLINE_AUDIO_EXTENSIONS, ONLINE_COMPANION_EXTENSIONS, formatsForExtension } from '../formats/registry.ts';
 
 export function archiveFileName(path) {
   const filename = path.slice(path.lastIndexOf('/') + 1);
@@ -45,7 +45,26 @@ export function archiveBucket(key) {
 }
 
 export function archivePlayableSource(href, ext) {
-  return archiveSource(href, ext, ONLINE_AUDIO_EXTENSIONS);
+  return archiveSource(href, ext, ONLINE_AUDIO_EXTENSIONS) ?? modArchiveSource(href, ext);
+}
+
+/** The Mod Archive download of a tracker module, as Chiptune.app links it: `downloads.php?moduleid=N#file.ext`. */
+const MOD_ARCHIVE = /^https:\/\/api\.modarchive\.org\/downloads\.php\?moduleid=([1-9]\d{0,8})#([^#]{1,200})$/;
+
+function modArchiveSource(href, ext) {
+  if (typeof href !== 'string' || typeof ext !== 'string') return;
+  const extension = ext.toUpperCase();
+  if (!ONLINE_AUDIO_EXTENSIONS.has(extension) || !formatsForExtension(extension).some((f) => f.family === 'tracker')) return;
+  const match = MOD_ARCHIVE.exec(href);
+  if (!match) return;
+  let name;
+  try {
+    name = decodeURIComponent(match[2]);
+  } catch {
+    return;
+  }
+  if (/[\/\\\x00-\x1f]/.test(name) || !name.toUpperCase().endsWith(`.${extension}`)) return;
+  return `https://api.modarchive.org/downloads.php?moduleid=${match[1]}#${encodeURIComponent(name)}`;
 }
 
 /** A companion file (PSF library, PDX bank) on the same host, under the same rules as a track. */

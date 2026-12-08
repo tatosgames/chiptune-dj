@@ -131,7 +131,19 @@ async function readLimited(response: Response, max: number): Promise<ArrayBuffer
 }
 
 async function requestUpstream(fetcher: typeof fetch, url: string): Promise<Response> {
-  const response = await fetcher(url, { redirect: 'manual', signal: AbortSignal.timeout(10000) });
+  let response = await fetcher(url, { redirect: 'manual', signal: AbortSignal.timeout(10000) });
+  // The Mod Archive may hand a download over to another of its own hosts; nothing else is followed.
+  for (let hops = 0; hops < 2 && [301, 302, 303, 307, 308].includes(response.status); hops++) {
+    const location = response.headers.get('Location');
+    const next = location ? new URL(location, url) : null;
+    await response.body?.cancel();
+    if (!next || next.protocol !== 'https:' || !/(^|\.)modarchive\.org$/.test(next.hostname) ||
+      !/(^|\.)modarchive\.org$/.test(new URL(url).hostname)) {
+      throw new HttpError(502, 'The source could not complete this request');
+    }
+    url = next.href;
+    response = await fetcher(url, { redirect: 'manual', signal: AbortSignal.timeout(10000) });
+  }
   if (response.status === 200) return response;
   await response.body?.cancel();
   if (response.status === 429) throw new HttpError(429, 'The source is rate limiting requests', response.headers.get('Retry-After') ?? '60');

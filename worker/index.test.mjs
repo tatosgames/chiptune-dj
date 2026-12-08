@@ -212,3 +212,33 @@ test('serves V2M modules and rejects an HTML page in their place', async () => {
   body = new TextEncoder().encode('<!DOCTYPE html>'.padEnd(128, ' '));
   assert.equal((await worker.get(`/audio?ticket=${encodeURIComponent(ticket)}`)).status, 502);
 });
+
+test('serves Mod Archive modules linked from search, following its own redirects only', async () => {
+  const xm = new TextEncoder().encode('Extended Module: Sonic illusions'.padEnd(400, ' '));
+  const href = 'https://api.modarchive.org/downloads.php?moduleid=159982#sonic_-_illusions.xm';
+  const env = {
+    ALLOWED_ORIGINS: ORIGIN, AUDIO_TICKET_SECRET: 'example-test-only-ticket-secret-that-is-long-enough',
+    SEARCH_LIMIT: allow, AUDIO_LIMIT: allow,
+  };
+  let redirect = 'https://cdn.modarchive.org/files/sonic_-_illusions.xm';
+  const fetched = [];
+  const worker = createWorker(async (input) => {
+    const url = new URL(input);
+    fetched.push(url.href);
+    if (url.hostname === 'chiptune.app') {
+      return Response.json({ items: [{ song_id: 'njIe6R73', file: 'modarchive.org/XM/sonic/sonic_-_illusions.xm', href }], total: 1 });
+    }
+    if (url.hostname === 'api.modarchive.org') return new Response(null, { status: 302, headers: { Location: redirect } });
+    return new Response(xm);
+  }, () => NOW);
+  const get = (path) => worker.fetch(new Request(`https://test.workers.dev${path}`, { headers: { Origin: ORIGIN } }), env);
+  const { items: [item] } = await (await get('/search?q=sonic')).json();
+  assert.equal(item.ext, 'XM');
+  assert.ok(item.ticket);
+  const audio = await get(`/audio?ticket=${encodeURIComponent(item.ticket)}`);
+  assert.equal(audio.status, 200);
+  assert.deepEqual(new Uint8Array(await audio.arrayBuffer()), xm);
+  assert.ok(fetched.includes('https://cdn.modarchive.org/files/sonic_-_illusions.xm'));
+  redirect = 'https://evil.example/x.xm';
+  assert.equal((await get(`/audio?ticket=${encodeURIComponent(item.ticket)}`)).status, 502);
+});

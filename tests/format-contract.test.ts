@@ -17,6 +17,8 @@ import {
 } from '../src/formats/registry';
 import { writeTestMdx } from './fixtures/mdx';
 import { threeSongs } from './fixtures/sid';
+import { writeTestMus } from './fixtures/mus';
+import { musToMidi } from '../src/formats/mus';
 
 const publicDir = new URL('../public/', import.meta.url);
 const read = (path: string) => new Uint8Array(readFileSync(new URL(path, publicDir)));
@@ -42,6 +44,7 @@ function samples(): Sample[] {
   const { mdx, pdx } = writeTestMdx();
   found.set('MDX', { format: 'MDX', bytes: mdx, companions: { 'TEST.PDX': pdx.slice().buffer } });
   found.set('SID', { format: 'SID', bytes: threeSongs() });
+  found.set('MUS', { format: 'MUS', bytes: writeTestMus() });
   found.set('V2M', { format: 'V2M', bytes: new Uint8Array(readFileSync(new URL('./fixtures/test.v2m', import.meta.url))) });
   return [...found.values()];
 }
@@ -53,7 +56,9 @@ const bank = MidiEngine.parseBank(sf2.buffer.slice(sf2.byteOffset, sf2.byteOffse
 async function engineFor(sample: Sample): Promise<{ engine: DeckEngine; bytes: Uint8Array }> {
   const spec = FORMATS.find((f) => f.id === sample.format)!;
   if (spec.engine === 'xmp') return { engine: await XmpEngine.create(xmpModule), bytes: sample.bytes };
-  if (spec.engine === 'midi') return { engine: new MidiEngine(() => bank), bytes: sample.bytes };
+  if (spec.engine === 'midi') {
+    return { engine: new MidiEngine(() => bank), bytes: spec.convertTo === 'MIDI' ? musToMidi(sample.bytes) : sample.bytes };
+  }
   const bytes = sample.format === 'VGZ' ? new Uint8Array(gunzipSync(sample.bytes)) : sample.bytes;
   const decoder = consoleDecoder(sample.format, bytes)!;
   return { engine: new ConsoleEngine(new WebAssembly.Module(read(`console/${decoder}.wasm`)), sample.format, '', sample.companions), bytes };
