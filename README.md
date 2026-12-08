@@ -61,6 +61,7 @@ Console tracks show position by elapsed time. Auto DJ crossfades without beat ma
 | ⏮ ▶ ⏭ | Previous (restart if past 3 s), play/pause, next (with Auto DJ: mix in on the next beat) |
 | ◀ Pat / Pat ▶ | Jump one order position back or forward, landing at the end of the current pattern |
 | ⟲ Loop | Repeat the current pattern until turned off (switches seamlessly at pattern end). On console tracks: repeat two bars from now; mutes changed while it repeats apply when it is released |
+| Channel icon | What the channel plays, fixed for the song and shown only when the file says so: drums, bass, lead or pad (from General MIDI channel 10 and programs, a MIDI note range below C3, tracker instrument names, or a chip noise voice). Console strips also show the chip voice type (square, triangle, saw, noise, wavetable, FM, samples). The level bar takes the role colour |
 | Channel strip | Tap to mute/unmute; **S** to solo (tap S again to restore the previous mutes) |
 | Auto DJ | Preloads the next track and mixes it in at the end of the current one's music (analysed intro and outro). Hold the button, or right-click it, to pick the transition: automatic (chosen from the energy of both ends, the tempo match and the key), fade, filter, echo out, cut on the beat or channel swap |
 | Speaker (header) | Volume matching on/off: every track is brought to the same loudness (measured on the notes' audio while the next track waits, or during the first minute of playback), remembered per track |

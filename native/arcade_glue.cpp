@@ -1,5 +1,6 @@
 /* Bounded VGM player for YM2151, MultiPCM and OKIM6295. */
 #include <algorithm>
+#include <cstdio>
 #include <cmath>
 #include <array>
 #include <cstddef>
@@ -462,6 +463,16 @@ int dj_seek(Arcade *deck, int ms) {
 void dj_close(Arcade *deck) { delete deck; }
 
 int dj_voices(const Arcade *deck) { return deck ? int(deck->voice_count) : 0; }
+
+/* Voice type for the strip icon: "FM n" (YM2151), "PCM" (MultiPCM) or "ADPCM n" (OKIM6295). */
+const char *dj_voice_name(const Arcade *deck, int voice) {
+    static char name[16];
+    if (!deck || voice < 0 || unsigned(voice) >= deck->voice_count) return "";
+    const auto v = deck->voices[unsigned(voice)];
+    if (v.kind == Arcade::multipcm) return "PCM";
+    snprintf(name, sizeof name, "%s %d", v.kind == Arcade::fm ? "FM" : "ADPCM", v.index + 1);
+    return name;
+}
 
 void dj_mute(Arcade *deck, int voice, int muted) {
     if (deck && voice >= 0) deck->mute(unsigned(voice), muted != 0);

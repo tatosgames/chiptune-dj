@@ -15,7 +15,7 @@ for core in multipcm okiadpcm okim6295; do
   objects+=("$object")
 done
 exports=()
-for symbol in malloc free dj_open dj_render dj_duration dj_close dj_seek dj_voices dj_mute dj_meters; do
+for symbol in malloc free dj_open dj_render dj_duration dj_close dj_seek dj_voices dj_mute dj_meters dj_voice_name; do
   exports+=("-Wl,--export=$symbol")
 done
 mkdir -p "$HERE/../public/console"

@@ -2,6 +2,7 @@ import { BasicMIDI, SoundBankLoader, SpessaSynthProcessor, SpessaSynthSequencer,
 import { midiHeaderOffset, type DeckEngine } from './deck-engine';
 import { AppError } from '../errors';
 import { finishAnalysis, type RawStep, type TrackAnalysis } from '../dj/analysis';
+import { RoleTally, roleFromProgram } from '../dj/roles';
 import { PitchHistogram } from '../dj/key';
 import type { FrameInfo, ModuleMeta } from './xmp-engine';
 import { MAX_RENDER_FRAMES } from './xmp-engine';
@@ -239,6 +240,9 @@ export class MidiEngine implements DeckEngine {
     const bars = Array.from({ length: this.lengthBars }, () => ({ notes: 0, lanes: new Set<number>(), first: -1, last: -1 }));
     // Key: every pitched note weighted by its length (note-on to note-off, at most a bar); channel 10 is drums.
     const histogram = new PitchHistogram();
+    // Roles: channel 10 is drums; otherwise the General MIDI program in force at each note, or a low note range.
+    const tally = new RoleTally(this.lanes.length);
+    const program = new Map<number, number>();
     if (midi) {
       for (const track of midi.tracks) {
         const offset = midi.portChannelOffsetMap[track.port] ?? 0;
@@ -247,6 +251,7 @@ export class MidiEngine implements DeckEngine {
           const status = ev.statusByte as number;
           const kind = status & 0xf0;
           const channel = status & 0x0f;
+          if (kind === 0xc0 && ev.data) program.set(channel + offset, ev.data[0]);
           if ((kind === 0x80 || kind === 0x90) && ev.data && channel !== 9) {
             const id = channel * 128 + ev.data[0];
             const on = held.get(id);
@@ -260,6 +265,8 @@ export class MidiEngine implements DeckEngine {
           const lane = this.laneOf.get((status & 0x0f) + offset);
           const bar = Math.floor(ev.ticks / barTicks);
           if (lane === undefined || bar < 0 || bar >= bars.length) continue;
+          if (channel === 9) tally.note(lane, 'drums');
+          else tally.note(lane, roleFromProgram(program.get(channel + offset) ?? 0), ev.data[0]);
           const b = bars[bar];
           const row = Math.floor((ev.ticks - bar * barTicks) / this.rowTicks);
           b.notes++;
@@ -278,7 +285,9 @@ export class MidiEngine implements DeckEngine {
         rowMs: (endMs - startMs) / ROWS_PER_BAR,
       };
     });
-    return finishAnalysis(steps, -1, this.lanes.length, histogram.detect());
+    const analysis = finishAnalysis(steps, -1, this.lanes.length, histogram.detect());
+    analysis.roles = tally.roles();
+    return analysis;
   }
 
   setMute(lane: number, muted: boolean): void {

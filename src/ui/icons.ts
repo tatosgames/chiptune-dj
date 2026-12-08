@@ -32,6 +32,16 @@ const ICONS = {
   download: [OUTLINE, '<path d="M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2 -2v-2"/><path d="M7 11l5 5l5 -5"/><path d="M12 4l0 12"/>'], // outline/download
   check: [OUTLINE, '<path d="M3 12a9 9 0 1 0 18 0a9 9 0 1 0 -18 0"/><path d="M9 12l2 2l4 -4"/>'], // outline/circle-check
   alert: [OUTLINE, '<path d="M12 9v4"/><path d="M10.363 3.591l-8.106 13.534a1.914 1.914 0 0 0 1.636 2.871h16.214a1.914 1.914 0 0 0 1.636 -2.87l-8.106 -13.536a1.914 1.914 0 0 0 -3.274 0"/><path d="M12 16h.01"/>'], // outline/alert-triangle
+  roleDrums: [OUTLINE, '<path d="M5 6a7 3 0 1 0 14 0a7 3 0 1 0 -14 0"/><path d="M5 6v12c0 1.657 3.134 3 7 3s7 -1.343 7 -3v-12"/>'], // outline/cylinder
+  roleBass: [OUTLINE, '<path d="M16 18.5c2 -2.5 4 -6.5 4 -10.5c0 -2.946 -2.084 -4.157 -4.204 -4.654c-.864 -.23 -2.13 -.346 -3.796 -.346c-1.667 0 -2.932 .115 -3.796 .346c-2.12 .497 -4.204 1.708 -4.204 4.654c0 3.312 2 8 4 10.5c.297 .37 .618 .731 .963 1.081l.354 .347a3.9 3.9 0 0 0 5.364 0a14.05 14.05 0 0 0 1.319 -1.428"/>'], // outline/guitar-pick
+  roleLead: [OUTLINE, '<path d="M15 12.9a5 5 0 1 0 -3.902 -3.9"/><path d="M15 12.9l-3.902 -3.899l-7.513 8.584a2 2 0 1 0 2.827 2.83l8.588 -7.515"/>'], // outline/microphone-2
+  rolePad: [OUTLINE, '<path d="M12 4l-8 4l8 4l8 -4l-8 -4"/><path d="M4 12l8 4l8 -4"/><path d="M4 16l8 4l8 -4"/>'], // outline/stack-2
+  waveSquare: [OUTLINE, '<path d="M3 12h5v8h4v-16h4v8h5"/>'], // outline/wave-square
+  waveSaw: [OUTLINE, '<path d="M3 12h5l4 8v-16l4 8h5"/>'], // outline/wave-saw-tool
+  waveSine: [OUTLINE, '<path d="M21 12h-2c-.894 0 -1.662 -.857 -1.761 -2c-.296 -3.45 -.749 -6 -2.749 -6s-2.5 3.582 -2.5 8s-.5 8 -2.5 8s-2.452 -2.547 -2.749 -6c-.1 -1.147 -.867 -2 -1.763 -2h-2"/>'], // outline/wave-sine
+  waveTriangle: [OUTLINE, '<path d="M3 12h2l4 -8l6 16l4 -8h2"/>'], // drawn in the style of outline/wave-saw-tool (Tabler has no triangle wave)
+  waveNoise: [OUTLINE, '<path d="M3.5 9.5a1 1 0 1 0 2 0a1 1 0 1 0 -2 0"/><path d="M8.5 4.5a1 1 0 1 0 2 0a1 1 0 1 0 -2 0"/><path d="M8.5 14.5a1 1 0 1 0 2 0a1 1 0 1 0 -2 0"/><path d="M3.5 19.5a1 1 0 1 0 2 0a1 1 0 1 0 -2 0"/><path d="M13.5 9.5a1 1 0 1 0 2 0a1 1 0 1 0 -2 0"/><path d="M18.5 4.5a1 1 0 1 0 2 0a1 1 0 1 0 -2 0"/><path d="M13.5 19.5a1 1 0 1 0 2 0a1 1 0 1 0 -2 0"/><path d="M18.5 14.5a1 1 0 1 0 2 0a1 1 0 1 0 -2 0"/>'], // outline/grain
+  waveSample: [OUTLINE, '<path d="M4 10.5v3"/><path d="M8 7v10"/><path d="M12 8v8"/><path d="M16 4v16"/><path d="M20 10v4"/>'], // outline/waveform
 } as const;
 
 export type IconName = keyof typeof ICONS;

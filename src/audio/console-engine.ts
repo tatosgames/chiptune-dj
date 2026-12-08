@@ -2,6 +2,7 @@ import { AppError } from '../errors';
 import type { DeckEngine } from './deck-engine';
 import { createWasiImports } from './wasi-shim';
 import type { ChannelState, FrameInfo, ModuleMeta } from './xmp-engine';
+import { roleFromWave, waveFromVoiceName } from '../dj/roles';
 
 interface ConsoleExports {
   memory: WebAssembly.Memory;
@@ -21,6 +22,7 @@ interface ConsoleExports {
   dj_meters?(context: number, out: number, max: number): number;
   dj_tempo?(context: number, durationFactor: number): void;
   dj_title?(context: number): number;
+  dj_voice_name?(context: number, voice: number): number;
 }
 
 const FRAMES = 128;
@@ -102,6 +104,7 @@ export class ConsoleEngine implements DeckEngine {
     this.duration = reported > 0 ? Math.min(MAX_DURATION_MS, reported) : DEFAULT_DURATION_MS;
     const count = ex.dj_mute && ex.dj_voices ? Math.min(MAX_VOICES, Math.max(0, ex.dj_voices(this.context))) : 0;
     this.channels = Array.from({ length: count }, () => ({ volume: 0, note: -1, instrument: 0, eventNote: 0, eventIns: 0 }));
+    const waves = Array.from({ length: count }, (_, i) => waveFromVoiceName(this.cString(ex.dj_voice_name?.(this.context, i) ?? 0, 32)));
     const length = Math.ceil(this.duration / (1000 * SEGMENT_SECONDS));
     const orderRows = Array.from({ length }, (_, i) =>
       Math.min(SEGMENT_SECONDS, Math.ceil(this.duration / 1000) - i * SEGMENT_SECONDS));
@@ -109,6 +112,7 @@ export class ConsoleEngine implements DeckEngine {
     return {
       title: this.name || this.title() || this.format, format: this.format, channels: count,
       length, orderRows, instruments: [], durationMs: this.duration, timeline: 'time',
+      waves, roles: waves.map(roleFromWave),
       seekable: !!ex.dj_seek && (ex.dj_seekable?.(this.context) ?? Number(this.format !== 'SID')) !== 0,
     };
   }
@@ -204,10 +208,13 @@ export class ConsoleEngine implements DeckEngine {
   }
 
   private title(): string {
-    const ptr = this.exports.dj_title?.(this.context);
+    return this.cString(this.exports.dj_title?.(this.context) ?? 0, 512);
+  }
+
+  private cString(ptr: number, max: number): string {
     if (!ptr) return '';
     const bytes = new Uint8Array(this.exports.memory.buffer, ptr);
-    const end = bytes.subarray(0, 512).indexOf(0);
+    const end = bytes.subarray(0, max).indexOf(0);
     if (end <= 0) return '';
     const raw = bytes.subarray(0, end);
     try {

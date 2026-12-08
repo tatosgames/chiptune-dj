@@ -9,6 +9,7 @@
  * - outro: where an outgoing track should start mixing out and where its music really ends (before silence or the loop)
  */
 
+import { RoleTally, roleFromName, type ChannelRole } from './roles';
 import { PitchHistogram, type KeyResult } from './key';
 
 export const MAX_STEPS = 1024;
@@ -66,6 +67,8 @@ export interface TrackAnalysis {
   outroEnergy: number;
   /** Key from the pitch-class histogram (src/dj/key.ts), when the song has enough pitched notes. */
   key?: KeyResult;
+  /** What each channel plays (src/dj/roles.ts), null where the file does not say clearly. */
+  roles?: (ChannelRole | null)[];
 }
 
 /** Read access to a tracker module (see XmpEngine.patternSource). */
@@ -85,6 +88,8 @@ export interface PatternSource {
   track(pattern: number, channel: number): Uint8Array;
   /** Sounding pitch in semitones of a note on an instrument (sample transpose applied), or -1. Optional. */
   pitch?(instrument: number, note: number): number;
+  /** Name of an instrument (1-based, as in the events). Optional. */
+  instrumentName?(instrument: number): string;
 }
 
 // libxmp effect codes (src/effects.h)
@@ -111,6 +116,13 @@ export function analyzePatterns(src: PatternSource): TrackAnalysis {
   let ms = 0;
   let loopsTo = -1;
   const histogram = new PitchHistogram();
+  const tally = new RoleTally(src.channels);
+  const nameRoles = new Map<number, ChannelRole | null>();
+  const insRole = (ins: number) => {
+    let r = nameRoles.get(ins);
+    if (r === undefined) nameRoles.set(ins, r = src.instrumentName ? roleFromName(src.instrumentName(ins)) : null);
+    return r;
+  };
   const lastIns = new Array<number>(src.channels).fill(0);
   // Note sounding on each channel: instrument, pitch, and the global row where it started.
   const sounding: ({ ins: number; pitch: number; row: number } | null)[] = new Array(src.channels).fill(null);
@@ -167,6 +179,7 @@ export function analyzePatterns(src: PatternSource): TrackAnalysis {
             if (pitch >= 0) sounding[ch] = { ins: lastIns[ch], pitch, row: globalRow };
           }
           notes++;
+          tally.note(ch, lastIns[ch] > 0 ? insRole(lastIns[ch]) : null);
           active.add(ch);
           rowHasNote = true;
         }
@@ -205,7 +218,9 @@ export function analyzePatterns(src: PatternSource): TrackAnalysis {
     row = nextRow;
   }
   for (let ch = 0; ch < src.channels; ch++) release(ch);
-  return finishAnalysis(steps, loopsTo, src.channels, src.pitch ? histogram.detect() : undefined);
+  const analysis = finishAnalysis(steps, loopsTo, src.channels, src.pitch ? histogram.detect() : undefined);
+  analysis.roles = tally.roles();
+  return analysis;
 }
 
 /** Builds the analysis from already measured steps (used by the MIDI engine too). */

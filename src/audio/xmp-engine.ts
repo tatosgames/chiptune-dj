@@ -2,6 +2,7 @@ import type { DeckEngine } from './deck-engine';
 import { createWasiImports } from './wasi-shim';
 import { AppError, LIBXMP_ERRORS } from '../errors';
 import { analyzePatterns, type TrackAnalysis } from '../dj/analysis';
+import type { ChannelRole, VoiceWave } from '../dj/roles';
 
 /** Raw exports of xmp.wasm (see native/xmp_glue.c). Pointers are numbers. */
 interface XmpExports {
@@ -77,6 +78,9 @@ export interface ModuleMeta {
   seekable?: boolean;
   /** Auto DJ analysis (intro, outro, energy per step), computed in the worklet right after loading. */
   analysis?: TrackAnalysis;
+  /** Console decks: role and chip voice type of each channel, null where unknown (src/dj/roles.ts). */
+  roles?: (ChannelRole | null)[];
+  waves?: (VoiceWave | null)[];
 }
 
 const INFO_HEAD = 13;
@@ -241,6 +245,7 @@ export class XmpEngine implements DeckEngine {
       initialBpm: tempo >>> 16,
       orderPattern: (o) => ex.dj_order(d, o),
       patternRows: (p) => ex.dj_pattern_rows(d, p),
+      instrumentName: (ins) => readCString(ex.memory, ex.dj_ins_name(d, ins - 1), 64),
       pitch: (ins, note) => {
         const id = ins * 256 + note;
         let p = pitches.get(id);

@@ -5,6 +5,7 @@ import { Visualizer } from './visualizer';
 import { icon, type IconName } from './icons';
 import { onError } from '../error-center';
 import { camelotLabel, keyColor, keyName } from '../dj/key';
+import type { ChannelRole, VoiceWave } from '../dj/roles';
 import { TRANSITION_LABELS, TRANSITION_MODES, type TransitionKind, type TransitionMode } from '../dj/transitions';
 
 const TRANSITION_ICONS: Record<TransitionMode, IconName> = {
@@ -53,6 +54,15 @@ function iconButton(cls: string, name: IconName, label: string, showLabel = fals
 }
 
 /** Plain DOM view. Builds once, then updates text and styles in place. */
+const ROLE_ICONS: Record<ChannelRole, IconName> = { drums: 'roleDrums', bass: 'roleBass', lead: 'roleLead', pad: 'rolePad' };
+const ROLE_LABELS: Record<ChannelRole, string> = { drums: 'drums', bass: 'bass', lead: 'lead', pad: 'pad' };
+const WAVE_ICONS: Record<Exclude<VoiceWave, 'fm'>, IconName> = {
+  square: 'waveSquare', triangle: 'waveTriangle', saw: 'waveSaw', noise: 'waveNoise', wavetable: 'waveSine', sample: 'waveSample',
+};
+const WAVE_LABELS: Record<VoiceWave, string> = {
+  square: 'square wave', triangle: 'triangle wave', saw: 'saw wave', noise: 'noise', wavetable: 'wavetable', fm: 'FM', sample: 'samples',
+};
+
 export class View {
   private root: HTMLElement;
   private title = el('div', 'title');
@@ -77,7 +87,7 @@ export class View {
   private list = el('ul', 'list');
   private error = el('div', 'error');
   private lastError = '';
-  private strips: { root: HTMLElement; vu: HTMLElement; note: HTMLElement; solo: HTMLButtonElement }[] = [];
+  private strips: { root: HTMLElement; vu: HTMLElement; note: HTMLElement; solo: HTMLButtonElement; tags: HTMLElement; hit: HTMLButtonElement; shown: string }[] = [];
   private tracks: Track[] = [];
   private renderedListKey = '';
 
@@ -295,14 +305,15 @@ export class View {
       const hit = el('button', 'hit');
       const num = el('span', 'num', String(ch + 1));
       const note = el('span', 'note', '···');
-      hit.append(num, note);
+      const tags = el('span', 'tags');
+      hit.append(num, note, tags);
       hit.setAttribute('aria-label', `Mute channel ${ch + 1}`);
       hit.onclick = () => this.player.toggleMute(ch);
       const solo = iconButton('solo', 'solo', `Solo channel ${ch + 1}`);
       solo.onclick = () => this.player.toggleSolo(ch);
       root.append(vu, hit, solo);
       this.channels.append(root);
-      this.strips.push({ root, vu, note, solo });
+      this.strips.push({ root, vu, note, solo, tags, hit: hit as HTMLButtonElement, shown: '' });
     }
   }
 
@@ -362,6 +373,8 @@ export class View {
 
     const channels = info?.channels ?? 0;
     if (channels !== this.strips.length) this.buildStrips(channels);
+    const roles = meta?.roles ?? meta?.analysis?.roles;
+    const waves = meta?.waves;
     for (let ch = 0; ch < this.strips.length; ch++) {
       const strip = this.strips[ch];
       const c = info?.channel[ch];
@@ -372,10 +385,35 @@ export class View {
       const level = c && v.playing ? c.volume / 64 : 0;
       strip.vu.style.height = `calc(${Math.min(1, level) * 100}% - ${Math.min(1, level) * 36}px)`;
       strip.note.textContent = !c || c.volume <= 0 ? '···' : c.note >= 0 ? noteName(c.note) : '♪';
+      this.showTags(strip, ch, roles?.[ch] ?? null, waves?.[ch] ?? null);
     }
 
     this.error.textContent = v.error ?? this.lastError;
     this.renderList(v.index, v.nextReady);
+  }
+
+  /** Role icon and chip voice type of a channel, drawn over the top right corner; nothing when unknown. */
+  private showTags(strip: View['strips'][number], ch: number, role: ChannelRole | null, wave: VoiceWave | null) {
+    const key = `${role}|${wave}`;
+    if (strip.shown === key) return;
+    strip.shown = key;
+    strip.tags.replaceChildren();
+    if (role) strip.root.dataset.role = role;
+    else delete strip.root.dataset.role;
+    if (wave === 'fm') strip.tags.append(el('span', 'wave fm', 'FM'));
+    else if (wave) {
+      const w = icon(WAVE_ICONS[wave]);
+      w.classList.add('wave');
+      strip.tags.append(w);
+    }
+    if (role) {
+      const r = icon(ROLE_ICONS[role]);
+      r.classList.add('role');
+      strip.tags.append(r);
+    }
+    const what = [role ? ROLE_LABELS[role] : '', wave ? WAVE_LABELS[wave] : ''].filter(Boolean).join(', ');
+    strip.hit.setAttribute('aria-label', `Mute channel ${ch + 1}${what ? ` (${what})` : ''}`);
+    strip.hit.title = what;
   }
 
   private renderList(index: number, nextReady: boolean) {

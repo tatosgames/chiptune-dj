@@ -203,6 +203,23 @@ button:disabled { opacity: 0.35; cursor: default; transform: none; }
   font-weight: 700;
   z-index: 1;
 }
+.strip .hit .tags {
+  position: absolute;
+  top: 5px; right: 5px;
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  pointer-events: none;
+}
+.strip .tags .icon { width: 16px; height: 16px; }
+.strip .tags .wave { width: 13px; height: 13px; color: var(--dim); }
+.strip .tags .fm { font-size: 10px; font-weight: 700; letter-spacing: .02em; }
+.strip .tags .role { color: var(--role); }
+.strip[data-role] .vu { background: linear-gradient(to top, var(--role), color-mix(in srgb, var(--role) 25%, transparent)); }
+.strip[data-role="drums"] { --role: #ff9f5a; }
+.strip[data-role="bass"] { --role: #b18cff; }
+.strip[data-role="lead"] { --role: #ffd166; }
+.strip[data-role="pad"] { --role: #6cc4ff; }
 .strip.muted { border-color: var(--mute); }
 .strip.muted .vu { background: rgba(255, 93, 115, 0.35); }
 .strip.muted .note { color: var(--mute); }
