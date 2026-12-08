@@ -1,11 +1,10 @@
 /**
  * Renders a console track and measures it for the Auto DJ (src/dj/audio-analysis.ts): beat grid, intro, outro and key.
- * Runs in src/audio/audio-analysis-worker.ts, off the audio thread.
+ * Runs in src/audio/engine-worker.ts, off the audio thread.
  */
 import { ConsoleEngine } from './console-engine';
 import { AudioAnalyzer } from '../dj/audio-analysis';
 import type { TrackAnalysis } from '../dj/analysis';
-import type { ErrorInfo } from '../errors';
 
 export interface AnalysisRequest {
   id: number;
@@ -16,7 +15,6 @@ export interface AnalysisRequest {
   subsong?: number;
 }
 
-export type AnalysisResponse = { id: number; analysis?: TrackAnalysis; error?: ErrorInfo };
 
 /** Low enough to render quickly, high enough for the noise channel that carries most chip drums. */
 const RATE = 22050;

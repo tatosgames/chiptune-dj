@@ -31,11 +31,10 @@ export interface FormatSpec {
   /** Songs that can name companion files in their own folder. */
   readonly companions?: 'psf' | 'pdx';
   /**
-   * Console formats: what a jump to another position costs the decoder. 'instant': it only walks the sequence;
-   * 'render' (the default): it emulates up to the target, quick enough for a short jump; 'slow': that emulation is
-   * heavy (seconds of stalled audio), so the track cannot be seeked while decks play.
+   * Console formats whose decoder jumps by walking the sequence, at no cost. The others emulate their way to the
+   * target, so their loads and jumps run in a Web Worker (src/audio/engine-open.ts).
    */
-  readonly seek?: 'instant' | 'render' | 'slow';
+  readonly seek?: 'instant';
 }
 
 const ascii = (bytes: Uint8Array, offset: number, tag: string) =>
@@ -115,10 +114,9 @@ export const FORMATS: readonly FormatSpec[] = [
     signature: (b) => ascii(b, 0, 'SNES-SPC700 Sound File Data') },
   { id: 'GBS', family: 'console', engine: 'gme', extensions: ['GBS'], online: true,
     signature: (b) => b.length > 112 && ascii(b, 0, 'GBS\x01') },
-  // The FM chips of VGM logs (YM2612, YM2151) are emulated cycle by cycle: seeking renders at about 7 times real time.
-  { id: 'VGM', family: 'console', engine: 'gme', extensions: ['VGM'], online: true, seek: 'slow', signature: (b) => ascii(b, 0, 'Vgm ') },
+  { id: 'VGM', family: 'console', engine: 'gme', extensions: ['VGM'], online: true, signature: (b) => ascii(b, 0, 'Vgm ') },
   // gzip-wrapped VGM; some packs keep the .vgm name.
-  { id: 'VGZ', family: 'console', engine: 'gme', extensions: ['VGZ', 'VGM'], online: true, seek: 'slow', check: gzip },
+  { id: 'VGZ', family: 'console', engine: 'gme', extensions: ['VGZ', 'VGM'], online: true, check: gzip },
   { id: 'AY', family: 'console', engine: 'gme', extensions: ['AY'], online: true, signature: (b) => ascii(b, 0, 'ZXAYEMUL') },
   { id: 'HES', family: 'console', engine: 'gme', extensions: ['HES'], online: true, signature: (b) => ascii(b, 0, 'HESM') },
   { id: 'KSS', family: 'console', engine: 'gme', extensions: ['KSS'], online: true,
@@ -126,18 +124,17 @@ export const FORMATS: readonly FormatSpec[] = [
   { id: 'SAP', family: 'console', engine: 'gme', extensions: ['SAP'], online: true,
     signature: (b) => ascii(b, 0, 'SAP\r') || ascii(b, 0, 'SAP\n') },
   // GYM logs can omit the GYMX header.
-  { id: 'GYM', family: 'console', engine: 'gme', extensions: ['GYM'], seek: 'slow', signature: (b) => ascii(b, 0, 'GYMX'), check: notHtml },
+  { id: 'GYM', family: 'console', engine: 'gme', extensions: ['GYM'], signature: (b) => ascii(b, 0, 'GYMX'), check: notHtml },
 
-  // Nintendo 64 and Game Boy Advance rips (PSF). A mini file names its library with `_lib` tags. Both emulate a whole
-  // console, so a seek runs at a few times real speed at best.
-  { id: 'MINIUSF', family: 'console', engine: 'usf', extensions: ['MINIUSF'], online: true, companions: 'psf', seek: 'slow',
+  // Nintendo 64 and Game Boy Advance rips (PSF). A mini file names its library with `_lib` tags.
+  { id: 'MINIUSF', family: 'console', engine: 'usf', extensions: ['MINIUSF'], online: true, companions: 'psf',
     signature: (b) => ascii(b, 0, 'PSF\x21') },
-  { id: 'USF', family: 'console', engine: 'usf', extensions: ['USF'], online: true, companions: 'psf', seek: 'slow',
+  { id: 'USF', family: 'console', engine: 'usf', extensions: ['USF'], online: true, companions: 'psf',
     signature: (b) => ascii(b, 0, 'PSF\x21') },
   { id: 'USFLIB', family: 'console', engine: 'usf', extensions: ['USFLIB'], companionFile: true, signature: (b) => ascii(b, 0, 'PSF\x21') },
-  { id: 'MINIGSF', family: 'console', engine: 'gsf', extensions: ['MINIGSF'], online: true, companions: 'psf', seek: 'slow',
+  { id: 'MINIGSF', family: 'console', engine: 'gsf', extensions: ['MINIGSF'], online: true, companions: 'psf',
     signature: (b) => ascii(b, 0, 'PSF\x22') },
-  { id: 'GSF', family: 'console', engine: 'gsf', extensions: ['GSF'], online: true, companions: 'psf', seek: 'slow',
+  { id: 'GSF', family: 'console', engine: 'gsf', extensions: ['GSF'], online: true, companions: 'psf',
     signature: (b) => ascii(b, 0, 'PSF\x22') },
   { id: 'GSFLIB', family: 'console', engine: 'gsf', extensions: ['GSFLIB'], companionFile: true, signature: (b) => ascii(b, 0, 'PSF\x22') },
 

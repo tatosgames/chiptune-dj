@@ -4,8 +4,8 @@
  * a deck can start, jump or loop exactly on the other deck's row, beat or pattern boundary.
  * Output 0 = deck A, output 1 = deck B (stereo each); gain and crossfade live in the Web Audio graph.
  */
-import { XmpEngine } from './xmp-engine';
-import { MidiEngine } from './midi-engine';
+import { XmpEngine, type ModuleMeta } from './xmp-engine';
+import { MidiEngine, SynthSlot } from './midi-engine';
 import { ConsoleEngine } from './console-engine';
 import { BeatTracker, LOOP_MAX_SECONDS, TimeLoop, loopSeconds } from './time-loop';
 import type { DeckEngine } from './deck-engine';
@@ -26,6 +26,8 @@ declare function registerProcessor(name: string, ctor: unknown): void;
 
 /** Frames rendered between boundary checks; a tick is ~900 frames, so 32 keeps quantized actions inside one tick. */
 const SUB_CHUNK = 32;
+/** Memory copied per quantum when a deck takes over an image: about 0.1 ms of work on a desktop, under 1 ms on a phone. */
+const ADOPT_BYTES_PER_QUANTUM = 2 * 1024 * 1024;
 const STATE_INTERVAL_S = 0.06;
 /**
  * Loudness, checked against whole-song measurements of the bundled collection: two 10 s windows rendered ahead on an
@@ -51,6 +53,8 @@ class Deck {
   /** Engine playing the loaded file. */
   engine: DeckEngine | null = null;
   xmp: XmpEngine | null = null;
+  /** The deck's MIDI synthesizer, reused from song to song. */
+  readonly synth = new SynthSlot();
   playing = false;
   loaded = false;
   tempoFactor = 1;
@@ -67,6 +71,10 @@ class Deck {
   lastStateAt = -1;
   /** Time-timeline decks: song position at the previous sub-chunk, for starts on a measured beat grid. */
   lastGridMs = -1;
+  /** A load whose memory image is still being copied in; reported loaded when the copy is done. */
+  pendingLoad: { id: number; meta: ModuleMeta; measure: boolean; name?: string } | null = null;
+  /** A seek image is being copied in. */
+  seeking = false;
   /** Loudness of the loaded track: rendered ahead while the deck is idle, or metered while it plays. */
   meter: LoudnessMeter | null = null;
   /** Frames still to render ahead; 0 when measuring live or not at all. */
@@ -156,6 +164,8 @@ class DjMixerProcessor extends AudioWorkletProcessor {
     if (cmd.type === 'soundfont') {
       try {
         soundBank = MidiEngine.parseBank(cmd.data);
+        // Build each deck's synthesizer now, while nothing plays.
+        for (const deck of this.decks) deck.synth.prepare(soundBank, sampleRate);
       } catch (err) {
         this.emit({ type: 'error', deck: cmd.deck, error: toErrorInfo(err, 'worklet.soundfont', { sizeBytes: cmd.data.byteLength }) });
       }
@@ -169,19 +179,28 @@ class DjMixerProcessor extends AudioWorkletProcessor {
         const bytes = new Uint8Array(cmd.data);
         try {
           d.playing = false;
+          d.loaded = false;
+          d.pendingLoad = null;
+          d.seeking = false;
           d.resetEngine();
           if (cmd.console) {
             engine = d.consoleEngine(cmd.console.module, cmd.console.format, cmd.name, cmd.companions, cmd.subsong);
-          } else if (isMidi(bytes)) {
+          } else if (cmd.opened ? 'midi' in cmd.opened.image.state : isMidi(bytes)) {
             if (!soundBank) throw new AppError('SOUNDFONT_MISSING', 'MIDI needs a SoundFont, but none is loaded');
             const bank = soundBank;
-            engine = new MidiEngine(() => bank);
+            engine = new MidiEngine(() => bank, d.synth);
           } else {
             engine = d.xmp!;
           }
           // Another kind of track: let the console decoder's memory go.
           if (!cmd.console) d.dropConsole();
           d.engine = engine;
+          if (cmd.opened && engine.adopt) {
+            // Opened in a Web Worker: copy its memory in over the next quanta (process), then report it loaded.
+            engine.adopt(cmd.opened.image, false, sampleRate);
+            d.pendingLoad = { id: cmd.id, meta: cmd.opened.meta, measure: !!cmd.measure, name: cmd.name };
+            break;
+          }
           const meta = engine.load(bytes, sampleRate);
           if (engine.analyze) {
             try {
@@ -191,45 +210,22 @@ class DjMixerProcessor extends AudioWorkletProcessor {
               this.emit({ type: 'error', deck: cmd.deck, error: toErrorInfo(err, 'worklet.analyze', { fileName: cmd.name ?? '(unknown)' }) });
             }
           }
-          d.loaded = true;
-          d.tempoFactor = 1;
-          d.loopPattern = false;
-          d.loopOrder = -1;
-          d.timeLoop = null;
-          d.beats = !engine.capabilities.grid ? new BeatTracker(sampleRate) : null;
-          d.pendingJump = null;
-          d.pendingStart = null;
-          d.lastPos = -1;
-          d.lastRow = -1;
-          d.lastLoopCount = 0;
-          d.lastGridMs = -1;
-          d.loadId = cmd.id;
-          d.meter = cmd.measure ? new LoudnessMeter(sampleRate) : null;
-          d.aheadFrames = 0;
-          d.liveReports = 0;
-          this.emit({ type: 'loaded', deck: cmd.deck, id: cmd.id, meta });
-          if (d.meter && engine.restart) {
-            // Render ahead from inside the song while the deck waits; restart() rewinds it before it is used.
-            const steps = meta.analysis?.steps;
-            const [first, second] = MEASURE_FROM.map((f) => (steps?.length ? steps[Math.floor(steps.length * f)].order : Math.floor(meta.length * f)));
-            engine.setPosition(first);
-            d.aheadSecond = second;
-            d.aheadFrames = Math.round(MEASURE_AHEAD_S * sampleRate);
-          }
+          this.finishLoad(cmd.deck, cmd.id, meta, !!cmd.measure);
         } catch (err) {
-          d.loaded = false;
-          d.resetEngine();
-          d.dropConsole();
-          const error = toErrorInfo(err, 'worklet.load', {
+          this.failLoad(cmd.deck, cmd.id, err, {
             fileName: cmd.name ?? '(unknown)',
-            deck: cmd.deck === 0 ? 'A' : 'B',
-            detected: cmd.console?.format ?? (isMidi(bytes) ? 'MIDI' : 'tracker module (libxmp)'),
+            detected: cmd.console?.format ?? (engine instanceof MidiEngine ? 'MIDI' : 'tracker module (libxmp)'),
             ...describeBytes(bytes),
           });
-          this.emit({ type: 'error', deck: cmd.deck, id: cmd.id, error });
         }
         break;
       }
+      case 'adopt':
+        // A seek made in a Web Worker; stale when the deck has another track by now.
+        if (!d.loaded || d.loadId !== cmd.id || !engine.adopt) break;
+        engine.adopt(cmd.image, true);
+        d.seeking = true;
+        break;
       case 'play':
         if (!d.loaded) break;
         if (engine instanceof ConsoleEngine && engine.ended) {
@@ -297,6 +293,79 @@ class DjMixerProcessor extends AudioWorkletProcessor {
         break;
     }
     this.sendState(cmd.deck, true);
+  }
+
+  /** The deck has its track: reset its playback state, report it and start measuring its loudness ahead. */
+  private finishLoad(id: DeckId, loadId: number, meta: ModuleMeta, measure: boolean) {
+    const d = this.decks[id];
+    const engine = d.engine!;
+    d.loaded = true;
+    d.tempoFactor = 1;
+    d.loopPattern = false;
+    d.loopOrder = -1;
+    d.timeLoop = null;
+    d.beats = !engine.capabilities.grid ? new BeatTracker(sampleRate) : null;
+    d.pendingJump = null;
+    d.pendingStart = null;
+    d.lastPos = -1;
+    d.lastRow = -1;
+    d.lastLoopCount = 0;
+    d.lastGridMs = -1;
+    d.loadId = loadId;
+    d.meter = measure ? new LoudnessMeter(sampleRate) : null;
+    d.aheadFrames = 0;
+    d.liveReports = 0;
+    this.emit({ type: 'loaded', deck: id, id: loadId, meta });
+    if (d.meter && engine.restart) {
+      // Render ahead from inside the song while the deck waits; restart() rewinds it before it is used.
+      const steps = meta.analysis?.steps;
+      const [first, second] = MEASURE_FROM.map((f) => (steps?.length ? steps[Math.floor(steps.length * f)].order : Math.floor(meta.length * f)));
+      engine.setPosition(first);
+      d.aheadSecond = second;
+      d.aheadFrames = Math.round(MEASURE_AHEAD_S * sampleRate);
+    }
+  }
+
+  private failLoad(id: DeckId, loadId: number, err: unknown, details: Record<string, unknown>) {
+    const d = this.decks[id];
+    d.loaded = false;
+    d.pendingLoad = null;
+    d.resetEngine();
+    d.dropConsole();
+    this.emit({ type: 'error', deck: id, id: loadId, error: toErrorInfo(err, 'worklet.load', { deck: id === 0 ? 'A' : 'B', ...details }) });
+  }
+
+  /**
+   * Copies a piece of a memory image into each deck that is taking one over (a track opened or seeked in a Web
+   * Worker). A load is reported once its image is in place; a seeking deck is silent for the few quanta it takes.
+   */
+  private stepAdoptions() {
+    for (const id of [0, 1] as DeckId[]) {
+      const d = this.decks[id];
+      const engine = d.engine;
+      if (!engine?.adopting || !engine.stepAdoption) continue;
+      try {
+        if (!engine.stepAdoption(ADOPT_BYTES_PER_QUANTUM)) continue;
+        if (d.pendingLoad) {
+          const { id: loadId, meta, measure } = d.pendingLoad;
+          d.pendingLoad = null;
+          this.finishLoad(id, loadId, meta, measure);
+        } else if (d.seeking) {
+          d.seeking = false;
+          d.beats?.reset();
+          d.lastGridMs = -1;
+          if (d.timeLoop && !d.timeLoop.done) d.timeLoop = new TimeLoop(d.timeLoop.length);
+        }
+        this.sendState(id, true);
+      } catch (err) {
+        if (d.pendingLoad) this.failLoad(id, d.pendingLoad.id, err, { fileName: d.pendingLoad.name ?? '(unknown)' });
+        else {
+          d.playing = false;
+          d.seeking = false;
+          this.emit({ type: 'error', deck: id, error: toErrorInfo(err, 'worklet.adopt', { deck: id === 0 ? 'A' : 'B' }) });
+        }
+      }
+    }
   }
 
   /** Ends a measurement ahead: reports the loudness (when enough was heard) and rewinds the deck to a fresh start. */
@@ -459,6 +528,7 @@ class DjMixerProcessor extends AudioWorkletProcessor {
 
   process(_inputs: Float32Array[][], outputs: Float32Array[][]): boolean {
     if (!this.ready) return true;
+    this.stepAdoptions();
     const frames = outputs[0][0].length;
     for (let offset = 0; offset < frames; offset += SUB_CHUNK) {
       const n = Math.min(SUB_CHUNK, frames - offset);
@@ -477,7 +547,7 @@ class DjMixerProcessor extends AudioWorkletProcessor {
         const d = this.decks[id];
         const out = outputs[id];
         if (!out || out.length < 2) continue;
-        if (!d.loaded || !d.playing) {
+        if (!d.loaded || !d.playing || d.engine?.adopting) {
           out[0].fill(0, offset, offset + n);
           out[1].fill(0, offset, offset + n);
           continue;

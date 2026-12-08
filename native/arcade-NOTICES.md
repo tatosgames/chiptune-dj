@@ -11,4 +11,6 @@ Rebuild with wasi-sdk 25 and checkouts of those revisions.
 WASI_SDK=/path/to/wasi-sdk-25 LIBVGM=/path/to/libvgm YMFM=/path/to/ymfm bash native/arcade-build.sh
 ```
 
+For beat matching, the decoder can pace the logged register writes faster or slower (`dj_tempo`); the chips keep their clocks, so pitch is not affected.
+
 The decoder reads uncompressed VGM. The app inflates VGZ before handing it to the decoder.

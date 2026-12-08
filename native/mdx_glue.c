@@ -17,6 +17,13 @@
 
 /* Tracks muted by the mixer: bit n silences track n (FM 0-7, then ADPCM/PCM8). Read by the patched note_on. */
 unsigned int dj_mdx_mute_mask = 0;
+/* Length of a sequencer tick against the song's own, in 1/65536 (see mdx-build.sh). 65536 is the song as written. */
+int dj_mdx_tick_scale = 65536;
+/* Song length in milliseconds, left by the patched length scan. */
+int dj_mdx_length_ms = 0;
+/* The decoded PDX bank outlives a reopen: decoding its ADPCM again on every backward seek took most of the time. */
+extern PDX_DATA *dj_pdx_cache;
+extern int dj_pdx_keep;
 
 typedef struct {
   char name[MAX_NAME];
@@ -87,7 +94,9 @@ typedef struct {
   int rate;
   int duration_ms;
   int ended;
-  int64_t frame;
+  /* Position in output frames of the song at its own tempo. */
+  double frame;
+  PDX_DATA *pdx;
   /* Copies of the song and its PDX: seeking backwards reopens the song from them. */
   File files[MAX_FILES];
   int file_count;
@@ -117,16 +126,25 @@ EXPORT(dj_clear_files) void dj_clear_files(void) {
 
 static int reopen(Deck *d) {
   if (d->open) {
+    d->pdx = d->mdx.pdx;
+    dj_pdx_keep = 1;
     mdx_close(&d->mdx);
+    dj_pdx_keep = 0;
     d->open = 0;
   }
   memset(&d->mdx, 0, sizeof(d->mdx));
   for (int i = 0; i < d->file_count; i++) staged[i] = d->files[i];
   staged_count = d->file_count;
   mdx_set_rate(d->rate);
+  dj_pdx_cache = d->pdx;
   int ok = mdx_open(&d->mdx, "/track.mdx", "/") == 0;
+  dj_pdx_cache = NULL;
   staged_count = 0; /* the deck still owns the copies */
-  if (!ok) return 0;
+  if (!ok) {
+    /* Released or not by the failed open, the bank is not used again. */
+    d->pdx = NULL;
+    return 0;
+  }
   d->open = 1;
   mdx_set_max_loop(&d->mdx, 2);
   d->frame = 0;
@@ -153,6 +171,7 @@ EXPORT(dj_open) Deck *dj_open(int rate, const uint8_t *data, int size) {
   }
   d->rate = rate;
   dj_mdx_mute_mask = 0;
+  dj_mdx_tick_scale = 65536;
   /* The song first, then the companions staged with dj_file (the PDX bank). */
   if (staged_count >= MAX_FILES) dj_clear_files();
   for (int i = staged_count; i > 0; i--) staged[i] = staged[i - 1];
@@ -176,13 +195,10 @@ EXPORT(dj_open) Deck *dj_open(int rate, const uint8_t *data, int size) {
     dj_close(d);
     return NULL;
   }
+  /* The scan runs the sequence through with the chip silent, then sets the player up again from the top. */
   int seconds = mdx_get_length(&d->mdx);
-  d->duration_ms = seconds > 0 && seconds < 3600 ? seconds * 1000 : 0;
-  /* mdx_get_length runs the song through; start again from the top. */
-  if (!reopen(d)) {
-    dj_close(d);
-    return NULL;
-  }
+  d->duration_ms = seconds > 0 && seconds < 3600 ? dj_mdx_length_ms : 0;
+  d->mdx.samples = 0;
   return d;
 }
 
@@ -197,7 +213,7 @@ EXPORT(dj_render) int dj_render(Deck *d, int frames, short *out) {
   if (channels == 1) {
     for (int i = frames - 1; i >= 0; i--) out[i * 2] = out[i * 2 + 1] = d->pcm[i];
   }
-  d->frame += frames;
+  d->frame += frames * 65536.0 / dj_mdx_tick_scale;
   if (!next) d->ended = 1;
   return frames;
 }
@@ -218,6 +234,12 @@ EXPORT(dj_seek) int dj_seek(Deck *d, int ms) {
   d->frame += pending;
   d->mdx.samples = 0;
   return 1;
+}
+
+/* Speed for beatmatching: above one is slower. Only the sequencer's tick changes length, so pitch stays. */
+EXPORT(dj_tempo) void dj_tempo(Deck *d, double duration_multiplier) {
+  if (!d || !(duration_multiplier >= 0.25 && duration_multiplier <= 4.0)) return;
+  dj_mdx_tick_scale = (int)(duration_multiplier * 65536.0 + 0.5);
 }
 
 EXPORT(dj_voices) int dj_voices(const Deck *d) {

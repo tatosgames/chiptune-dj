@@ -39,12 +39,44 @@ def patch(name, before, after, count):
         raise SystemExit(f"Unexpected mdxmini revision ({name})")
     path.write_text(source.replace(before, after), errors="surrogateescape")
 patch("mdxmini.c", "data->samples = (data->mdx->dsp_speed * frame)/1000000;",
-      "data->samples = (int)(((long long)data->mdx->dsp_speed * frame)/1000000);", 2)
+      "data->samples = dj_tick_samples(data->mdx->dsp_speed, frame);", 2)
 patch("mdxmml_ym2151.c", "count=set_new_event( i, data );",
       "count=set_new_event( i, data ); if ( ++dj_guard > 65536 ) { count = -1; break; }", 2)
 patch("mdxmml_ym2151.c", "count--;\n", "count--; int dj_guard = 0;\n", 2)
 patch("pdxfile.c", "      if ( size<=0 || address<0) {",
       "      if ( size>0 && address>=0 && ( address>buflen || size>buflen-address+2 ) ) goto error_end;\n      if ( size<=0 || address<0) {", 1)
+PY
+
+# For the DJ decks (the output of a song at its own tempo is unchanged):
+# - the samples per tick follow dj_mdx_tick_scale, so a deck can be beatmatched;
+# - the length scan also leaves the length in milliseconds (the player only returned whole seconds);
+# - a decoded PDX bank can be kept when the song is closed and given to the next open (backward seeks reopen).
+python3 - "$tmp" <<'PY'
+from pathlib import Path
+import sys
+root = Path(sys.argv[1])
+def patch(name, before, after, count=1):
+    path = root / name
+    source = path.read_text(errors="surrogateescape")
+    if source.count(before) != count:
+        raise SystemExit(f"Unexpected mdxmini revision ({name})")
+    path.write_text(source.replace(before, after), errors="surrogateescape")
+patch("mdxmini.c", "static PDX_DATA* _get_pdx(MDX_DATA* mdx, char* mdxpath);",
+      """static PDX_DATA* _get_pdx(MDX_DATA* mdx, char* mdxpath);
+PDX_DATA *dj_pdx_cache = NULL;
+int dj_pdx_keep = 0;
+extern int dj_mdx_tick_scale;
+static int dj_tick_samples(int rate, int frame) {
+  long long samples = (long long)rate * frame;
+  if (dj_mdx_tick_scale != 65536) samples = samples * dj_mdx_tick_scale >> 16;
+  samples /= 1000000;
+  return samples < 1 && dj_mdx_tick_scale != 65536 ? 1 : (int)samples;
+}""")
+patch("mdxmini.c", "    mdx_close_pdx( data->pdx );", "    if (!dj_pdx_keep) mdx_close_pdx( data->pdx );")
+patch("mdxmini.c", "  if ( mdx->haspdx == FLAG_FALSE ) goto no_pdx_file;",
+      "  if ( mdx->haspdx == FLAG_FALSE ) goto no_pdx_file;\n  if ( dj_pdx_cache ) { pdx = dj_pdx_cache; goto get_pdx_file; }")
+patch("mdxmml_ym2151.c", "  sec = (int)self->mdx->elapsed_time / 1000000;",
+      "  sec = (int)self->mdx->elapsed_time / 1000000;\n  { extern int dj_mdx_length_ms; dj_mdx_length_ms = (int)(self->mdx->elapsed_time / 1000); }")
 PY
 
 # mdxmini reads the song and the PDX bank with stdio; route those calls to the in-memory files of mdx_glue.c.

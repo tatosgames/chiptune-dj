@@ -1,5 +1,6 @@
 import type { FrameInfo, ModuleMeta } from './xmp-engine';
 import type { ErrorInfo } from '../errors';
+import type { EngineImage } from './engine-image';
 
 export type DeckId = 0 | 1;
 
@@ -22,7 +23,15 @@ export interface TrackLoadOptions {
 
 export type MixerCommand =
   | { type: 'load'; deck: DeckId; id: number; data: ArrayBuffer; name?: string; companions?: TrackLoadOptions['companions'];
-    console?: { module: WebAssembly.Module; format: string }; measure?: boolean; subsong?: number }
+    console?: { module: WebAssembly.Module; format: string }; measure?: boolean; subsong?: number;
+    /**
+     * The track already opened in a Web Worker (src/audio/engine-open.ts): the deck copies this memory image in instead
+     * of opening `data` on the audio thread, and reports `meta` as its own.
+     */
+    opened?: { image: EngineImage; meta: ModuleMeta };
+  }
+  /** A console deck continues from a memory image seeked in a Web Worker; `id` is the load it belongs to. */
+  | { type: 'adopt'; deck: DeckId; id: number; image: EngineImage }
   /** SoundFont (SF2/SF3/DLS) used by every MIDI deck loaded afterwards. */
   | { type: 'soundfont'; deck: DeckId; data: ArrayBuffer }
   /** Starts the deck. With `syncTo`, it starts exactly when that deck crosses the next `quantize` boundary. */

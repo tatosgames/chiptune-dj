@@ -4,6 +4,7 @@ import { createWasiImports } from './wasi-shim';
 import type { ChannelState, FrameInfo, ModuleMeta } from './xmp-engine';
 import { roleFromWave, waveFromVoiceName } from '../dj/roles';
 import { formatById } from '../formats/registry';
+import { Adoption, type EngineImage } from './engine-image';
 
 interface ConsoleExports {
   memory: WebAssembly.Memory;
@@ -32,7 +33,10 @@ interface ConsoleExports {
 
 const FRAMES = 128;
 const MAX_VOICES = 32;
-const SEGMENT_SECONDS = 10;
+/** Console timelines are cut into segments of this many seconds (their "patterns"), with one row per second. */
+export const SEGMENT_SECONDS = 10;
+/** Decoders this small keep a copy of their memory at the start of the track, to go back there at once. */
+const START_IMAGE_MAX_BYTES = 512 * 1024;
 const MAX_DURATION_MS = 60 * 60 * 1000;
 const DEFAULT_DURATION_MS = 150_000;
 
@@ -57,6 +61,11 @@ export class ConsoleEngine implements DeckEngine {
   private rate = 0;
   private durationFactor = 1;
   ended = false;
+  /** Mutes set on this engine, applied again after a seek or restart replaced the decoder's memory. */
+  private muted: boolean[] = [];
+  private adoption: { copy: Adoption; image: EngineImage; keep: boolean } | null = null;
+  /** The track at its start (small decoders only): restoring it is cheaper than the decoder's own restart. */
+  private startImage: EngineImage | null = null;
 
   /**
    * `subsong` picks a song of a multi-song file (from 0); undefined plays the file's default song.
@@ -86,6 +95,9 @@ export class ConsoleEngine implements DeckEngine {
 
   load(data: Uint8Array, sampleRate: number): ModuleMeta {
     this.dispose();
+    this.adoption = null;
+    this.startImage = null;
+    this.muted = [];
     const ex = this.exports;
     const allocations: number[] = [];
     const copy = (bytes: Uint8Array): number => {
@@ -138,8 +150,7 @@ export class ConsoleEngine implements DeckEngine {
     const orderRows = Array.from({ length }, (_, i) =>
       Math.min(SEGMENT_SECONDS, Math.ceil(this.duration / 1000) - i * SEGMENT_SECONDS));
     this.headData.set([0, 0, 0, orderRows[0], 1, 0, 0, this.duration, 0, count, length, 0, 0]);
-    const seekCost = usesVrc7(this.format, data) ? 'slow' : formatById(this.format)?.seek ?? 'render';
-    return {
+    const meta: ModuleMeta = {
       title: this.name || this.title() || this.format, format: this.format, channels: count,
       length, orderRows, instruments: [], durationMs: this.duration,
       waves, roles: waves.map(roleFromWave),
@@ -151,10 +162,79 @@ export class ConsoleEngine implements DeckEngine {
         meters: this.hasMeters(count),
         notesBetweenRows: false,
         tempo: !!ex.dj_tempo,
-        seek: seekCost !== 'slow' && !!ex.dj_seek && (ex.dj_seekable?.(this.context) ?? 1) !== 0,
-        instantSeek: seekCost === 'instant' && !!ex.dj_seek,
+        seek: !!ex.dj_seek && (ex.dj_seekable?.(this.context) ?? 1) !== 0,
+        instantSeek: formatById(this.format)?.seek === 'instant' && !!ex.dj_seek,
       },
     };
+    this.keepStart();
+    return meta;
+  }
+
+  /** The loaded track as a memory image, for another instance of the same decoder to continue from. */
+  image(): EngineImage {
+    return {
+      memory: this.exports.memory.buffer.slice(0),
+      state: {
+        context: this.context, output: this.output, meters: this.meters, duration: this.duration, position: this.position,
+        rate: this.rate, ended: this.ended, voices: this.channels.length, format: this.format,
+        capabilities: this.capabilities, head: Array.from(this.headData),
+      },
+    };
+  }
+
+  adopt(image: EngineImage, keep = false): void {
+    // The memory about to be replaced holds the previous track: nothing in it needs closing.
+    this.context = this.output = this.meters = 0;
+    this.pcm = null;
+    this.meterView = null;
+    if (!keep) {
+      this.muted = [];
+      this.durationFactor = 1;
+      this.startImage = null;
+    }
+    this.adoption = { copy: new Adoption(this.exports.memory, image.memory), image, keep };
+  }
+
+  get adopting(): boolean { return this.adoption !== null; }
+
+  stepAdoption(maxBytes: number): boolean {
+    const adoption = this.adoption;
+    if (!adoption) return true;
+    if (!adoption.copy.step(maxBytes)) return false;
+    this.adoption = null;
+    this.restore(adoption.image.state);
+    if (!adoption.keep) this.keepStart();
+    return true;
+  }
+
+  private restore(state: EngineImage['state']): void {
+    const s = state as {
+      context: number; output: number; meters: number; duration: number; position: number; rate: number; ended: boolean;
+      voices: number; format: string; capabilities: EngineCapabilities; head: number[];
+    };
+    this.context = s.context;
+    this.output = s.output;
+    this.meters = s.meters;
+    this.duration = s.duration;
+    this.position = s.position;
+    this.rate = s.rate;
+    this.ended = s.ended;
+    this.format = s.format;
+    this.capabilities = s.capabilities;
+    if (this.channels.length !== s.voices) {
+      this.channels = Array.from({ length: s.voices }, () => ({ volume: 0, note: -1, instrument: 0, eventNote: 0, eventIns: 0 }));
+    }
+    this.headData.set(s.head);
+    this.pcm = null;
+    this.meterView = null;
+    // The image has no mutes and plays at its own tempo.
+    const ex = this.exports;
+    this.muted.forEach((muted, voice) => { if (muted) ex.dj_mute?.(this.context, voice, 1); });
+    if (this.durationFactor !== 1) ex.dj_tempo?.(this.context, this.durationFactor);
+  }
+
+  private keepStart(): void {
+    this.startImage = this.exports.memory.buffer.byteLength <= START_IMAGE_MAX_BYTES ? this.image() : null;
   }
 
   render(frames: number): { left: Float32Array; right: Float32Array } {
@@ -162,7 +242,7 @@ export class ConsoleEngine implements DeckEngine {
     let result = this.results.get(frames);
     if (!result) this.results.set(frames, result = { left: this.left.subarray(0, frames), right: this.right.subarray(0, frames) });
     const { left, right } = result;
-    if (this.ended) {
+    if (this.ended || this.adoption) {
       left.fill(0);
       right.fill(0);
       return result;
@@ -237,13 +317,20 @@ export class ConsoleEngine implements DeckEngine {
   rowNotes(): number[] { return []; }
 
   setMute(channel: number, muted: boolean): void {
-    this.exports.dj_mute?.(this.context, channel, Number(muted));
+    this.muted[channel] = muted;
+    if (this.context) this.exports.dj_mute?.(this.context, channel, Number(muted));
   }
 
   setPosition(order: number, row = 0): void {
     const ms = Math.max(0, Math.min(this.duration - 1, (order * SEGMENT_SECONDS + row) * 1000));
     // Without seeking the track can only go back to its start.
-    if (ms > 0 && !this.capabilities.seek) return;
+    if ((ms > 0 && !this.capabilities.seek) || !this.context) return;
+    const start = ms === 0 ? this.startImage : null;
+    if (start && start.memory.byteLength === this.exports.memory.buffer.byteLength) {
+      new Uint8Array(this.exports.memory.buffer).set(new Uint8Array(start.memory));
+      this.restore(start.state);
+      return;
+    }
     if (!this.exports.dj_seek?.(this.context, ms)) return;
     this.position = ms;
     this.ended = false;
@@ -252,8 +339,14 @@ export class ConsoleEngine implements DeckEngine {
 
   setTempoRelative(factor: number): void {
     if (!this.exports.dj_tempo) return;
-    this.exports.dj_tempo(this.context, factor);
     this.durationFactor = factor;
+    if (this.context) this.exports.dj_tempo(this.context, factor);
+  }
+
+  /** Song time in milliseconds to the (order, row) the timeline uses, for callers that seek by time. */
+  static positionOf(ms: number): { order: number; row: number } {
+    const order = Math.floor(ms / (SEGMENT_SECONDS * 1000));
+    return { order, row: ms / 1000 - order * SEGMENT_SECONDS };
   }
 
   private updatePosition(): void {
@@ -283,22 +376,4 @@ export class ConsoleEngine implements DeckEngine {
       return String.fromCharCode(...raw);
     }
   }
-}
-
-/**
- * NSF and NSFE songs for the VRC7 expansion (a Yamaha FM chip) cost about ten times the other NES chips to emulate,
- * so seeking them stalls the audio like the FM formats.
- */
-function usesVrc7(format: string, data: Uint8Array): boolean {
-  if (format === 'NSF') return data.length > 0x7b && (data[0x7b] & 0x02) !== 0;
-  if (format !== 'NSFE') return false;
-  const view = new DataView(data.buffer, data.byteOffset, data.byteLength);
-  for (let at = 4; at + 8 <= data.length;) {
-    const size = view.getUint32(at, true);
-    if (data[at + 4] === 0x49 && data[at + 5] === 0x4e && data[at + 6] === 0x46 && data[at + 7] === 0x4f) { // INFO
-      return size > 7 && at + 8 + 7 < data.length && (data[at + 8 + 7] & 0x02) !== 0;
-    }
-    at += 8 + size;
-  }
-  return false;
 }

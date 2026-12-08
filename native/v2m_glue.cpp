@@ -24,13 +24,16 @@
 /* Read by the patched synth: channels to silence, and each channel's recent peak (decayed here). */
 unsigned int v2_mute_mask = 0;
 float v2_chan_level[16];
+/* Read by the patched player: the time between events against the song's own, in 1/65536. */
+unsigned int v2_tick_scale = 65536;
 
 struct Deck {
   V2MPlayer player;
   unsigned char *song = nullptr;
   int rate = 0;
   int duration_ms = 0;
-  int64_t frame = 0;
+  /* Position in output frames of the song at its own tempo. */
+  double frame = 0;
   float pcm[MAX_FRAMES * 2];
 };
 
@@ -50,6 +53,7 @@ EXPORT(dj_open) Deck *dj_open(int rate, const uint8_t *data, int size) {
   int length = 0;
   ConvertV2M(data, size, &deck->song, &length);
   deck->rate = rate;
+  v2_tick_scale = 65536;
   deck->player.Init();
   if (!deck->song || length <= 0 || !deck->player.Open(deck->song, rate)) {
     delete[] deck->song;
@@ -80,7 +84,7 @@ EXPORT(dj_duration) int dj_duration(const Deck *deck) { return deck ? deck->dura
 /* Stereo 16-bit frames; fewer than asked once the song is over. */
 EXPORT(dj_render) int dj_render(Deck *deck, int frames, int16_t *out) {
   if (!deck || !out || frames <= 0 || frames > MAX_FRAMES) return 0;
-  if (deck->duration_ms && deck->frame * 1000 / deck->rate >= deck->duration_ms) return 0;
+  if (deck->duration_ms && deck->frame * 1000.0 / deck->rate >= deck->duration_ms) return 0;
   // The strips fall at the same speed whatever the call size (0.85 per 128 frames).
   const float decay = powf(0.85f, float(frames) / 128.0f);
   for (float &level : v2_chan_level) level *= decay;
@@ -89,15 +93,30 @@ EXPORT(dj_render) int dj_render(Deck *deck, int frames, int16_t *out) {
     float v = deck->pcm[i] * 32768.0f;
     out[i] = int16_t(v < -32767.0f ? -32767.0f : v > 32767.0f ? 32767.0f : v);
   }
-  deck->frame += frames;
+  deck->frame += frames * 65536.0 / v2_tick_scale;
   return frames;
 }
 
 EXPORT(dj_seek) int dj_seek(Deck *deck, int ms) {
   if (!deck || ms < 0) return 0;
+  // Positions are in the song's own time: walk there at its own tempo.
+  const unsigned int scale = v2_tick_scale;
+  v2_tick_scale = 65536;
   deck->player.Play(uint32_t(ms));
-  deck->frame = int64_t(ms) * deck->rate / 1000;
+  v2_tick_scale = scale;
+  // The wait for the next event was counted at the song's own tempo.
+  auto &state = deck->player.m_state;
+  if (scale != 65536 && state.state == V2MPlayer::PlayerState::PLAYING) {
+    state.smpldelta = uint32_t(uint64_t(state.smpldelta) * scale >> 16);
+  }
+  deck->frame = double(ms) * deck->rate / 1000.0;
   return 1;
+}
+
+/* Speed for beatmatching: above one is slower. Only the time between events changes, so pitch stays. */
+EXPORT(dj_tempo) void dj_tempo(Deck *deck, double duration_multiplier) {
+  if (!deck || !(duration_multiplier >= 0.25 && duration_multiplier <= 4.0)) return;
+  v2_tick_scale = (unsigned int)(duration_multiplier * 65536.0 + 0.5);
 }
 
 /* The sixteen MIDI channels of the song. */

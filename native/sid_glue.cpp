@@ -33,6 +33,8 @@ struct SidTrack {
     std::array<short, channels> next{};
     unsigned int song = 1;
     unsigned int muted = 0;
+    // Output frames rendered since the song started: where a seek counts from.
+    std::int64_t played = 0;
 };
 
 int pull(SidTrack *track, int frames, short *out) {
@@ -65,6 +67,9 @@ SidTrack *dj_open(int rate, const std::uint8_t *data, int size) {
     // RSID needs the original machine ROMs. PSID contains its own playback routine.
     if (!data || size < 0x76 || size > (1 << 20) || std::memcmp(data, "PSID", 4) != 0 ||
         rate < 8000 || rate > 192000) return nullptr;
+    // The header says where the program starts: a value past the file made the library read out of bounds.
+    const int data_offset = data[6] << 8 | data[7];
+    if (data_offset < 0x76 || data_offset >= size) return nullptr;
 
     auto track = std::make_unique<SidTrack>();
     auto config = track->player.config();
@@ -95,8 +100,16 @@ void apply_mutes(SidTrack *track) {
     }
 }
 
+int render_frames(SidTrack *track, int frames, short *out);
+
 int dj_render(SidTrack *track, int frames, short *out) {
     if (!track || !out || frames < 0 || frames > max_frames) return -1;
+    const int written = render_frames(track, frames, out);
+    if (written > 0) track->played += written;
+    return written;
+}
+
+int render_frames(SidTrack *track, int frames, short *out) {
     if (!frames || track->rate <= max_native_rate) return pull(track, frames, out);
 
     // SIDLite can produce at most 48 kHz. Keep continuous sample phase at higher output rates.
@@ -124,12 +137,28 @@ int dj_duration(const SidTrack *) { return 0; } // PSID has no duration field.
 
 void dj_close(SidTrack *track) { delete track; }
 
-int dj_seek(SidTrack *track, int milliseconds) {
-    if (!track || milliseconds != 0 || !track->player.reset()) return 0;
+void start_over(SidTrack *track) {
     track->offset = track->available = 0;
     track->phase = 0;
     track->primed = false;
+    track->played = 0;
     apply_mutes(track);
+}
+
+// A SID tune is a program: the only way to a position is to run it up to there. Forward seeks continue from where
+// the song is, backward seeks start over. The app runs seeks in a Web Worker, never on the audio thread.
+int dj_seek(SidTrack *track, int milliseconds) {
+    if (!track || milliseconds < 0) return 0;
+    const auto target = static_cast<std::int64_t>(milliseconds) * track->rate / 1000;
+    if (target < track->played || milliseconds == 0) {
+        if (!track->player.reset()) return 0;
+        start_over(track);
+    }
+    static short scratch[1024 * channels];
+    while (track->played < target) {
+        const int frames = static_cast<int>(std::min<std::int64_t>(1024, target - track->played));
+        if (dj_render(track, frames, scratch) != frames) return 0;
+    }
     return 1;
 }
 
@@ -145,10 +174,7 @@ int dj_set_track(SidTrack *track, int index) {
     if (!track || index < 0 || index >= dj_tracks(track)) return 0;
     track->song = track->tune->selectSong(static_cast<unsigned int>(index) + 1);
     if (!track->player.load(track->tune.get())) return 0;
-    track->offset = track->available = 0;
-    track->phase = 0;
-    track->primed = false;
-    apply_mutes(track);
+    start_over(track);
     return 1;
 }
 
@@ -194,7 +220,7 @@ int dj_meters(SidTrack *track, std::int32_t *out, int max) {
     return count;
 }
 
-int dj_seekable(const SidTrack *) { return 0; }
+int dj_seekable(const SidTrack *) { return 1; }
 
 const char *dj_title(const SidTrack *track) {
     if (!track) return "";

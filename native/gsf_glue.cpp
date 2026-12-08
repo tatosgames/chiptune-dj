@@ -8,8 +8,15 @@
 #include <strings.h>
 #include <vector>
 
+#include <cmath>
+
 #include "psflib.h"
+// The strips read the sound channels' state, which the emulator keeps private.
+#define private public
+#define protected public
 #include "vbam/gba/GBA.h"
+#undef private
+#undef protected
 
 namespace {
 constexpr size_t max_rom_size = 32 * 1024 * 1024;
@@ -146,8 +153,14 @@ struct GsfDeck {
     int length = 170000;
     int fade = 10000;
     int64_t frame = 0;
+    // Voices 0-3 are the Game Boy channels, 4 and 5 the two sample channels (Direct Sound A and B).
+    unsigned muted = 0;
+    // Recent peak of each sample channel (0..128), falling between render calls.
+    std::array<float, 2> pcm_peak{};
 
     ~GsfDeck() { dispose(); }
+
+    int enabled_channels() const { return 0x30f & ~int((muted & 0xf) | (muted & 0x30) << 4); }
 
     void dispose() {
         if (!core) return;
@@ -172,7 +185,8 @@ struct GsfDeck {
         soundSetSampleRate(core, rate);
         CPUInit(core);
         CPUReset(core);
-        soundSetEnable(core, 0x30f);
+        soundSetEnable(core, enabled_channels());
+        pcm_peak = {};
         return true;
     }
 
@@ -182,6 +196,11 @@ struct GsfDeck {
         const int64_t end = int64_t(length + fade) * rate / 1000;
         const auto frames = int(std::min<int64_t>(requested, end - frame));
         int done = 0;
+        if (out && frames > 0) {
+            // The strips fall at the same speed whatever the call size (0.85 per 128 frames).
+            const float decay = std::pow(0.85f, float(frames) / 128.0f);
+            for (auto &peak : pcm_peak) peak *= decay;
+        }
         while (done < frames) {
             for (int attempts = 0; !pcm.frames() && attempts < 16; attempts++) CPULoop(core, 100000);
             if (!pcm.frames()) return -1;
@@ -194,8 +213,58 @@ struct GsfDeck {
                 out[2 * done] = int16_t(left * level);
                 out[2 * done + 1] = int16_t(right * level);
             }
+            if (out) measure_pcm();
         }
         return frames;
+    }
+
+    // The samples waiting in each FIFO are the next few the channel plays: their peak is its level.
+    void measure_pcm() {
+        for (int i = 0; i < 2; i++) {
+            const auto &fifo = core->pcm[i];
+            if (!fifo.enabled || !fifo.pcm.output) continue;
+            int peak = std::abs(int(int8_t(fifo.dac)));
+            for (int n = 0; n < fifo.count && n < 32; n++) {
+                peak = std::max(peak, std::abs(int(int8_t(fifo.fifo[(fifo.readIndex + n) & 31]))));
+            }
+            // At half volume the channel shifts its samples down one bit.
+            pcm_peak[i] = std::max(pcm_peak[i], float(peak >> fifo.pcm.shift));
+        }
+    }
+
+    void meter(int voice, int32_t &level, int32_t &note) const {
+        level = note = 0;
+        if (!core || !core->gb_apu || (muted & (1u << voice))) return;
+        if (voice >= 4) {
+            const float peak = pcm_peak[voice - 4];
+            level = peak < 1.0f ? 0 : std::min(255, int(40.0f + peak * 215.0f / 128.0f));
+            return;
+        }
+        const auto &apu = *core->gb_apu;
+        // Sound off, or the channel routed to neither speaker (NR52, NR51).
+        if (!(apu.regs[0x16] & 0x80) || !((apu.regs[0x15] | apu.regs[0x15] >> 4) & (1 << voice))) return;
+        double hz = 0;
+        int volume = 0; // 0..15
+        if (voice == 2) {
+            const auto &wave = apu.wave;
+            if (!wave.enabled || !wave.dac_enabled()) return;
+            static const int volumes[4] = {0, 15, 8, 4};
+            volume = (wave.regs[2] & 0x80) ? 11 : volumes[wave.regs[2] >> 5 & 3];
+            // 32 samples per cycle, 64 when both banks play as one.
+            hz = 2097152.0 / (2048 - wave.frequency()) / ((wave.regs[0] & 0x20) ? 64 : 32);
+        } else {
+            const GBA::Gb_Env &osc = voice == 0 ? static_cast<const GBA::Gb_Env &>(apu.square1)
+                : voice == 1 ? static_cast<const GBA::Gb_Env &>(apu.square2) : apu.noise;
+            if (!osc.enabled || !osc.dac_enabled()) return;
+            volume = osc.volume;
+            if (voice < 2) hz = 131072.0 / (2048 - osc.frequency());
+        }
+        if (volume <= 0) return;
+        level = 40 + volume * 215 / 15;
+        if (hz > 8.0 && hz < 20000.0) {
+            const int midi = int(std::lround(69.0 + 12.0 * std::log2(hz / 440.0)));
+            if (midi >= 1 && midi <= 127) note = midi;
+        }
     }
 };
 
@@ -267,4 +336,27 @@ int dj_seek(GsfDeck *deck, int ms) {
 }
 
 void dj_close(GsfDeck *deck) { delete deck; }
+
+int dj_voices(const GsfDeck *deck) { return deck ? 6 : 0; }
+
+const char *dj_voice_name(const GsfDeck *deck, int voice) {
+    static const char *names[] = {"Pulse 1", "Pulse 2", "Wave", "Noise", "PCM A", "PCM B"};
+    return deck && voice >= 0 && voice < 6 ? names[voice] : "";
+}
+
+/* A muted channel keeps running in the emulated machine and only loses its output, so the song stays in step. */
+void dj_mute(GsfDeck *deck, int voice, int muted) {
+    if (!deck || voice < 0 || voice >= 6) return;
+    if (muted) deck->muted |= 1u << voice;
+    else deck->muted &= ~(1u << voice);
+    if (deck->core) soundSetEnable(deck->core, deck->enabled_channels());
+}
+
+/* Writes [level 0..255, MIDI note or 0] per voice; returns the voice count written. */
+int dj_meters(const GsfDeck *deck, int32_t *out, int max) {
+    if (!deck || !out) return 0;
+    const int count = std::min(max, 6);
+    for (int i = 0; i < count; i++) deck->meter(i, out[i * 2], out[i * 2 + 1]);
+    return count;
+}
 }

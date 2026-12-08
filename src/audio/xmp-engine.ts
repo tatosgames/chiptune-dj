@@ -1,5 +1,6 @@
 import { GRID_CAPABILITIES, type DeckEngine } from './deck-engine';
 import { createWasiImports } from './wasi-shim';
+import { Adoption, type EngineImage } from './engine-image';
 import { AppError, LIBXMP_ERRORS } from '../errors';
 import { analyzePatterns, type TrackAnalysis } from '../dj/analysis';
 import type { ChannelRole, VoiceWave } from '../dj/roles';
@@ -133,6 +134,32 @@ export class XmpEngine implements DeckEngine {
 
   get isLoaded(): boolean {
     return this.loaded;
+  }
+
+  /** The loaded module as a memory image (src/audio/engine-image.ts). */
+  image(): EngineImage {
+    return { memory: this.ex.memory.buffer.slice(0), state: { deck: this.deck } };
+  }
+
+  private adoption: { copy: Adoption; deck: number } | null = null;
+
+  adopt(image: EngineImage): void {
+    this.loaded = false;
+    this.adoption = { copy: new Adoption(this.ex.memory, image.memory), deck: image.state.deck as number };
+  }
+
+  get adopting(): boolean { return this.adoption !== null; }
+
+  stepAdoption(maxBytes: number): boolean {
+    const adoption = this.adoption;
+    if (!adoption) return true;
+    if (!adoption.copy.step(maxBytes)) return false;
+    this.adoption = null;
+    this.deck = adoption.deck;
+    this.headView = null;
+    this.views.clear();
+    this.loaded = true;
+    return true;
   }
 
   /** Loads a module from bytes and starts the player at the given sample rate. Throws on unsupported data. */

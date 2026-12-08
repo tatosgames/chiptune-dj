@@ -68,8 +68,9 @@ function checkRate(rate) {
     assert.ok(Math.abs(frequency - 259.33) < 12, `expected a near-C4 tone, measured ${frequency} Hz`);
   };
   try {
-    assert.equal(sid.dj_seekable(context), 0);
-    assert.equal(sid.dj_seek(context, 5000), 0);
+    // A seek runs the tune up to the position (the app does that in a Web Worker).
+    assert.equal(sid.dj_seekable(context), 1);
+    assert.equal(sid.dj_seek(context, 5000), 1);
     measure();
     assert.equal(sid.dj_seek(context, 0), 1);
     measure();
@@ -80,7 +81,7 @@ function checkRate(rate) {
 }
 
 for (const rate of [44100, 48000, 96000]) {
-  test(`isolated SIDLite WASM decodes an audible PSID and restarts at ${rate} Hz`, () => checkRate(rate));
+  test(`isolated SIDLite WASM decodes an audible PSID, seeks and restarts at ${rate} Hz`, () => checkRate(rate));
 }
 
 test('the SID decoder rejects ROM-dependent and malformed headers', () => {

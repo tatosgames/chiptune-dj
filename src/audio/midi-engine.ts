@@ -1,4 +1,5 @@
-import { BasicMIDI, SoundBankLoader, SpessaSynthProcessor, SpessaSynthSequencer, type BasicSoundBank } from 'spessasynth_core';
+import { BasicMIDI, IndexedByteArray, MIDIMessage, MIDITrack, SoundBankLoader, SpessaSynthProcessor, SpessaSynthSequencer, type BasicSoundBank } from 'spessasynth_core';
+import type { EngineImage } from './engine-image';
 import { GRID_CAPABILITIES, type DeckEngine, type EngineCapabilities } from './deck-engine';
 import { midiHeaderOffset } from '../formats/registry';
 import { AppError } from '../errors';
@@ -20,6 +21,54 @@ interface TempoSegment {
   spt: number;
   bpm: number;
 }
+
+/**
+ * One synthesizer kept for a deck and given to each MIDI it plays. Building a synthesizer takes several
+ * milliseconds, too long for the audio thread while the other deck plays; a reset one sounds the same as a new one
+ * (tests/midi-load.test.ts).
+ */
+export class SynthSlot {
+  private synth: SpessaSynthProcessor | null = null;
+  private bank: BasicSoundBank | null = null;
+
+  /** Builds the synthesizer ahead of the first song (call while nothing plays). */
+  prepare(bank: BasicSoundBank, sampleRate: number): void {
+    if (this.synth && this.bank === bank && this.synth.sampleRate === sampleRate) return;
+    const synth = new SpessaSynthProcessor(sampleRate, { effectsEnabled: true, eventsEnabled: true });
+    synth.soundBankManager.addSoundBank(bank, 'main');
+    this.synth = synth;
+    this.bank = bank;
+  }
+
+  /** The synthesizer, silent and back at its defaults. */
+  take(bank: BasicSoundBank, sampleRate: number): SpessaSynthProcessor {
+    const ready = this.synth && this.bank === bank && this.synth.sampleRate === sampleRate;
+    this.prepare(bank, sampleRate);
+    const synth = this.synth!;
+    if (ready) {
+      // Mutes are set through the API, not by MIDI: the reset leaves them, and skips part of a muted channel.
+      for (const channel of synth.midiChannels) channel.setSystemParameter('isMuted', false);
+      synth.stopAll(true);
+      synth.reset();
+      // The synthesizer keeps time in seconds since it was built; its envelopes round differently late in a long
+      // session than at the start. With no voice left, the clock can go back to zero like a new synthesizer's.
+      (synth as { currentTime: number }).currentTime = 0;
+    }
+    return synth;
+  }
+}
+
+/** A song parsed in a Web Worker, being rebuilt here a piece per audio quantum. */
+interface PendingSong {
+  source: BasicMIDI;
+  song: BasicMIDI | null;
+  /** The deck's synthesizer, reset for this song (the step before the sequencer starts). */
+  synth: SpessaSynthProcessor | null;
+  sampleRate: number;
+}
+
+/** Events rebuilt per step: about a quarter of a millisecond of work on a desktop. */
+const ADOPT_EVENTS_PER_STEP = 1024;
 
 /**
  * MIDI deck: spessasynth_core synthesizer + sequencer running inside the AudioWorklet,
@@ -47,7 +96,9 @@ export class MidiEngine implements DeckEngine {
   private level: number[] = [];
   private lastNote: number[] = [];
 
-  constructor(private bank: () => BasicSoundBank) {}
+  private pending: PendingSong | null = null;
+
+  constructor(private bank: () => BasicSoundBank, private slot?: SynthSlot) {}
 
   static parseBank(data: ArrayBuffer): BasicSoundBank {
     try {
@@ -57,7 +108,72 @@ export class MidiEngine implements DeckEngine {
     }
   }
 
-  load(data: Uint8Array, sampleRate: number): ModuleMeta {
+  /**
+   * Reads a MIDI file without a synthesizer, in a Web Worker: the parsed song for a deck to take over (adopt), what
+   * the deck reports about it, and its Auto DJ analysis.
+   */
+  static open(data: Uint8Array): { image: EngineImage; meta: ModuleMeta } {
+    const engine = new MidiEngine(() => { throw new AppError('SOUNDFONT_MISSING', 'No SoundFont in a worker'); });
+    const midi = engine.parse(data);
+    const meta = engine.describe(midi);
+    meta.analysis = engine.analyze();
+    return { image: { memory: new ArrayBuffer(0), state: { midi } }, meta };
+  }
+
+  /**
+   * Takes over a song parsed in a Web Worker. It arrives as plain data (its classes do not cross threads) and is
+   * rebuilt a slice per call of stepAdoption, so the audio thread never stops for a whole file.
+   */
+  adopt(image: EngineImage, _keep?: boolean, rate = 48000): void {
+    this.synth = null;
+    this.seq = null;
+    this.midi = null;
+    this.pending = { source: image.state.midi as BasicMIDI, song: null, synth: null, sampleRate: rate };
+  }
+
+  get adopting(): boolean { return this.pending !== null; }
+
+  stepAdoption(): boolean {
+    const pending = this.pending;
+    if (!pending) return true;
+    const { source } = pending;
+    if (!pending.song) {
+      // The song's own fields. Its event index is plain data and already this thread's own copy.
+      const song = BasicMIDI.copyFrom({ ...source, tracks: [], timeline: [] } as unknown as BasicMIDI);
+      (song as { timeline: BasicMIDI['timeline'] }).timeline = source.timeline;
+      pending.song = song;
+      return false;
+    }
+    // Tracks in order, each a slice of events at a time (the copy MIDITrack.copyFrom makes in one go).
+    const tracks = pending.song.tracks;
+    const from = source.tracks[tracks.length - 1];
+    const events = tracks[tracks.length - 1]?.events as MIDIMessage[] | undefined;
+    if (events && events.length < from.events.length) {
+      const end = Math.min(from.events.length, events.length + ADOPT_EVENTS_PER_STEP);
+      for (let i = events.length; i < end; i++) {
+        const e = from.events[i];
+        events.push(new MIDIMessage(e.ticks, e.statusByte, new IndexedByteArray(e.data)));
+      }
+      return false;
+    }
+    if (tracks.length < source.tracks.length) {
+      tracks.push(MIDITrack.copyFrom({ ...source.tracks[tracks.length], events: [] } as unknown as MIDITrack));
+      return false;
+    }
+    if (!pending.synth) {
+      pending.synth = this.takeSynth(pending.sampleRate);
+      return false;
+    }
+    this.pending = null;
+    this.midi = pending.song;
+    this.buildTempoMap(pending.song);
+    this.buildLanes(pending.song);
+    this.start(pending.song, pending.synth);
+    return true;
+  }
+
+  /** Parses the file and maps its tempo and channels onto bars and lanes. */
+  private parse(data: Uint8Array): BasicMIDI {
     // Skip wrapper bytes before "MThd" (MacBinary and similar); RMID files are parsed whole.
     const isRmid = data[0] === 0x52 && data[1] === 0x49 && data[2] === 0x46 && data[3] === 0x46;
     const start = isRmid ? 0 : Math.max(0, midiHeaderOffset(data));
@@ -71,20 +187,38 @@ export class MidiEngine implements DeckEngine {
         details: { engine: 'spessasynth_core', midiHeaderOffset: start },
       });
     }
+    this.midi = midi;
+    this.buildTempoMap(midi);
+    this.buildLanes(midi);
+    return midi;
+  }
+
+  load(data: Uint8Array, sampleRate: number): ModuleMeta {
+    const midi = this.parse(data);
+    this.start(midi, this.takeSynth(sampleRate));
+    return this.describe(midi);
+  }
+
+  private takeSynth(sampleRate: number): SpessaSynthProcessor {
+    if (this.slot) return this.slot.take(this.bank(), sampleRate);
     const synth = new SpessaSynthProcessor(sampleRate, { effectsEnabled: true, eventsEnabled: true });
     synth.soundBankManager.addSoundBank(this.bank(), 'main');
+    return synth;
+  }
+
+  private start(midi: BasicMIDI, synth: SpessaSynthProcessor): void {
     const seq = new SpessaSynthSequencer(synth);
     seq.loopCount = 0;
     seq.skipToFirstNoteOn = true;
+    // No preloading: it built every voice of the song in one go (tens of milliseconds on the audio thread).
+    // Without it each voice is built at its first note, a few microseconds each, with the same sound.
+    seq.preload = false;
     seq.loadNewSongList([midi]);
     seq.pause();
     this.synth = synth;
     this.seq = seq;
-    this.midi = midi;
     this.loops = 0;
     this.notes = [];
-    this.buildTempoMap(midi);
-    this.buildLanes(midi);
     synth.onEventCall = (ev) => {
       if (ev.type !== 'noteOn') return;
       const lane = this.laneOf.get(ev.data.channel);
@@ -96,6 +230,9 @@ export class MidiEngine implements DeckEngine {
       this.lastNote[lane] = ev.data.midiNote;
     };
     seq.play();
+  }
+
+  private describe(midi: BasicMIDI): ModuleMeta {
     return {
       title: '',
       format: 'MIDI',

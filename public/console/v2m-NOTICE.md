@@ -14,6 +14,7 @@ Changes in this Modified Version (2026-12-08): `synth_core.cpp` gains one block 
 each channel's output peak (for the channel strips) and silences channels the player mutes. `v2mplayer.cpp` gets
 three fixes: a time signature with a zero or oversized denominator no longer divides by zero or loops forever,
 `Play(ms)` clears the sample delta at each step so a seek lands where asked, and the speech table stops at its 256
-slots. Playback itself is unchanged. The complete corresponding source, with the build script, the glue and the licence, is in
+slots. For beat matching, the time to the next event follows a tempo scale set by the player (`UpdateSampleDelta` in
+`v2mplayer.cpp`); pitch is not affected. Playback of a song at its own tempo is unchanged. The complete corresponding source, with the build script, the glue and the licence, is in
 [`v2m-source.tar.gz`](v2m-source.tar.gz). This build is not the Standard Version and is named "Chiptune DJ V2M
 decoder"; the Standard Version is available from the links above.

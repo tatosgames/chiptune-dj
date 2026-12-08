@@ -250,8 +250,12 @@ struct Arcade {
     unsigned mix_divisor = 1;
     uint64_t ticks = 0;
     uint64_t next_tick = 0;
-    uint64_t frame = 0;
+    // Position in output frames of the song at its own speed, in 1/65536: `step` is added per rendered frame.
+    // At the song's own speed step is 65536 and the position is the count of rendered frames.
+    uint64_t position = 0;
+    uint64_t step = 65536;
     uint64_t end_frame = 0;
+    uint64_t frame() const { return position >> 16; }
     std::array<OpM, 2> opm{};
     std::array<PcmChip, 2> multi{};
     std::array<PcmChip, 2> oki{};
@@ -322,7 +326,7 @@ struct Arcade {
         }
         mix_divisor = std::max(chips, 1u);
         cursor = first_command;
-        frame = 0;
+        position = 0;
         next_tick = 0;
         return chips > 0;
     }
@@ -387,7 +391,7 @@ struct Arcade {
     }
 
     void advance_commands() {
-        while (cursor < size && next_tick * rate <= frame * vgm_rate) {
+        while (cursor < size && next_tick * rate * 65536 <= position * vgm_rate) {
             const uint8_t *p = data + cursor;
             const Command cmd = command_at(p, size - cursor);
             cursor += cmd.size;
@@ -424,8 +428,8 @@ struct Arcade {
 
     int render(int count, int16_t *out) {
         if (count < 0) return -1;
-        const int frames = int(std::min(uint64_t(count), end_frame - frame));
-        for (int i = 0; i < frames; i++, frame++) {
+        int frames = 0;
+        for (int i = 0; i < count && frame() < end_frame; i++, frames++, position += step) {
             advance_commands();
             int64_t left = 0;
             int64_t right = 0;
@@ -462,12 +466,25 @@ int dj_render(Arcade *deck, int frames, int16_t *out) { return deck && out ? dec
 int dj_seek(Arcade *deck, int ms) {
     if (!deck || ms < 0 || ms > dj_duration(deck)) return 0;
     const uint64_t target = uint64_t(ms) * deck->rate / 1000;
-    if (target < deck->frame && !deck->reset()) return 0;
-    while (deck->frame < target) {
-        const int frames = int(std::min(target - deck->frame, uint64_t(192000)));
-        if (deck->render(frames, nullptr) != frames) return 0;
+    if (target < deck->frame() && !deck->reset()) return 0;
+    // Positions are in the song's own time: run there at its own speed.
+    const uint64_t step = deck->step;
+    deck->step = 65536;
+    deck->position = deck->frame() << 16;
+    int ok = 1;
+    while (ok && deck->frame() < target) {
+        const int frames = int(std::min(target - deck->frame(), uint64_t(192000)));
+        ok = deck->render(frames, nullptr) == frames;
     }
-    return 1;
+    deck->step = step;
+    return ok;
+}
+
+/* Speed for beatmatching: above one is slower. The chips keep their clocks, so pitch stays; only the pace at
+   which the logged register writes reach them changes. */
+void dj_tempo(Arcade *deck, double duration_multiplier) {
+    if (!deck || !(duration_multiplier >= 0.25 && duration_multiplier <= 4.0)) return;
+    deck->step = uint64_t(65536.0 / duration_multiplier + 0.5);
 }
 
 void dj_close(Arcade *deck) { delete deck; }

@@ -45,6 +45,30 @@ describe('SID (libsidplayfp)', () => {
     e.dispose();
   });
 
+  it('seeks by running the tune: the sound at a position is the sound of having played up to it', () => {
+    for (const rate of [48000, 96000]) {
+      const played = new ConsoleEngine(module, 'SID', '');
+      const jumped = new ConsoleEngine(module, 'SID', '');
+      expect(played.load(sid, rate).capabilities).toMatchObject({ seek: true, instantSeek: false });
+      jumped.load(sid, rate);
+      // 3 seconds, a whole number of render calls at both rates.
+      for (let i = 0; i < (3 * rate) / 128; i++) played.render(128);
+      jumped.setPosition(0, 5);
+      jumped.setPosition(0, 3); // backwards: starts over
+      for (let i = 0; i < 50; i++) {
+        const a = played.render(128), b = jumped.render(128);
+        expect(Array.from(b.left)).toEqual(Array.from(a.left));
+        expect(Array.from(b.right)).toEqual(Array.from(a.right));
+      }
+      // The start image puts the tune back at its first sample.
+      const fresh = new ConsoleEngine(module, 'SID', '');
+      fresh.load(sid, rate);
+      jumped.setPosition(0);
+      expect(Array.from(jumped.render(128).left)).toEqual(Array.from(fresh.render(128).left));
+      for (const e of [played, jumped, fresh]) e.dispose();
+    }
+  });
+
   it('reports a broken tune as an app error (C++ exceptions once left the decoder)', () => {
     const truncated = new ConsoleEngine(module, 'SID', '');
     expect(() => truncated.load(sid.slice(0, 0x7c), 48000)).toThrow(AppError);

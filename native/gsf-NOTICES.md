@@ -13,4 +13,6 @@ Run the following command at the root of the extracted source archive:
 WASI_SDK=/path/to/wasi-sdk-25 VIOGSF="$PWD/viogsf" PSFLIB="$PWD/psflib" ZLIB="$PWD/zlib" bash native/gsf-build.sh
 ```
 
+The adapter (`native/gsf_glue.cpp`, changed 2026-12-08) reads the emulator's sound state for the six channel strips (the four Game Boy channels and the two Direct Sound channels) and mutes a channel by taking it out of the emulator's enabled set; the emulator sources are unmodified apart from what `gsf-build.sh` patches.
+
 Run `node native/gsf-check.mjs` with Node.js 24 to verify GSF and MiniGSF playback from an original synthetic GBA pulse fixture.

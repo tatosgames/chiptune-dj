@@ -4,7 +4,9 @@
  */
 import type { TrackAnalysis } from './analysis';
 
-const KEY = 'chiptune-dj.audio-analysis';
+/** `.2`: track lengths now include the fade, and NSF and GBS files start with the song they name. */
+const KEY = 'chiptune-dj.audio-analysis.2';
+const OLD_KEYS = ['chiptune-dj.audio-analysis'];
 /** Oldest analyses are dropped past this many tracks (each is a few kilobytes). */
 const MAX = 150;
 
@@ -12,6 +14,7 @@ let analyses: Map<string, TrackAnalysis> | null = null;
 
 function load(): Map<string, TrackAnalysis> {
   try {
+    for (const key of OLD_KEYS) globalThis.localStorage?.removeItem(key);
     const raw = JSON.parse(globalThis.localStorage?.getItem(KEY) ?? '[]') as unknown;
     if (!Array.isArray(raw)) return new Map();
     return new Map(raw.filter((entry): entry is [string, TrackAnalysis] =>

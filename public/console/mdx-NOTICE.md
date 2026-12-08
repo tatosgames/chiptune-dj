@@ -15,5 +15,12 @@ Changes made by this build (2026-12-08): stdio file access is redirected to in-m
 and `mdxmml_ym2151.c` skips key-on for tracks the player mutes. Three safety fixes are applied by the build
 script: the samples per tick are computed in 64 bits (`mdxmini.c`; they overflowed at slow tempos and high sample
 rates), a track whose loop has no duration ends instead of never returning (`mdxmml_ym2151.c`), and a PDX entry
-that points past the file is refused before its declared size is allocated (`pdxfile.c`). The complete corresponding source, with the
-build script and glue, is in [`mdx-source.tar.gz`](mdx-source.tar.gz).
+that points past the file is refused before its declared size is allocated (`pdxfile.c`).
+
+Further changes by the build script for the DJ decks (same date; a song at its own tempo sounds exactly as
+before): the samples per sequencer tick follow a tempo scale set by the player (`mdxmini.c`), so a deck can be
+beat matched without changing pitch; the length scan also leaves the song length in milliseconds
+(`mdxmml_ym2151.c`; the player only returned whole seconds); and a decoded PDX bank can be kept when a song is
+closed and handed to the next open (`mdxmini.c`), so a backward seek no longer decodes the bank again.
+
+The complete corresponding source, with the build script and glue, is in [`mdx-source.tar.gz`](mdx-source.tar.gz).

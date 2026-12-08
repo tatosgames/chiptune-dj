@@ -55,6 +55,14 @@ export interface DeckEngine {
   analyze?(): import('../dj/analysis').TrackAnalysis;
   /** Back to the start with fresh playback state (after the loudness meter rendered ahead). Not for console engines. */
   restart?(): void;
+  /**
+   * Takes over a track opened (or seeked) in a Web Worker (src/audio/engine-image.ts). The copy happens in steps:
+   * call stepAdoption until it returns true. `keep` holds on to the mutes and tempo set on this engine (a seek).
+   * `sampleRate` is the deck's, for engines whose image does not carry it (MIDI).
+   */
+  adopt?(image: import('./engine-image').EngineImage, keep?: boolean, sampleRate?: number): void;
+  stepAdoption?(maxBytes: number): boolean;
+  readonly adopting?: boolean;
   dispose?(): void;
   /**
    * true: quantized jumps are applied on the last tick before the boundary (libxmp finishes the tick, so the

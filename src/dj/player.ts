@@ -89,8 +89,8 @@ export interface PlayerView {
 const SETTLE_STEPS = 24;
 /** Shortest overlapping transition: one bar left the blend sounding like a splice when an intro was very short. */
 const MIN_MIX_BARS = 2;
-/** Longest opening a rendering decoder skips while another deck plays (about 3 ms of work on a desktop for an SPC). */
-const MAX_RENDERED_SKIP_MS = 2000;
+/** A silent opening shorter than this is not worth a jump through the worker. */
+const MIN_CUED_INTRO_MS = 250;
 /** Longest crossfade from measured console intros and outros. */
 const MAX_TIME_MIX_SECONDS = 30;
 const BEATS_PER_BAR = 4;
@@ -509,8 +509,23 @@ export class Player {
       rememberAudioAnalysis(key, analysis);
       if (this.deckTrack[deck] !== key || this.mixer.meta[deck] !== meta) return;
       meta.analysis = analysis;
+      this.cueIntro(deck);
       this.changed();
     });
+  }
+
+  /**
+   * Moves the waiting deck past a silent opening ahead of the mix, for decoders that cannot jump at once: the jump
+   * runs in a Web Worker and may take a while. Decoders that jump for free do it when the mix starts (startMix).
+   */
+  private cueIntro(deck: DeckId) {
+    const meta = this.mixer.meta[deck];
+    const capabilities = capabilitiesOf(meta);
+    const intro = meta?.analysis?.intro.start;
+    const step = intro ? meta?.analysis?.steps[intro.step] : undefined;
+    if (deck !== this.idle || this.mix || this.mixer.state[deck].playing || capabilities.instantSeek || !capabilities.seek ||
+      !intro || !step || intro.ms < MIN_CUED_INTRO_MS) return;
+    this.mixer.send({ type: 'jump', deck, order: step.order, row: intro.row, quantize: 'now' });
   }
 
   /** Sets a deck's volume matching gain: 1 when off or not measured yet. */
@@ -556,6 +571,7 @@ export class Player {
       if (token !== this.nextLoadToken) return;
       this.mixer.setDeckGain(deck, 0);
       this.nextReady = true;
+      this.cueIntro(deck);
     } catch (err) {
       if (token !== this.nextLoadToken) return;
       const info = reportError(err, 'player.preloadNext', { track: track.name, source: track.source, ext: track.ext });
@@ -576,11 +592,11 @@ export class Player {
     if (kind === 'swap') this.setAllMuted(to, true);
     const intro = this.mixer.meta[to]?.analysis?.intro.start;
     const introStep = intro ? this.mixer.meta[to]?.analysis?.steps[intro.step] : undefined;
-    // Skip a silent opening: the incoming deck starts on the beat of its first note. A decoder that renders its way
-    // to a position would stall the live deck meanwhile, so it only skips a short opening, or none when it cannot seek.
-    const incoming = capabilitiesOf(this.mixer.meta[to]);
-    const canSkip = incoming.instantSeek || (incoming.seek && !!intro && intro.ms <= MAX_RENDERED_SKIP_MS);
-    if (canSkip && intro && introStep && intro.ms > 0) this.mixer.send({ type: 'jump', deck: to, order: introStep.order, row: intro.row, quantize: 'now' });
+    // Skip a silent opening: the incoming deck starts on the beat of its first note. Decoders that cannot jump at
+    // once were moved there when the deck was prepared (cueIntro).
+    if (capabilitiesOf(this.mixer.meta[to]).instantSeek && intro && introStep && intro.ms > 0) {
+      this.mixer.send({ type: 'jump', deck: to, order: introStep.order, row: intro.row, quantize: 'now' });
+    }
     this.mixer.send({ type: 'tempo', deck: to, factor: match.factor });
     if (onGrid(this.mixer.meta[from])) {
       // The live deck's rows give the boundary (an incoming console deck starts on it too).

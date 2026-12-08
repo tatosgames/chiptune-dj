@@ -48,6 +48,11 @@ for before, after in [
     ("        cursmpl += m_state.smpldelta;\n        Tick();\n",
      "        cursmpl += m_state.smpldelta;\n        m_state.smpldelta = 0;\n        Tick();\n"),
     ("        for (uint32_t i = 0; i < n; i++)\n", "        for (uint32_t i = 0; i < n && i < 256; i++)\n"),
+    # For beatmatching: the time to the next event follows v2_tick_scale (65536 is the song's own tempo, unchanged).
+    ("        uint64_t t = ((nexttime - time) * (uint64_t) usecs) / td2;\n",
+     "        uint64_t t = ((nexttime - time) * (uint64_t) usecs) / td2;\n"
+     "        if (v2_tick_scale != 65536) t = (uint64_t)(((unsigned __int128)t * v2_tick_scale) >> 16);\n"),
+    ("namespace\n{\n    void UpdateSampleDelta", "extern unsigned int v2_tick_scale;\nnamespace\n{\n    void UpdateSampleDelta"),
 ]:
     if source.count(before) != 1:
         raise SystemExit("Unexpected webV2M revision (v2mplayer.cpp)")

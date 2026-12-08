@@ -9,7 +9,10 @@ import type { TransitionKind } from '../dj/transitions';
 import { AppError, toErrorInfo } from '../errors';
 import type { TrackAnalysis } from '../dj/analysis';
 import { readTags, songTitle, type TrackTags } from '../formats/tags';
-import type { AnalysisRequest, AnalysisResponse } from './console-analysis';
+import { SEGMENT_SECONDS } from './console-engine';
+import type { Opened, OpenRequest } from './engine-open';
+import type { WorkerRequest, WorkerResponse } from './engine-worker';
+import { isMidi } from '../formats/registry';
 import { reportError } from '../error-center';
 
 type Listener = (ev: MixerEvent) => void;
@@ -55,6 +58,65 @@ function getConsoleModule(decoder: ConsoleEngineId): Promise<WebAssembly.Module>
   });
   consoleModules.set(decoder, pending);
   return pending;
+}
+
+/** A console track as loaded on a deck. */
+interface ConsoleSource {
+  /** The load it belongs to. */
+  id: number;
+  module: WebAssembly.Module;
+  format: string;
+  data: ArrayBuffer;
+  companions?: Record<string, ArrayBuffer>;
+  subsong?: number;
+}
+
+type WorkerJob = WorkerRequest extends infer R ? (R extends { id: number } ? Omit<R, 'id'> : never) : never;
+
+/** One engine Web Worker (src/audio/engine-worker.ts), started on first use; requests run one after another. */
+class EngineWorker {
+  static get available(): boolean { return typeof Worker !== 'undefined'; }
+  private worker: Worker | null = null;
+  private seq = 0;
+  private queue: Promise<unknown> = Promise.resolve();
+  private readonly pending = new Map<number, { resolve: (r: WorkerResponse) => void; reject: (e: unknown) => void }>();
+
+  run(job: WorkerJob, transfer: Transferable[] = []): Promise<WorkerResponse> {
+    const next = this.queue.then(() => new Promise<WorkerResponse>((resolve, reject) => {
+      const worker = this.worker ??= this.start();
+      const id = ++this.seq;
+      this.pending.set(id, { resolve, reject });
+      worker.postMessage({ ...job, id }, transfer);
+    }));
+    this.queue = next.catch(() => undefined);
+    return next;
+  }
+
+  /** Stops the request in progress, if any: it fails, and the next one gets a new worker. */
+  cancel(): void {
+    if (!this.pending.size) return;
+    this.worker?.terminate();
+    this.worker = null;
+    for (const { reject } of this.pending.values()) reject(new AppError('ENGINE_INIT_FAILED', 'This request was replaced by a newer one'));
+    this.pending.clear();
+  }
+
+  private start(): Worker {
+    const worker = new Worker(new URL('./engine-worker.ts', import.meta.url), { type: 'module' });
+    worker.onmessage = (ev: MessageEvent<WorkerResponse>) => {
+      this.pending.get(ev.data.id)?.resolve(ev.data);
+      this.pending.delete(ev.data.id);
+    };
+    // The worker died (out of memory, a script error): fail what waits and start a new one next time.
+    worker.onerror = (ev) => {
+      ev.preventDefault?.();
+      for (const { reject } of this.pending.values()) reject(new AppError('ENGINE_INIT_FAILED', 'The audio engine worker stopped', { details: { message: ev.message } }));
+      this.pending.clear();
+      worker.terminate();
+      if (this.worker === worker) this.worker = null;
+    };
+    return worker;
+  }
 }
 
 function cloneCompanions(companions: Record<string, ArrayBuffer>): Record<string, ArrayBuffer> {
@@ -134,6 +196,7 @@ export class Mixer {
       WebAssembly.compileStreaming(fetch(`${import.meta.env.BASE_URL}xmp.wasm`)),
       this.ctx.audioWorklet.addModule(workletUrl),
     ]);
+    this.xmpModule = wasm;
     this.node = new AudioWorkletNode(this.ctx, 'dj-mixer', {
       numberOfInputs: 0,
       numberOfOutputs: 2,
@@ -212,64 +275,93 @@ export class Mixer {
 
   send(cmd: MixerCommand): void {
     if (!this.node) throw new Error('Mixer not initialised');
-    if (cmd.type === 'unload') this.latestLoad[cmd.deck] = ++this.loadSeq;
-    this.node.port.postMessage(cmd, cmd.type === 'load' ? [cmd.data] : []);
+    if (cmd.type === 'unload') {
+      this.latestLoad[cmd.deck] = ++this.loadSeq;
+      this.dropSource(cmd.deck);
+    }
+    if (cmd.type === 'jump') {
+      const source = this.sources[cmd.deck];
+      const capabilities = this.meta[cmd.deck]?.capabilities;
+      if (source && capabilities && !capabilities.grid && !capabilities.instantSeek) {
+        const ms = Math.min((this.meta[cmd.deck]?.durationMs ?? 1) - 1, (cmd.order * SEGMENT_SECONDS + (cmd.row ?? 0)) * 1000);
+        if (capabilities.seek || ms <= 0) void this.seekInWorker(cmd.deck, source, Math.max(0, ms));
+        return;
+      }
+    }
+    const transfer = cmd.type === 'load' ? [cmd.data, ...(cmd.opened ? [cmd.opened.image.memory] : [])] : [];
+    this.node.port.postMessage(cmd, transfer);
   }
 
-  private analysisWorker: Worker | null = null;
-  private analysisSeq = 0;
-  private analysisQueue: Promise<unknown> = Promise.resolve();
-  private pendingAnalyses = new Map<number, (r: AnalysisResponse) => void>();
+  /** Loads, each deck's seeks, and console analyses have their own workers, so none waits for another. */
+  private readonly openWorker = new EngineWorker();
+  private readonly seekWorkers = [new EngineWorker(), new EngineWorker()] as const;
+  private readonly analysisWorker = new EngineWorker();
+  private xmpModule: WebAssembly.Module | null = null;
+  /** What each console deck plays, to open it again at another position (a seek). */
+  private sources: [ConsoleSource | null, ConsoleSource | null] = [null, null];
+  private seekSeq: [number, number] = [0, 0];
   /** Tags of loads in flight, applied to their meta when the worklet reports them loaded. */
   private pendingTags = new Map<number, TrackTags>();
 
   /**
    * Measures a track whose engine gives only audio (console decoders): beat grid, intro, outro and key, rendered in a
-   * Web Worker (src/audio/audio-analysis-worker.ts) so neither the page nor the audio stutters. Undefined for tracks
+   * Web Worker (src/audio/engine-worker.ts) so neither the page nor the audio stutters. Undefined for tracks
    * with their own note analysis, and when the measurement fails (the Auto DJ then keeps its fixed rules).
    */
-  analyzeAudio(data: ArrayBuffer, ext?: string, companions?: Record<string, ArrayBuffer>, subsong?: number): Promise<TrackAnalysis | undefined> {
-    const run = async (): Promise<TrackAnalysis | undefined> => {
+  async analyzeAudio(data: ArrayBuffer, ext?: string, companions?: Record<string, ArrayBuffer>, subsong?: number): Promise<TrackAnalysis | undefined> {
+    try {
       const format = consoleFormat(new Uint8Array(data), ext);
-      if (!format || typeof Worker === 'undefined') return undefined;
+      if (!format || !EngineWorker.available) return undefined;
       const vgm = format === 'VGZ' ? await expandVgz(data) : null;
       const decoder = consoleDecoder(format, vgm ?? new Uint8Array(data));
       if (!decoder) return undefined;
       const module = await getConsoleModule(decoder);
-      const worker = this.analysisWorker ??= this.startAnalysisWorker();
-      const id = ++this.analysisSeq;
       const bytes = vgm ? vgm.buffer : data.slice(0);
-      const request: AnalysisRequest = { id, module, format, data: bytes, companions: companions && cloneCompanions(companions), subsong };
-      const response = await new Promise<AnalysisResponse>((resolve) => {
-        this.pendingAnalyses.set(id, resolve);
-        worker.postMessage(request, [bytes]);
-      });
-      if (response.error) {
-        reportError(new AppError(response.error.code, response.error.message, { details: response.error.details }), 'mixer.analyzeAudio');
-      }
+      const response = await this.analysisWorker.run(
+        { kind: 'analyze', module, format, data: bytes, companions: companions && cloneCompanions(companions), subsong }, [bytes]);
+      if (response.error) reportError(AppError.fromInfo(response.error), 'mixer.analyzeAudio');
       return response.analysis;
-    };
-    const next = this.analysisQueue.then(run, run);
-    this.analysisQueue = next.catch(() => undefined);
-    return next.catch((err) => {
+    } catch (err) {
       reportError(err, 'mixer.analyzeAudio', { ext });
       return undefined;
-    });
+    }
   }
 
-  private startAnalysisWorker(): Worker {
-    const worker = new Worker(new URL('./audio-analysis-worker.ts', import.meta.url), { type: 'module' });
-    worker.onmessage = (ev: MessageEvent<AnalysisResponse>) => {
-      this.pendingAnalyses.get(ev.data.id)?.(ev.data);
-      this.pendingAnalyses.delete(ev.data.id);
-    };
-    return worker;
+  /**
+   * Jumps a console deck whose decoder has to emulate its way to the target: a worker opens the track again at
+   * that position and the deck takes over its memory, so the audio thread never waits for the emulation. The deck
+   * keeps playing where it is until the image arrives. A newer jump or load stops the one being worked out (a far
+   * jump in an N64 or Mega Drive song takes seconds).
+   */
+  private async seekInWorker(deck: DeckId, source: ConsoleSource, ms: number): Promise<void> {
+    const seq = ++this.seekSeq[deck];
+    const worker = this.seekWorkers[deck];
+    worker.cancel();
+    try {
+      const data = source.data.slice(0);
+      const response = await worker.run({
+        kind: 'open', engine: 'console', module: source.module, format: source.format, data,
+        companions: source.companions && cloneCompanions(source.companions), subsong: source.subsong,
+        rate: this.ctx.sampleRate, seekMs: ms,
+      }, [data]);
+      if (seq !== this.seekSeq[deck] || this.sources[deck] !== source) return;
+      if (response.error || !response.opened) throw response.error ? AppError.fromInfo(response.error) : new Error('No image');
+      const image = response.opened.image;
+      this.node?.port.postMessage({ type: 'adopt', deck, id: source.id, image } satisfies MixerCommand, [image.memory]);
+    } catch (err) {
+      if (seq === this.seekSeq[deck]) reportError(err, 'mixer.seek', { format: source.format, ms });
+    }
   }
 
-  /** Loads bytes and optional console companion files on a deck. */
+  /**
+   * Loads bytes and optional console companion files on a deck. Console tracks and tracker modules are opened in a
+   * Web Worker and handed to the deck as a memory image; a MIDI file is parsed and analysed there. The audio thread
+   * is left with a copy, in steps, instead of the decoding.
+   */
   async load(deck: DeckId, data: ArrayBuffer, name?: string, options: TrackLoadOptions = {}): Promise<ModuleMeta> {
     const id = ++this.loadSeq;
     this.latestLoad[deck] = id;
+    this.dropSource(deck);
     if (tooLargeToPlay(new Uint8Array(data), detectFormat(new Uint8Array(data), options.ext))) {
       throw new AppError('UNSUPPORTED_FORMAT', 'This file is too large to play here', { details: { bytes: data.byteLength } });
     }
@@ -280,19 +372,57 @@ export class Mixer {
     const decoder = format && consoleDecoder(format, vgm ?? new Uint8Array(data));
     if (format && !decoder) throw new AppError('UNSUPPORTED_FORMAT', 'This VGM uses a chip combination the app cannot decode');
     const consoleTrack = format && decoder ? { module: await getConsoleModule(decoder), format } : undefined;
-    if (this.latestLoad[deck] !== id) throw new AppError('ENGINE_INIT_FAILED', 'This load was replaced by a newer request');
-    // Titles, artist and game written in console files (read before the bytes move to the worklet).
+    // Titles, artist and game written in console files.
     const tags = consoleTrack ? readTags(vgm ?? new Uint8Array(data)) : undefined;
+    const bytes = vgm?.buffer ?? data;
+    let opened: Opened | undefined;
+    if (EngineWorker.available) {
+      const copy = bytes.slice(0);
+      if (consoleTrack) {
+        const source: ConsoleSource = {
+          id, ...consoleTrack, data: bytes.slice(0), companions: options.companions && cloneCompanions(options.companions), subsong: options.subsong,
+        };
+        opened = await this.open({
+          engine: 'console', ...consoleTrack, data: copy, companions: options.companions && cloneCompanions(options.companions),
+          subsong: options.subsong, rate: this.ctx.sampleRate,
+        });
+        if (this.latestLoad[deck] === id) this.sources[deck] = source;
+      } else if (isMidi(new Uint8Array(bytes))) {
+        opened = await this.open({ engine: 'midi', data: copy, rate: this.ctx.sampleRate });
+      } else if (this.xmpModule) {
+        opened = await this.open({ engine: 'tracker', module: this.xmpModule, data: copy, rate: this.ctx.sampleRate });
+      }
+    }
+    if (this.latestLoad[deck] !== id) throw new AppError('ENGINE_INIT_FAILED', 'This load was replaced by a newer request');
     if (tags) this.pendingTags.set(id, tags);
     return new Promise((resolve, reject) => {
       this.pendingLoads.set(id, { resolve, reject });
       try {
-        this.send({ type: 'load', deck, id, data: vgm?.buffer ?? data.slice(0), name, companions: options.companions, console: consoleTrack, measure: options.measure, subsong: options.subsong });
+        this.send({
+          type: 'load', deck, id, data: opened ? new ArrayBuffer(0) : bytes.slice(0), name, console: consoleTrack, measure: options.measure,
+          subsong: options.subsong, opened, companions: opened ? undefined : options.companions,
+        });
       } catch (error) {
         this.pendingLoads.delete(id);
         reject(error);
       }
     });
+  }
+
+  /** Forgets what a deck played, and stops a jump still being worked out for it. */
+  private dropSource(deck: DeckId): void {
+    if (!this.sources[deck]) return;
+    this.sources[deck] = null;
+    this.seekSeq[deck]++;
+    this.seekWorkers[deck].cancel();
+  }
+
+  private async open(request: OpenRequest): Promise<Opened> {
+    const response = await this.openWorker.run({ kind: 'open', ...request }, [request.data]);
+    if (response.error || !response.opened) {
+      throw response.error ? AppError.fromInfo(response.error) : new AppError('ENGINE_INIT_FAILED', 'The track could not be opened');
+    }
+    return response.opened;
   }
 
   /** Volume matching for the track on a deck: set at once on a silent deck, or glided over `seconds` while it plays. */

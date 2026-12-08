@@ -48,7 +48,7 @@ for source in "$tmp/psflib.c" "$ZLIB"/{adler32,crc32,inffast,inflate,inftrees,un
   objects+=("$object")
 done
 exports=()
-for symbol in malloc free dj_file dj_clear_files dj_open dj_render dj_duration dj_close dj_seek; do
+for symbol in malloc free dj_file dj_clear_files dj_open dj_render dj_duration dj_close dj_seek dj_voices dj_voice_name dj_mute dj_meters; do
   exports+=("-Wl,--export=$symbol")
 done
 mkdir -p "$HERE/../public/console"

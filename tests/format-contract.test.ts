@@ -15,6 +15,7 @@ import {
   FORMATS, ONLINE_AUDIO_EXTENSIONS, ONLINE_COMPANION_EXTENSIONS, detectFormat, isCompanionExtension, namesCompanions,
   playableExtension, tooLargeToPlay, validDownload,
 } from '../src/formats/registry';
+import { writeTestGsf } from './fixtures/gsf';
 import { writeTestMdx } from './fixtures/mdx';
 import { threeSongs } from './fixtures/sid';
 import { writeTestMus } from './fixtures/mus';
@@ -26,7 +27,7 @@ const catalog = JSON.parse(readFileSync(new URL('song/catalog.json', publicDir),
   { tracks: { file?: string; dependencies?: string[] }[] };
 const songPath = (file: string) => `song/${file.split('/').map(encodeURIComponent).join('/')}`;
 
-interface Sample { format: string; bytes: Uint8Array; companions?: Record<string, ArrayBuffer> }
+interface Sample { name?: string; format: string; bytes: Uint8Array; companions?: Record<string, ArrayBuffer> }
 
 /** One sample per format: the first bundled catalog track of that extension, plus fixtures. */
 function samples(): Sample[] {
@@ -36,17 +37,22 @@ function samples(): Sample[] {
     const ext = track.file.split('.').at(-1)!.toUpperCase();
     const bytes = read(songPath(track.file));
     const spec = detectFormat(bytes, ext);
-    if (!spec || found.has(spec.id)) continue;
+    if (!spec) continue;
+    // Arcade VGMs play in their own decoder.
+    const arcade = spec.id === 'VGZ' && consoleDecoder('VGZ', new Uint8Array(gunzipSync(bytes))) === 'arcade';
+    const name = arcade ? 'VGZ (arcade)' : spec.id;
+    if (found.has(name)) continue;
     const companions = Object.fromEntries((track.dependencies ?? []).map((file) =>
       [file.split('/').at(-1)!, read(songPath(file)).slice().buffer]));
-    found.set(spec.id, { format: spec.id, bytes, companions });
+    found.set(name, { name, format: spec.id, bytes, companions });
   }
   const { mdx, pdx } = writeTestMdx();
   found.set('MDX', { format: 'MDX', bytes: mdx, companions: { 'TEST.PDX': pdx.slice().buffer } });
   found.set('SID', { format: 'SID', bytes: threeSongs() });
+  found.set('GSF', { format: 'GSF', bytes: writeTestGsf() });
   found.set('MUS', { format: 'MUS', bytes: writeTestMus() });
   found.set('V2M', { format: 'V2M', bytes: new Uint8Array(readFileSync(new URL('./fixtures/test.v2m', import.meta.url))) });
-  return [...found.values()];
+  return [...found.values()].map((sample) => ({ name: sample.format, ...sample }));
 }
 
 const xmpModule = new WebAssembly.Module(read('xmp.wasm'));
@@ -146,7 +152,7 @@ describe('format registry', () => {
   });
 });
 
-describe.each(samples())('$format', (sample) => {
+describe.each(samples())('$name', (sample) => {
   it('is detected and accepted as a download', () => {
     const ext = FORMATS.find((f) => f.id === sample.format)!.extensions[0];
     expect(detectFormat(sample.bytes, ext)?.id).toBe(sample.format);
@@ -161,11 +167,8 @@ describe.each(samples())('$format', (sample) => {
       expect(caps).toEqual(engine.capabilities);
       const spec = FORMATS.find((f) => f.id === sample.format)!;
       expect(caps.grid).toBe(spec.family !== 'console');
-      // Seeking: free for sequence-only decoders, rendered for most consoles, off where emulation is heavy.
-      if (spec.family === 'console') {
-        expect(caps.instantSeek).toBe(spec.seek === 'instant');
-        if (spec.seek === 'slow') expect(caps.seek).toBe(false);
-      }
+      // Seeking is free for sequence-only decoders; the others jump through a Web Worker.
+      if (spec.family === 'console') expect(caps.instantSeek).toBe(spec.seek === 'instant');
       // render() runs on the audio thread: the same result object every call, no garbage.
       expect(engine.render(128)).toBe(engine.render(128));
 
@@ -196,6 +199,31 @@ describe.each(samples())('$format', (sample) => {
         engine.setTempoRelative(1);
         // Twice the duration per beat: about one second of song in two seconds of audio.
         expect(slow).toBeLessThan(1500);
+        // And the music itself follows: the notes of three seconds take six, at the same pitches.
+        if (spec.family === 'console' && caps.meters) {
+          // When each combination of sounding notes is first heard, in seconds of audio.
+          const firstHeard = (seconds: number) => {
+            const seen = new Map<string, number>();
+            let blocks = 0;
+            rms(engine, seconds, () => {
+              const now = engine.info().channel.map((c) => (c.volume > 0 ? (c.note >= 0 ? c.note : 'on') : 'off')).join(',');
+              if (!seen.has(now)) seen.set(now, (blocks * 128) / 48000);
+              blocks++;
+            });
+            return seen;
+          };
+          engine.setPosition(0, 0);
+          const own = firstHeard(3);
+          for (const factor of [2, 0.5]) {
+            engine.setPosition(0, 0);
+            engine.setTempoRelative(factor);
+            const other = firstHeard(3 * factor);
+            const ratios = [...own].filter(([chord, at]) => at > 0.5 && other.has(chord)).map(([chord, at]) => other.get(chord)! / at)
+              .sort((x, y) => x - y);
+            if (ratios.length >= 3) expect(ratios[ratios.length >> 1] / factor).toBeCloseTo(1, 1);
+          }
+          engine.setTempoRelative(1);
+        }
       }
     } finally {
       engine.dispose?.();

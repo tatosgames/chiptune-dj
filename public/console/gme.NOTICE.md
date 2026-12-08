@@ -10,7 +10,9 @@ SPC resampler is refilled 256 samples at a time instead of a twentieth of a
 second (same output, no long single call). Every modified file starts with a
 notice line, and `native/gme-voice-meter.patch` holds the complete change
 against the revision above. The wrapper turns the library's silence detection
-off and ends a silent song itself.
+off and ends a silent song itself. It also plays the fade a file states after
+its length (eight seconds for a song with no stated length), starts NSF and GBS
+files with the song their header names, and seeks at the song's own tempo.
 
 Game Music Emu is licensed under GNU Lesser General Public License version 2.1.
 The complete license is in `gme.LICENSE.txt`. `gme-source.tar.gz` contains the
