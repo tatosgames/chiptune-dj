@@ -145,10 +145,10 @@ function setPressed(element: HTMLButtonElement, value: boolean) {
 }
 
 function tempoLabel(track: CollectionTrack): string {
-  if (!track.bpm) return 'BPM unknown';
+  if (!track.bpm) return '';
   const min = bpmNumber.format(track.bpm.min);
   const max = bpmNumber.format(track.bpm.max);
-  return `${track.estimated ? '≈ ' : ''}${min === max ? min : `${min}–${max}`} BPM`;
+  return `${track.estimated ? '≈ ' : ''}${min === max ? min : `${min}-${max}`} BPM`;
 }
 
 function httpsLink(value?: string): URL | undefined {
@@ -779,7 +779,8 @@ export class LibraryView {
     metadata.append(el('span', 'library-track-platform', track.platform ?? track.ext));
     if (track.game && track.game !== track.name) metadata.append(el('span', 'library-track-game', track.game));
     if (track.ext && track.platform) metadata.append(el('span', 'library-track-format', track.ext));
-    metadata.append(el('span', 'library-track-bpm', tempoLabel(track)));
+    const tempo = tempoLabel(track);
+    if (tempo) metadata.append(el('span', 'library-track-bpm', tempo));
     if (track.key !== undefined) metadata.append(this.keyChip(track.key));
     const publicPage = httpsLink(track.page);
     if (publicPage) {

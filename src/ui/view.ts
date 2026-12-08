@@ -30,7 +30,7 @@ function noteName(note: number): string {
 function bpmLabel(min: number, max = min): string {
   const first = String(Math.round(min * 10) / 10);
   const last = String(Math.round(max * 10) / 10);
-  return first === last ? `${first} BPM` : `${first}–${last} BPM`;
+  return first === last ? `${first} BPM` : `${first}-${last} BPM`;
 }
 
 function el<K extends keyof HTMLElementTagNameMap>(tag: K, cls?: string, text?: string): HTMLElementTagNameMap[K] {

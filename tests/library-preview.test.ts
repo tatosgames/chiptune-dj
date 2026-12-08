@@ -29,14 +29,33 @@ function setup() {
   };
   const main = { suspendForPreview: vi.fn(async () => {}), resumeFromPreview: vi.fn(async () => {}) };
   const onError = vi.fn();
+  const onMeasured = vi.fn();
   return {
-    preview: new LibraryPreview(main, vi.fn(), onError, () => mixer),
-    mixer, main, onError,
+    preview: new LibraryPreview(main, vi.fn(), onError, () => mixer, onMeasured),
+    mixer, main, onError, onMeasured,
     emit: (event: MixerEvent) => listener?.(event),
   };
 }
 
 describe('isolated library preview', () => {
+  it('reports the tempo of a previewed tracker from its first state, and measures a console track', async () => {
+    const { preview, mixer, main, onMeasured, emit } = setup();
+    await preview.play(track('mod'));
+    const info = { pos: 0, pattern: 0, row: 0, numRows: 64, speed: 6, bpm: 125, timeMs: 0, totalMs: 2000, loopCount: 0, channels: 4,
+      length: 1, restart: 0, frame: 0, channel: [] };
+    emit({ type: 'state', deck: 0, state: { playing: true, loaded: true, info, tempoFactor: 1, loopPattern: false, loopOrder: -1 } });
+    expect(onMeasured).toHaveBeenCalledWith('mod', { bpm: 125, key: undefined });
+
+    const beat = { bpm: 138.8, periodMs: 432, firstMs: 0, downbeatMs: 0, confidence: 0.5 };
+    const analyzeAudio = vi.fn(async () => ({ beat, key: { key: 3, confidence: 1 } }) as never);
+    Object.assign(main, { analyzeAudio });
+    mixer.load.mockResolvedValueOnce({ ...meta, format: 'SPC', capabilities: { ...GRID_CAPABILITIES, grid: false } });
+    await preview.play(track('spc'));
+    await vi.waitFor(() => expect(onMeasured).toHaveBeenCalledWith('spc', { bpm: 138.8, key: 3 }));
+    expect(analyzeAudio).toHaveBeenCalledOnce();
+  });
+
+
   it('unlocks on tap and resumes the main context after the preview has stopped', async () => {
     const { preview, mixer, main } = setup();
     const playing = preview.play(track('a'));

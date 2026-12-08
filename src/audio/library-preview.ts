@@ -1,4 +1,8 @@
 import type { Track } from '../dj/player';
+import { audioAnalysis, rememberAudioAnalysis } from '../dj/analysis-cache';
+import { deckBpm } from '../dj/tempo';
+import { onGrid } from './deck-engine';
+import type { ModuleMeta } from './xmp-engine';
 import { AppError } from '../errors';
 import { Mixer } from './mixer';
 
@@ -22,11 +26,16 @@ export class LibraryPreview {
   private stopping: Promise<void> | null = null;
 
   constructor(
-    private main: Pick<Mixer, 'suspendForPreview' | 'resumeFromPreview'>,
+    private main: Pick<Mixer, 'suspendForPreview' | 'resumeFromPreview'> & Partial<Pick<Mixer, 'analyzeAudio'>>,
     private onChange: () => void,
     private onError: (error: unknown) => void,
     private createMixer: () => PreviewMixer = () => new Mixer(),
+    /** A previewed track's tempo and key, once known: from its notes, or measured from its audio (console formats). */
+    private onMeasured: (id: string, found: { bpm?: number; key?: number }) => void = () => {},
   ) {}
+
+  /** The previewed track whose tempo is still to be read from its first state report (trackers and MIDI). */
+  private pendingTempo: { id: string; meta: ModuleMeta } | null = null;
 
   async play(track: Track): Promise<void> {
     const revision = ++this.revision;
@@ -45,14 +54,33 @@ export class LibraryPreview {
         track.getData(), track.getCompanions?.(), mainPaused, previewUnlocked, engine.ready,
       ]);
       if (revision !== this.revision) return;
-      await engine.mixer.load(0, data, track.name, { ext: track.ext, companions });
+      const meta = await engine.mixer.load(0, data, track.name, { ext: track.ext, companions });
       if (revision !== this.revision) return;
       engine.mixer.send({ type: 'play', deck: 0 });
+      this.measure(track, meta, data, companions);
       this.loading = false;
       this.onChange();
     } catch (error) {
       if (revision === this.revision) await this.fail(error);
     }
+  }
+
+  /**
+   * Reports the tempo and key of a previewed track: trackers and MIDI give them on loading and in their first state
+   * report; console tracks are measured from their audio in the background (the analysis is kept for the decks).
+   */
+  private measure(track: Track, meta: ModuleMeta, data: ArrayBuffer, companions?: Record<string, ArrayBuffer>): void {
+    if (onGrid(meta)) {
+      this.pendingTempo = { id: track.id, meta };
+      return;
+    }
+    const known = audioAnalysis(track.id);
+    const measured = known ? Promise.resolve(known) : this.main.analyzeAudio?.(data, track.ext, companions);
+    void measured?.then((analysis) => {
+      if (!analysis) return;
+      if (!known) rememberAudioAnalysis(track.id, analysis);
+      this.onMeasured(track.id, { bpm: analysis.beat && Math.round(analysis.beat.bpm * 10) / 10, key: analysis.key?.key });
+    });
   }
 
   stop(): Promise<void> {
@@ -79,6 +107,12 @@ export class LibraryPreview {
     mixer.on((event) => {
       if (this.engine !== engine || this.id === null) return;
       if (event.type === 'ended' && event.deck === 0 && !this.loading) void this.stop();
+      const pending = this.pendingTempo;
+      if (event.type === 'state' && event.deck === 0 && pending?.id === this.id && event.state.info) {
+        this.pendingTempo = null;
+        const bpm = deckBpm(pending.meta, event.state.info, 1);
+        this.onMeasured(pending.id, { bpm: bpm > 0 ? Math.round(bpm * 10) / 10 : undefined, key: pending.meta.analysis?.key?.key });
+      }
       if (event.type === 'error' && event.id === undefined && event.error.code === 'AUDIO_PROCESSOR_CRASHED') {
         void this.fail(AppError.fromInfo(event.error), true);
       }

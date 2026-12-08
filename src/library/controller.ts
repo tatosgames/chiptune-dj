@@ -44,7 +44,12 @@ export class LibraryController {
   constructor(
     private readonly library: Library, private readonly player: Player, private readonly mixer: Mixer,
   ) {
-    this.preview = new LibraryPreview(mixer, () => this.render(), (error) => this.showError(error, 'library.preview'));
+    this.preview = new LibraryPreview(mixer, () => this.render(), (error) => this.showError(error, 'library.preview'), undefined,
+      (id, { bpm, key }) => {
+        if (bpm) this.rememberBpm(id, bpm);
+        if (key !== undefined) this.rememberKey(key, id);
+        this.render();
+      });
     this.screen = new LibraryView({
       onClose: () => this.didClose(),
       onLike: (track) => this.toggleLike(track),
@@ -181,26 +186,38 @@ export class LibraryController {
     const reference = bpm > 0 ? Math.round(bpm * 10) / 10 : null;
     const key = deck.loaded ? meta?.analysis?.key?.key ?? null : null;
     this.rememberKey(key);
-    const measured = deck.loaded ? meta?.analysis?.beat?.bpm : undefined;
-    if (measured) this.rememberBpm(Math.round(measured * 10) / 10);
+    // The track's own tempo (tempo factor 1) fills in its rows when the catalog had none.
+    const own = deck.loaded ? deckBpm(meta, deck.info, 1) : 0;
+    const id = this.player.track?.id;
+    if (own > 0 && id) this.rememberBpm(id, Math.round(own * 10) / 10);
     if (reference === this.referenceBpm && key === this.referenceKey) return false;
     this.referenceBpm = reference;
     this.referenceKey = key;
     return true;
   }
 
-  /** A tempo measured from a console track's audio fills in the library entry when the catalog had none. */
-  private rememberBpm(bpm: number): void {
-    const id = this.player.track?.id;
-    const entry = id ? this.local.get(id) : undefined;
-    if (!entry || entry.bpm || this.bpms[entry.id] === bpm) return;
-    this.bpms[entry.id] = bpm;
-    this.local.set(entry.id, { ...entry, bpm: { min: bpm, max: bpm }, estimated: true });
+  /**
+   * A tempo measured when a track plays or is previewed fills in its library, search and Browse rows when the
+   * catalog had none.
+   */
+  private rememberBpm(id: string, bpm: number): void {
+    if (this.bpms[id] !== undefined) return;
+    const entry = this.local.get(id);
+    if (entry?.bpm) return;
+    this.bpms[id] = bpm;
+    if (entry) this.local.set(id, { ...entry, bpm: { min: bpm, max: bpm }, estimated: true });
     try {
       localStorage.setItem(BPM_CACHE, JSON.stringify(this.bpms));
     } catch {
       // Storage full or unavailable: the tempo is only remembered for this session.
     }
+  }
+
+  /** A catalog row with the tempo and key measured when it was played or previewed. */
+  private withMeasured(track: CollectionTrack): CollectionTrack {
+    const bpm = track.bpm ? undefined : this.measuredBpm(track.id);
+    const key = track.key === undefined ? this.keys[track.id] : undefined;
+    return bpm || key !== undefined ? { ...track, ...(bpm ? { bpm, estimated: true } : {}), ...(key !== undefined ? { key } : {}) } : track;
   }
 
   private measuredBpm(id: string): { min: number; max: number } | undefined {
@@ -209,8 +226,7 @@ export class LibraryController {
   }
 
   /** Keys found when a track is played are kept, so local and imported files can be matched later too. */
-  private rememberKey(key: number | null): void {
-    const id = this.player.track?.id;
+  private rememberKey(key: number | null, id = this.player.track?.id): void {
     if (key === null || !id || this.keys[id] === key) return;
     this.keys[id] = key;
     const entry = this.local.get(id);
@@ -230,12 +246,12 @@ export class LibraryController {
         (saved.id.startsWith('chiptune:') && saved.page ? {
           ...saved, source: 'online', playable: this.online.available && ONLINE_AUDIO_EXTENSIONS.has(saved.ext.toUpperCase()),
         } : { ...saved, unavailable: true, playable: false })),
-      online: this.results.map((track) => this.local.get(track.id) ?? track),
+      online: this.results.map((track) => this.local.get(track.id) ?? this.withMeasured(track)),
       archive: this.archivePage && {
         ...this.archivePage,
         tracks: this.archivePage.tracks.map((track) => {
           const local = this.local.get(track.id);
-          return local ? { ...local, name: track.name, description: track.description } : track;
+          return local ? { ...local, name: track.name, description: track.description } : this.withMeasured(track);
         }),
       },
       archiveLoading: !!this.archiveRequest,

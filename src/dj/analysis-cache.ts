@@ -1,0 +1,39 @@
+/**
+ * Audio analyses of console tracks (src/dj/audio-analysis.ts) by track, kept across sessions: rendering a track to
+ * measure it takes from a second to half a minute. Shared by the decks and the library preview.
+ */
+import type { TrackAnalysis } from './analysis';
+
+const KEY = 'chiptune-dj.audio-analysis';
+/** Oldest analyses are dropped past this many tracks (each is a few kilobytes). */
+const MAX = 150;
+
+let analyses: Map<string, TrackAnalysis> | null = null;
+
+function load(): Map<string, TrackAnalysis> {
+  try {
+    const raw = JSON.parse(globalThis.localStorage?.getItem(KEY) ?? '[]') as unknown;
+    if (!Array.isArray(raw)) return new Map();
+    return new Map(raw.filter((entry): entry is [string, TrackAnalysis] =>
+      Array.isArray(entry) && typeof entry[0] === 'string' && !!entry[1] && Array.isArray(entry[1].steps) && !!entry[1].intro && !!entry[1].outro));
+  } catch {
+    return new Map();
+  }
+}
+
+/** The stored analysis of a track (its id, plus `#song` for a chosen song of a multi-song file). */
+export function audioAnalysis(key: string): TrackAnalysis | undefined {
+  analyses ??= load();
+  return analyses.get(key);
+}
+
+export function rememberAudioAnalysis(key: string, analysis: TrackAnalysis): void {
+  analyses ??= load();
+  analyses.delete(key);
+  analyses.set(key, analysis);
+  try {
+    globalThis.localStorage?.setItem(KEY, JSON.stringify([...analyses].slice(-MAX)));
+  } catch {
+    // No storage: the analyses are kept for this session only.
+  }
+}

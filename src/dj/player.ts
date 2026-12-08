@@ -5,6 +5,7 @@ import type { DeckId, DeckState, MixerCommand, MixerEvent, Quantize, TrackLoadOp
 import type { ModuleMeta } from '../audio/xmp-engine';
 import type { TempoRange } from '../library/midi-tempo';
 import { cutPoint, planTransition, shouldTriggerMix, type TrackAnalysis } from './analysis';
+import { audioAnalysis, rememberAudioAnalysis } from './analysis-cache';
 import { keyCompatibility } from './key';
 import { trimGain } from '../audio/loudness';
 import { CUT_SECONDS, resolveTransition, swapMasks, type TransitionKind, type TransitionMode } from './transitions';
@@ -115,8 +116,6 @@ export class Player {
   private loudness = loadLoudness();
   /** Track id loaded on each deck, to file its loudness when the worklet reports it. */
   private deckTrack: [string | null, string | null] = [null, null];
-  /** Audio analyses of console tracks by track id, kept across sessions (rendering a track to measure it takes a while). */
-  private audioAnalyses = loadAudioAnalyses();
   /** Song chosen in multi-song files (NSF, GBS, SID...), by track id, kept across sessions. */
   private subsongs = loadSubsongs();
   private nextLoadToken = 0;
@@ -497,7 +496,7 @@ export class Player {
   private attachAudioAnalysis(deck: DeckId, key: string, track: Track, data: ArrayBuffer,
     companions: Record<string, ArrayBuffer> | undefined, meta: ModuleMeta, subsong?: number) {
     if (onGrid(meta) || meta.analysis) return;
-    const known = this.audioAnalyses.get(key);
+    const known = audioAnalysis(key);
     if (known) {
       meta.analysis = known;
       return;
@@ -505,8 +504,7 @@ export class Player {
     if (!this.mixer.analyzeAudio) return;
     void this.mixer.analyzeAudio(data, track.ext, companions, subsong).then((analysis) => {
       if (!analysis) return;
-      this.audioAnalyses.set(key, analysis);
-      saveAudioAnalyses(this.audioAnalyses);
+      rememberAudioAnalysis(key, analysis);
       if (this.deckTrack[deck] !== key || this.mixer.meta[deck] !== meta) return;
       meta.analysis = analysis;
       this.changed();
@@ -912,29 +910,6 @@ function saveSubsongs(values: Map<string, number>) {
     globalThis.localStorage?.setItem(SUBSONG_KEY, JSON.stringify(Object.fromEntries([...values].slice(-500))));
   } catch {
     // No storage: the choice is kept for this session only.
-  }
-}
-
-const ANALYSIS_KEY = 'chiptune-dj.audio-analysis';
-/** Oldest analyses are dropped past this many tracks (each is a few kilobytes). */
-const ANALYSIS_MAX = 150;
-
-function loadAudioAnalyses(): Map<string, TrackAnalysis> {
-  try {
-    const raw = JSON.parse(globalThis.localStorage?.getItem(ANALYSIS_KEY) ?? '[]') as unknown;
-    if (!Array.isArray(raw)) return new Map();
-    return new Map(raw.filter((entry): entry is [string, TrackAnalysis] =>
-      Array.isArray(entry) && typeof entry[0] === 'string' && !!entry[1] && Array.isArray(entry[1].steps) && !!entry[1].intro && !!entry[1].outro));
-  } catch {
-    return new Map();
-  }
-}
-
-function saveAudioAnalyses(values: Map<string, TrackAnalysis>) {
-  try {
-    globalThis.localStorage?.setItem(ANALYSIS_KEY, JSON.stringify([...values].slice(-ANALYSIS_MAX)));
-  } catch {
-    // No storage: the analyses are kept for this session only.
   }
 }
 

@@ -83,3 +83,5 @@
 - Doom MUS plays as MIDI (`src/formats/mus.ts`, the mus2mid mapping, converted by `src/formats/convert.ts` before loading). It was the only format of the Browse catalog the app did not play; the "Playable" filter picks it up at the next `catalog:pack`.
 - The Mod Archive: Chiptune.app links its modules as `api.modarchive.org/downloads.php?moduleid=N#file.ext`, which the Worker refused, so most tracker search results had no "+". `archivePlayableSource` accepts that form for tracker formats and the Worker follows redirects that stay on modarchive.org. The other libxmp formats are offered online too.
 - Fixed: the note analysis crashed on a song of one step (the default outro pointed past the last step).
+- Measured tempos reach every library list: a preview reports the tempo and key (trackers and MIDI from their first state, console tracks from the audio analysis, now cached in `src/dj/analysis-cache.ts` and shared with the decks), and so does a track played on a deck. Browse and search rows show them when the catalog has none; rows without a tempo no longer say "BPM unknown".
+
