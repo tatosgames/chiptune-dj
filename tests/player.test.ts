@@ -26,7 +26,7 @@ class FakeMixer implements MixerPort {
   transportFades: { target: 0 | 1; seconds: number }[] = [];
   gains: [number, number] = [1, 0];
   trims: [number, number] = [1, 1];
-  loads: { deck: DeckId; measure?: boolean }[] = [];
+  loads: { deck: DeckId; measure?: boolean; subsong?: number }[] = [];
   bpmByLoad: number[] = [];
   analysisByLoad: (TrackAnalysis | undefined)[] = [];
   private fn: ((ev: MixerEvent) => void) | null = null;
@@ -67,8 +67,8 @@ class FakeMixer implements MixerPort {
     if (cmd.type === 'pause') s.playing = false;
     if (cmd.type === 'tempo') s.tempoFactor = cmd.factor;
   }
-  async load(deck: DeckId, _data: ArrayBuffer, _name?: string, options?: { measure?: boolean }) {
-    this.loads.push({ deck, measure: options?.measure });
+  async load(deck: DeckId, _data: ArrayBuffer, _name?: string, options?: { measure?: boolean; subsong?: number }) {
+    this.loads.push({ deck, measure: options?.measure, subsong: options?.subsong });
     const bpm = this.bpmByLoad.shift() ?? 125;
     const analysis = this.analysisByLoad.shift();
     const meta = analysis ? { ...META, analysis } : META;
@@ -336,6 +336,32 @@ describe('Player with Auto DJ', () => {
     mixer.emit({ type: 'started', deck: 1, contextTime: mixer.ctx.currentTime });
     // The crossfade lasts B's intro (14.5 s of song at B's sped-up tempo), shorter than A's 18 s outro.
     expect(mixer.fades[0].seconds).toBeCloseTo(14.5 * (128 / 132), 2);
+  });
+
+  it('plays another song of a multi-song file and remembers it', async () => {
+    const stored = new Map<string, string>();
+    vi.stubGlobal('localStorage', {
+      getItem: (k: string) => stored.get(k) ?? null, setItem: (k: string, v: string) => void stored.set(k, v),
+    });
+    const mixer = new FakeMixer();
+    const player = new Player(mixer);
+    player.setPlaylist(tracks);
+    await player.playIndex(0);
+    expect(mixer.loads.at(-1)).toMatchObject({ deck: 0, subsong: undefined });
+    mixer.meta[0] = { ...META, format: 'NSF', subsongs: 12, subsong: 0, capabilities: { ...GRID_CAPABILITIES, grid: false } };
+    expect(player.subsong).toEqual({ index: 0, count: 12 });
+    player.setSubsong(12);
+    expect(mixer.loads.at(-1)?.subsong).toBeUndefined();
+    player.setSubsong(4);
+    await flush();
+    expect(mixer.loads.at(-1)).toMatchObject({ deck: player.active, subsong: 4 });
+    // A new session keeps the choice for that file.
+    const again = new FakeMixer();
+    const other = new Player(again);
+    other.setPlaylist(tracks);
+    await other.playIndex(0);
+    expect(again.loads.at(-1)?.subsong).toBe(4);
+    vi.unstubAllGlobals();
   });
 
   it('only crossfades into a console track that cannot change speed', async () => {

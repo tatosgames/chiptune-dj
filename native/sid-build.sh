@@ -1,10 +1,11 @@
 #!/usr/bin/env bash
-# Rebuild the isolated SIDLite reactor without Embind or original Commodore ROMs.
+# Rebuild the isolated SIDLite reactor with wasi-sdk (34 or later, for C++ exceptions), without Commodore ROMs.
+# Usage: WASI_SDK=/path/to/wasi-sdk-34.0 LIBSIDPLAYFP=/path/to/patched/libsidplayfp-3.1.1 bash sid-build.sh [output.wasm]
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"
+: "${WASI_SDK:?set WASI_SDK to a wasi-sdk 34 folder}"
 : "${LIBSIDPLAYFP:?point this at the patched libsidplayfp-3.1.1 directory from sid-source.tar.gz}"
-compiler="${EMXX:-em++}"
-output="${1:-$here/../public/console/sid.wasm}"
+output="$(realpath -m "${1:-$here/../public/console/sid.wasm}")"
 
 cd "$LIBSIDPLAYFP"
 test -r src/psiddrv.bin
@@ -23,11 +24,13 @@ mapfile -t sources < <(awk '
     active && !/\\$/ { active=0 }
 ' Makefile.am)
 
-"$compiler" -std=c++23 -O3 -flto --no-entry -fwasm-exceptions \
+exports=(malloc free dj_open dj_render dj_duration dj_close dj_seek dj_seekable dj_title dj_tracks dj_track dj_set_track
+  dj_voices dj_mute dj_voice_name dj_meters)
+"$WASI_SDK/bin/clang++" --target=wasm32-wasip1 --sysroot="$WASI_SDK/share/wasi-sysroot" -std=c++23 -O3 -flto \
+    -fwasm-exceptions -mexec-model=reactor \
     -DNDEBUG -DHAVE_CXX23 '-DPACKAGE_NAME="libsidplayfp"' '-DPACKAGE_VERSION="3.1.1"' '-DVERSION="3.1.1"' \
     '-DPACKAGE_URL="https://github.com/libsidplayfp/libsidplayfp"' \
     -DHAVE_STRCASECMP=1 -DHAVE_STRNCASECMP=1 -DHAVE_BUILTIN_EXPECT=1 \
     -I"$generated" -I"$generated/sidplayfp" -Isrc -Isrc/sidtune \
-    -sSTANDALONE_WASM=1 -sALLOW_MEMORY_GROWTH=1 -sMAXIMUM_MEMORY=33554432 \
-    -sEXPORTED_FUNCTIONS=_malloc,_free,_dj_open,_dj_render,_dj_duration,_dj_close,_dj_seek,_dj_seekable,_dj_title \
-    "${sources[@]}" "$here/sid_glue.cpp" -o "$output"
+    "${sources[@]}" "$here/sid_glue.cpp" -o "$output" -lunwind "${exports[@]/#/-Wl,--export=}" -Wl,--strip-all
+ls -l "$output"

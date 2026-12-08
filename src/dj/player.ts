@@ -23,7 +23,7 @@ export interface MixerPort {
   fadeTransport(target: 0 | 1, seconds: number): number;
   crossfade(from: DeckId, to: DeckId, startTime: number, seconds: number, fx?: { kind: TransitionKind; beatSeconds: number }): number;
   /** Measures a track that has no note analysis from its audio (src/audio/mixer.ts). Optional: tests leave it out. */
-  analyzeAudio?(data: ArrayBuffer, ext?: string, companions?: Record<string, ArrayBuffer>): Promise<TrackAnalysis | undefined>;
+  analyzeAudio?(data: ArrayBuffer, ext?: string, companions?: Record<string, ArrayBuffer>, subsong?: number): Promise<TrackAnalysis | undefined>;
 }
 
 export interface Track {
@@ -115,6 +115,8 @@ export class Player {
   private deckTrack: [string | null, string | null] = [null, null];
   /** Audio analyses of console tracks by track id, kept across sessions (rendering a track to measure it takes a while). */
   private audioAnalyses = loadAudioAnalyses();
+  /** Song chosen in multi-song files (NSF, GBS, SID...), by track id, kept across sessions. */
+  private subsongs = loadSubsongs();
   private nextLoadToken = 0;
   private nextPrefetch: { id: string; bytes: Promise<TrackBytes>; preparing: boolean } | null = null;
   private currentLoadToken = 0;
@@ -461,30 +463,49 @@ export class Player {
 
   /** Loads a track on a deck with its volume matching: known loudness applies at once, unknown is measured. */
   private async loadDeck(deck: DeckId, track: Track, data: ArrayBuffer, companions?: Record<string, ArrayBuffer>) {
-    this.deckTrack[deck] = track.id;
-    const meta = await this.mixer.load(deck, data, track.name, { ext: track.ext, companions, measure: this.loudness[track.id] === undefined });
+    const subsong = this.subsongs.get(track.id);
+    const key = trackKey(track.id, subsong);
+    this.deckTrack[deck] = key;
+    const meta = await this.mixer.load(deck, data, track.name, { ext: track.ext, companions, measure: this.loudness[key] === undefined, subsong });
     this.applyTrim(deck);
-    this.attachAudioAnalysis(deck, track, data, companions, meta);
+    this.attachAudioAnalysis(deck, key, track, data, companions, meta, subsong);
     return meta;
+  }
+
+  /** Songs in the live track's file and the one playing (from 0); one song for most formats. */
+  get subsong(): { index: number; count: number } {
+    const meta = this.mixer.meta[this.active];
+    return { index: meta?.subsong ?? 0, count: meta?.subsongs ?? 1 };
+  }
+
+  /** Plays another song of the live track's file (NSF, GBS, SID... hold a whole soundtrack); remembered per file. */
+  setSubsong(index: number): void {
+    const track = this.track;
+    const { count } = this.subsong;
+    if (!track || this.loading || !Number.isInteger(index) || index < 0 || index >= count) return;
+    this.subsongs.set(track.id, index);
+    saveSubsongs(this.subsongs);
+    void this.playIndex(this.index);
   }
 
   /**
    * Tracks without rows (console decoders) get their Auto DJ analysis from their audio: from the cache, or measured in
    * the background and attached when ready, if the track is still on that deck.
    */
-  private attachAudioAnalysis(deck: DeckId, track: Track, data: ArrayBuffer, companions: Record<string, ArrayBuffer> | undefined, meta: ModuleMeta) {
+  private attachAudioAnalysis(deck: DeckId, key: string, track: Track, data: ArrayBuffer,
+    companions: Record<string, ArrayBuffer> | undefined, meta: ModuleMeta, subsong?: number) {
     if (onGrid(meta) || meta.analysis) return;
-    const known = this.audioAnalyses.get(track.id);
+    const known = this.audioAnalyses.get(key);
     if (known) {
       meta.analysis = known;
       return;
     }
     if (!this.mixer.analyzeAudio) return;
-    void this.mixer.analyzeAudio(data, track.ext, companions).then((analysis) => {
+    void this.mixer.analyzeAudio(data, track.ext, companions, subsong).then((analysis) => {
       if (!analysis) return;
-      this.audioAnalyses.set(track.id, analysis);
+      this.audioAnalyses.set(key, analysis);
       saveAudioAnalyses(this.audioAnalyses);
-      if (this.deckTrack[deck] !== track.id || this.mixer.meta[deck] !== meta) return;
+      if (this.deckTrack[deck] !== key || this.mixer.meta[deck] !== meta) return;
       meta.analysis = analysis;
       this.changed();
     });
@@ -863,6 +884,31 @@ export class Player {
         break;
       }
     }
+  }
+}
+
+/** Cache key of a track: its id, plus the song for a chosen song of a multi-song file. */
+function trackKey(id: string, subsong?: number): string {
+  return subsong === undefined ? id : `${id}#${subsong}`;
+}
+
+const SUBSONG_KEY = 'chiptune-dj.subsongs';
+
+function loadSubsongs(): Map<string, number> {
+  try {
+    const raw = JSON.parse(globalThis.localStorage?.getItem(SUBSONG_KEY) ?? '{}') as unknown;
+    if (!raw || typeof raw !== 'object') return new Map();
+    return new Map(Object.entries(raw).filter((entry): entry is [string, number] => Number.isInteger(entry[1]) && entry[1] >= 0 && entry[1] < 256));
+  } catch {
+    return new Map();
+  }
+}
+
+function saveSubsongs(values: Map<string, number>) {
+  try {
+    globalThis.localStorage?.setItem(SUBSONG_KEY, JSON.stringify(Object.fromEntries([...values].slice(-500))));
+  } catch {
+    // No storage: the choice is kept for this session only.
   }
 }
 

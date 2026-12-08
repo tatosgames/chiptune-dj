@@ -1,0 +1,46 @@
+import { readFileSync } from 'node:fs';
+import { describe, expect, it } from 'vitest';
+import { ConsoleEngine } from '../src/audio/console-engine';
+import { detectFormat } from '../src/formats/registry';
+import { threeSongs } from './fixtures/sid';
+
+const module = new WebAssembly.Module(readFileSync(new URL('../public/console/sid.wasm', import.meta.url)));
+
+function play(engine: ConsoleEngine, seconds: number) {
+  let sum = 0;
+  let n = 0;
+  for (let i = 0; i < Math.ceil((seconds * 48000) / 128); i++) {
+    const { left } = engine.render(128);
+    for (const v of left) { sum += v * v; n++; }
+  }
+  return Math.sqrt(sum / n);
+}
+
+describe('SID (libsidplayfp)', () => {
+  const sid = threeSongs();
+
+  it('lists the songs and plays the default one with its voice metered', () => {
+    expect(detectFormat(sid, 'sid')?.id).toBe('SID');
+    const e = new ConsoleEngine(module, 'SID', '');
+    const meta = e.load(sid, 48000);
+    expect(meta).toMatchObject({ subsongs: 3, subsong: 0, channels: 3, capabilities: { mute: true, meters: true, grid: false } });
+    const base = play(e, 0.5);
+    expect(base).toBeGreaterThan(0.01);
+    expect(e.info().channel[0]).toMatchObject({ note: 48 }); // C4, 0-based from C-0
+    expect(e.info().channel[0].volume).toBeGreaterThan(0);
+    e.setMute(0, true);
+    play(e, 0.1);
+    // The 6581 keeps a small DC offset: compare with the voice playing.
+    expect(play(e, 0.3)).toBeLessThan(base * 0.1);
+    e.dispose();
+  });
+
+  it('plays another song of the file', () => {
+    const e = new ConsoleEngine(module, 'SID', '', undefined, 2);
+    const meta = e.load(sid, 48000);
+    expect(meta).toMatchObject({ subsongs: 3, subsong: 2 });
+    play(e, 0.3);
+    expect(e.info().channel[0].note).toBe(57); // A4
+    e.dispose();
+  });
+});

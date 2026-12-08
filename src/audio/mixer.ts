@@ -223,7 +223,7 @@ export class Mixer {
    * Web Worker (src/audio/audio-analysis-worker.ts) so neither the page nor the audio stutters. Undefined for tracks
    * with their own note analysis, and when the measurement fails (the Auto DJ then keeps its fixed rules).
    */
-  analyzeAudio(data: ArrayBuffer, ext?: string, companions?: Record<string, ArrayBuffer>): Promise<TrackAnalysis | undefined> {
+  analyzeAudio(data: ArrayBuffer, ext?: string, companions?: Record<string, ArrayBuffer>, subsong?: number): Promise<TrackAnalysis | undefined> {
     const run = async (): Promise<TrackAnalysis | undefined> => {
       const format = consoleFormat(new Uint8Array(data), ext);
       if (!format || typeof Worker === 'undefined') return undefined;
@@ -239,7 +239,7 @@ export class Mixer {
       };
       const id = ++this.analysisSeq;
       const bytes = vgm ? vgm.buffer : data.slice(0);
-      const request: AnalysisRequest = { id, module, format, data: bytes, companions: companions && cloneCompanions(companions) };
+      const request: AnalysisRequest = { id, module, format, data: bytes, companions: companions && cloneCompanions(companions), subsong };
       const response = await new Promise<AnalysisResponse>((resolve) => {
         this.pendingAnalyses.set(id, resolve);
         worker.postMessage(request, [bytes]);
@@ -270,7 +270,7 @@ export class Mixer {
     return new Promise((resolve, reject) => {
       this.pendingLoads.set(id, { resolve, reject });
       try {
-        this.send({ type: 'load', deck, id, data: vgm?.buffer ?? data.slice(0), name, companions: options.companions, console: consoleTrack, measure: options.measure });
+        this.send({ type: 'load', deck, id, data: vgm?.buffer ?? data.slice(0), name, companions: options.companions, console: consoleTrack, measure: options.measure, subsong: options.subsong });
       } catch (error) {
         this.pendingLoads.delete(id);
         reject(error);

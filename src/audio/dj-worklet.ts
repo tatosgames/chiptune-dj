@@ -149,7 +149,7 @@ class DjMixerProcessor extends AudioWorkletProcessor {
           d.playing = false;
           d.resetEngine();
           if (cmd.console) {
-            engine = new ConsoleEngine(cmd.console.module, cmd.console.format, cmd.name, cmd.companions);
+            engine = new ConsoleEngine(cmd.console.module, cmd.console.format, cmd.name, cmd.companions, cmd.subsong);
           } else if (isMidi(bytes)) {
             if (!soundBank) throw new AppError('SOUNDFONT_MISSING', 'MIDI needs a SoundFont, but none is loaded');
             const bank = soundBank;

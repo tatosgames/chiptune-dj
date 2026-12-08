@@ -74,6 +74,9 @@ export interface ModuleMeta {
   /** Rows of the pattern played at each order position. */
   orderRows: number[];
   durationMs: number;
+  /** Songs in a multi-song file (console formats) and the one playing, from 0. Absent: a single song. */
+  subsongs?: number;
+  subsong?: number;
   /** What the engine can do with this track (src/audio/deck-engine.ts). */
   capabilities: import('./deck-engine').EngineCapabilities;
   /** Auto DJ analysis (intro, outro, energy per step), computed in the worklet right after loading. */

@@ -16,6 +16,7 @@ import {
   playableExtension, validDownload,
 } from '../src/formats/registry';
 import { writeTestMdx } from './fixtures/mdx';
+import { threeSongs } from './fixtures/sid';
 
 const publicDir = new URL('../public/', import.meta.url);
 const read = (path: string) => new Uint8Array(readFileSync(new URL(path, publicDir)));
@@ -40,6 +41,7 @@ function samples(): Sample[] {
   }
   const { mdx, pdx } = writeTestMdx();
   found.set('MDX', { format: 'MDX', bytes: mdx, companions: { 'TEST.PDX': pdx.slice().buffer } });
+  found.set('SID', { format: 'SID', bytes: threeSongs() });
   found.set('V2M', { format: 'V2M', bytes: new Uint8Array(readFileSync(new URL('./fixtures/test.v2m', import.meta.url))) });
   return [...found.values()];
 }

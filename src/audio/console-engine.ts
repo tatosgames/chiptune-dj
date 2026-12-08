@@ -23,6 +23,10 @@ interface ConsoleExports {
   dj_tempo?(context: number, durationFactor: number): void;
   dj_title?(context: number): number;
   dj_voice_name?(context: number, voice: number): number;
+  /** Songs in the file (NSF, GBS, SID... hold a whole soundtrack) and the one selected, numbered from 0. */
+  dj_tracks?(context: number): number;
+  dj_track?(context: number): number;
+  dj_set_track?(context: number, track: number): number;
 }
 
 const FRAMES = 128;
@@ -51,8 +55,11 @@ export class ConsoleEngine implements DeckEngine {
   private durationFactor = 1;
   ended = false;
 
+  /**
+   * `subsong` picks a song of a multi-song file (from 0); undefined plays the file's default song.
+   */
   constructor(module: WebAssembly.Module, private format: string, private name = '',
-    private companions?: Record<string, ArrayBuffer>) {
+    private companions?: Record<string, ArrayBuffer>, private subsong?: number) {
     let memory: WebAssembly.Memory;
     const instance = new WebAssembly.Instance(module, {
       ...createWasiImports(() => memory),
@@ -87,6 +94,11 @@ export class ConsoleEngine implements DeckEngine {
       }
       this.context = ex.dj_open(sampleRate, copy(data), data.byteLength);
       if (!this.context) throw new AppError('CORRUPT_FILE', `Could not decode this ${this.format} track`);
+      const songs = ex.dj_tracks?.(this.context) ?? 1;
+      if (this.subsong !== undefined && this.subsong > 0 && this.subsong < songs &&
+        !ex.dj_set_track?.(this.context, this.subsong)) {
+        throw new AppError('CORRUPT_FILE', `Could not open song ${this.subsong + 1} of this ${this.format} file`);
+      }
       this.output = ex.malloc(FRAMES * 4);
       if (!this.output) throw new AppError('ENGINE_INIT_FAILED', 'The console audio buffer could not be allocated');
       if (ex.dj_meters) this.meters = ex.malloc(MAX_VOICES * 8);
@@ -114,6 +126,8 @@ export class ConsoleEngine implements DeckEngine {
       title: this.name || this.title() || this.format, format: this.format, channels: count,
       length, orderRows, instruments: [], durationMs: this.duration,
       waves, roles: waves.map(roleFromWave),
+      subsongs: Math.max(1, ex.dj_tracks?.(this.context) ?? 1),
+      subsong: ex.dj_track?.(this.context) ?? Math.max(0, this.subsong ?? 0),
       capabilities: this.capabilities = {
         grid: false,
         mute: count > 0,

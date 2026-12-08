@@ -2,6 +2,7 @@
 // Standalone libsidplayfp/SIDLite reactor adapter. No Commodore ROMs are included.
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <cstdint>
 #include <cstring>
 #include <memory>
@@ -30,6 +31,8 @@ struct SidTrack {
     bool primed = false;
     std::array<short, channels> current{};
     std::array<short, channels> next{};
+    unsigned int song = 1;
+    unsigned int muted = 0;
 };
 
 int pull(SidTrack *track, int frames, short *out) {
@@ -72,11 +75,24 @@ SidTrack *dj_open(int rate, const std::uint8_t *data, int size) {
 
     track->tune = std::make_unique<SidTune>(data, static_cast<std::uint_least32_t>(size));
     if (!track->tune->getStatus()) return nullptr;
-    track->tune->selectSong(0);
+    track->song = track->tune->selectSong(0);
     if (!track->player.load(track->tune.get())) return nullptr;
     track->player.initMixer(true);
     track->rate = rate;
     return track.release();
+}
+
+int voice_count(const SidTrack *track) {
+    const auto *info = track ? track->tune->getInfo() : nullptr;
+    const int chips = info ? std::clamp(info->sidChips(), 1, 3) : 1;
+    return chips * 3;
+}
+
+void apply_mutes(SidTrack *track) {
+    for (int voice = 0; voice < voice_count(track); ++voice) {
+        // libsidplayfp 3.1.1 mutes when the flag is true (its header comment says the opposite).
+        track->player.mute(voice / 3, voice % 3, (track->muted & (1u << voice)) != 0);
+    }
 }
 
 int dj_render(SidTrack *track, int frames, short *out) {
@@ -113,7 +129,69 @@ int dj_seek(SidTrack *track, int milliseconds) {
     track->offset = track->available = 0;
     track->phase = 0;
     track->primed = false;
+    apply_mutes(track);
     return 1;
+}
+
+// Subtunes: a PSID holds several songs (often a whole game), numbered from 0 here.
+int dj_tracks(const SidTrack *track) {
+    const auto *info = track ? track->tune->getInfo() : nullptr;
+    return info ? static_cast<int>(info->songs()) : 0;
+}
+
+int dj_track(const SidTrack *track) { return track ? static_cast<int>(track->song) - 1 : 0; }
+
+int dj_set_track(SidTrack *track, int index) {
+    if (!track || index < 0 || index >= dj_tracks(track)) return 0;
+    track->song = track->tune->selectSong(static_cast<unsigned int>(index) + 1);
+    if (!track->player.load(track->tune.get())) return 0;
+    track->offset = track->available = 0;
+    track->phase = 0;
+    track->primed = false;
+    apply_mutes(track);
+    return 1;
+}
+
+// Three voices per SID chip (2SID and 3SID tunes have six or nine).
+int dj_voices(const SidTrack *track) { return track ? voice_count(track) : 0; }
+
+void dj_mute(SidTrack *track, int voice, int muted) {
+    if (!track || voice < 0 || voice >= voice_count(track)) return;
+    if (muted) track->muted |= 1u << voice;
+    else track->muted &= ~(1u << voice);
+    // Takes effect at the voice's next control register write (the gate bit is masked), which tunes do on every note.
+    track->player.mute(static_cast<unsigned int>(voice / 3), static_cast<unsigned int>(voice % 3), muted != 0);
+}
+
+const char *dj_voice_name(const SidTrack *track, int voice) {
+    static const char *names[] = {"SID 1", "SID 2", "SID 3", "SID 4", "SID 5", "SID 6", "SID 7", "SID 8", "SID 9"};
+    return track && voice >= 0 && voice < voice_count(track) ? names[voice] : "";
+}
+
+// [level 0..255, MIDI note or 0] per voice, from the last values written to the SID registers: a gated voice with a
+// waveform sounds at its sustain level (scaled by the master volume); its frequency gives the note.
+int dj_meters(SidTrack *track, std::int32_t *out, int max) {
+    if (!track || !out) return 0;
+    const int count = std::min(max, voice_count(track));
+    const auto *info = track->tune->getInfo();
+    const double clock = info && info->clockSpeed() == SidTuneInfo::CLOCK_NTSC ? 1022727.0 : 985248.0;
+    std::uint8_t regs[32];
+    for (int voice = 0; voice < count; ++voice) {
+        if (voice % 3 == 0 && !track->player.getSidStatus(static_cast<unsigned int>(voice / 3), regs)) std::memset(regs, 0, sizeof regs);
+        const std::uint8_t *v = regs + (voice % 3) * 7;
+        const bool gate = (v[4] & 0x01) && (v[4] & 0xf0);
+        const int volume = regs[0x18] & 0x0f;
+        const int level = gate && !(track->muted & (1u << voice)) ? (v[6] >> 4) * 17 * std::max(volume, 1) / 15 : 0;
+        const double hz = (v[0] | (v[1] << 8)) * clock / 16777216.0;
+        int note = 0;
+        if (level > 0 && hz > 8.0 && hz < 20000.0) {
+            note = static_cast<int>(std::lround(69.0 + 12.0 * std::log2(hz / 440.0)));
+            if (note < 1 || note > 127) note = 0;
+        }
+        out[voice * 2] = level;
+        out[voice * 2 + 1] = note;
+    }
+    return count;
 }
 
 int dj_seekable(const SidTrack *) { return 0; }

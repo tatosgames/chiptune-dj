@@ -83,6 +83,8 @@ export class View {
   private mixText = el('span', 'mix-text');
   private shownMixKind: TransitionKind | null = null;
   private keyChip = el('span', 'key-chip');
+  /** Song picker for files that hold several songs (NSF, GBS, SID...): the native list opens on tap. */
+  private songSelect = el('select', 'song-chip');
   private transitionBadge = el('span', 'transition-badge');
   private transitionMenu = el('div', 'transition-menu');
   private shownTransition: TransitionMode | null = null;
@@ -266,7 +268,10 @@ export class View {
 
     const now = el('section', 'card now');
     const meta = el('div', 'now-meta');
-    meta.append(this.trackMeta, this.keyChip);
+    meta.append(this.trackMeta, this.keyChip, this.songSelect);
+    this.songSelect.setAttribute('aria-label', 'Song in this file');
+    this.songSelect.hidden = true;
+    this.songSelect.onchange = () => this.player.setSubsong(Number(this.songSelect.value));
     this.mixBanner.append(this.mixIcon, this.mixText);
     now.append(this.title, meta, this.visual, this.mixBanner);
 
@@ -379,6 +384,17 @@ export class View {
       this.keyChip.style.setProperty('--key-color', keyColor(key));
       this.keyChip.title = `Key ${keyName(key)}`;
     }
+    const { index: song, count: songs } = this.player.subsong;
+    this.songSelect.hidden = songs <= 1;
+    if (songs > 1 && this.songSelect.dataset.count !== String(songs)) {
+      this.songSelect.dataset.count = String(songs);
+      this.songSelect.replaceChildren(...Array.from({ length: songs }, (_, i) => {
+        const option = el('option', '', `Song ${i + 1}/${songs}`);
+        option.value = String(i);
+        return option;
+      }));
+    }
+    if (songs > 1 && this.songSelect.value !== String(song)) this.songSelect.value = String(song);
     this.syncTransition();
     this.normalizeBtn.setAttribute('aria-pressed', String(this.player.normalize));
     this.mixBanner.classList.toggle('on', !!v.mix);

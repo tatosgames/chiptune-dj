@@ -13,6 +13,7 @@ export interface AnalysisRequest {
   format: string;
   data: ArrayBuffer;
   companions?: Record<string, ArrayBuffer>;
+  subsong?: number;
 }
 
 export type AnalysisResponse = { id: number; analysis?: TrackAnalysis; error?: ErrorInfo };
@@ -25,7 +26,7 @@ const MAX_ANALYSIS_MS = 8 * 60 * 1000;
 const SEGMENT_SECONDS = 10;
 
 export function analyzeConsoleTrack(request: Omit<AnalysisRequest, 'id'>): TrackAnalysis | undefined {
-  const engine = new ConsoleEngine(request.module, request.format, '', request.companions);
+  const engine = new ConsoleEngine(request.module, request.format, '', request.companions, request.subsong);
   try {
     const meta = engine.load(new Uint8Array(request.data), RATE);
     if (meta.durationMs > MAX_ANALYSIS_MS) return undefined;

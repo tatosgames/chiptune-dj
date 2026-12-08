@@ -16,11 +16,13 @@ export interface TrackLoadOptions {
   companions?: Record<string, ArrayBuffer>;
   /** Measure the track's loudness (src/audio/loudness.ts) and report it with a 'loudness' event. */
   measure?: boolean;
+  /** Song of a multi-song file, from 0 (undefined: the file's default song). */
+  subsong?: number;
 }
 
 export type MixerCommand =
   | { type: 'load'; deck: DeckId; id: number; data: ArrayBuffer; name?: string; companions?: TrackLoadOptions['companions'];
-    console?: { module: WebAssembly.Module; format: string }; measure?: boolean }
+    console?: { module: WebAssembly.Module; format: string }; measure?: boolean; subsong?: number }
   /** SoundFont (SF2/SF3/DLS) used by every MIDI deck loaded afterwards. */
   | { type: 'soundfont'; deck: DeckId; data: ArrayBuffer }
   /** Starts the deck. With `syncTo`, it starts exactly when that deck crosses the next `quantize` boundary. */
