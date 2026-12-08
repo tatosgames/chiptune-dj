@@ -24,6 +24,10 @@ AudioWorklet and the service worker need a secure context: `localhost` works; fr
 
 Cloudflare Workers serves the PWA and the Online library API on the same origin. GitHub Actions only runs tests and checks the build.
 
+**Automatic deploys.** Cloudflare Workers Builds deploys every push to `main` (set up once in the dashboard: Workers & Pages → `chiptune-dj` → Settings → Builds → Connect → `tatosgames/chiptune-dj`, branch `main`, build command `npm run build:auto`, deploy command `npx wrangler deploy`; Node.js comes from `.node-version`). Git does not hold the Chiptune.app snapshot, so `build:auto` copies the Browse archive that is already published (`scripts/fetch-published-archive.mjs`) and the deploy keeps it unchanged; if the copy is incomplete the build fails and the live site stays as it is. The installed PWA then offers the new version on its own (top-bar button).
+
+**New catalog snapshot.** Publish it with a local deploy, as below; the automatic deploys carry it on from then.
+
 Deploy from the checkout that holds the verified Chiptune.app snapshot, using Node.js 24:
 
 ```sh
@@ -33,7 +37,7 @@ npx wrangler@4 whoami
 npm run deploy
 ```
 
-Set the Worker's `AUDIO_TICKET_SECRET` once for Online downloads. `npm run deploy` uses `npm run build:release` to package every path from the completed snapshot. The release step requires a verified full snapshot in `work/chiptune-app-catalog/`. The regular local and CI builds work while an import is still running. A local deploy works from a private checkout. Any Cloudflare Workers Builds job used for production needs the same verified snapshot and must run `npm run build:release` before Wrangler deploys. [Worker setup](worker/README.md) · [Catalog import](doc/SONG-COLLECTION.md#full-chiptuneapp-metadata-snapshot)
+Set the Worker's `AUDIO_TICKET_SECRET` once for Online downloads. `npm run deploy` uses `npm run build:release` to package every path from the completed snapshot. The release step requires a verified full snapshot in `work/chiptune-app-catalog/`. The regular local and CI builds work while an import is still running. A local deploy works from a private checkout. Workers Builds uses `npm run build:auto` instead, which reuses the published snapshot. [Worker setup](worker/README.md) · [Catalog import](doc/SONG-COLLECTION.md#full-chiptuneapp-metadata-snapshot)
 
 The project owner has authorized the internal and licensed audio assets for this deployment. Vite copies `public/song/`, `public/set/` and the SoundFont into `dist/` with no licensing or network check during compilation. The bundled catalog is available online and individual tracks are cached on demand. If the saved queue is empty, the app starts with the playable catalog and any local imports. Open **Library** to choose the next tracks. Keep any local-only fixtures in `local-demo/`; put tracks intended for this deployment in `public/song/` or `public/set/` and update their manifest. Repository visibility and access to the Cloudflare URL are configured independently.
 

@@ -1,0 +1,71 @@
+import assert from 'node:assert/strict';
+import { createServer } from 'node:http';
+import { mkdtemp, readdir, readFile, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { test } from 'node:test';
+import { fetchPublishedArchive } from './fetch-published-archive.mjs';
+
+const SNAPSHOT = 'a'.repeat(24);
+
+/** A published site with an archive of `entries` entry chunks; `missing` paths answer 404, `html` paths the app page. */
+async function site(files, { html = [] } = {}) {
+  const server = createServer((req, res) => {
+    const path = decodeURIComponent(new URL(req.url, 'http://x').pathname);
+    if (html.includes(path)) return res.writeHead(200, { 'content-type': 'text/html' }).end('<!DOCTYPE html>');
+    if (!(path in files)) return res.writeHead(404).end();
+    res.writeHead(200).end(files[path]);
+  });
+  await new Promise((r) => server.listen(0, '127.0.0.1', r));
+  return { url: `http://127.0.0.1:${server.address().port}`, close: () => new Promise((r) => server.close(r)) };
+}
+
+function archive(entryChunks, tracks = entryChunks * 256) {
+  const base = `/catalog/chiptune-app/${SNAPSHOT}`;
+  const files = {
+    '/catalog/chiptune-app/manifest.json': JSON.stringify({ schemaVersion: 1, snapshot: SNAPSHOT, counts: { tracks }, chunkSize: 256,
+      search: { buckets: [3, 7], aliases: true } }),
+    [`${base}/folders-0.json`]: '[]', [`${base}/folders-1.json`]: '[]',
+    [`${base}/search-3.json`]: '{}', [`${base}/search-7.json`]: '{}', [`${base}/aliases-0.json`]: '[]',
+  };
+  for (let i = 0; i < entryChunks; i++) files[`${base}/entries-${i}.json`] = `[${i}]`;
+  return files;
+}
+
+test('copies the whole published archive, byte for byte', async () => {
+  const files = archive(40);
+  const s = await site(files);
+  const dist = await mkdtemp(join(tmpdir(), 'archive-'));
+  try {
+    const result = await fetchPublishedArchive(s.url, dist);
+    assert.deepEqual({ ...result, bytes: undefined }, { snapshot: SNAPSHOT, entries: 40, folders: 2, search: 2, bytes: undefined });
+    const copied = await readdir(join(dist, 'catalog/chiptune-app', SNAPSHOT));
+    assert.equal(copied.length, 40 + 2 + 2 + 1);
+    for (const [path, body] of Object.entries(files)) assert.equal(await readFile(join(dist, path), 'utf8'), body);
+  } finally {
+    await s.close();
+    await rm(dist, { recursive: true, force: true });
+  }
+});
+
+test('refuses an incomplete archive so the live site is left as it is', async () => {
+  const files = archive(10, 40 * 256); // the manifest counts more tracks than the entries hold
+  const s = await site(files);
+  const dist = await mkdtemp(join(tmpdir(), 'archive-'));
+  try {
+    await assert.rejects(fetchPublishedArchive(s.url, dist), /Incomplete archive/);
+    await assert.rejects(readFile(join(dist, 'catalog/chiptune-app/manifest.json')));
+  } finally {
+    await s.close();
+    await rm(dist, { recursive: true, force: true });
+  }
+});
+
+test('treats the app page served for a missing manifest as an error', async () => {
+  const s = await site({}, { html: ['/catalog/chiptune-app/manifest.json'] });
+  try {
+    await assert.rejects(fetchPublishedArchive(s.url, tmpdir()), /HTML/);
+  } finally {
+    await s.close();
+  }
+});

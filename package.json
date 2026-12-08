@@ -9,6 +9,7 @@
     "build": "tsc --noEmit && vite build",
     "build:cloudflare": "npm run build -- --mode cloudflare",
     "build:release": "npm run build:cloudflare && npm run catalog:pack",
+    "build:auto": "npm run build:cloudflare && node scripts/fetch-published-archive.mjs",
     "deploy": "npm run build:release && npx --yes wrangler@4 deploy",
     "preview": "vite preview --host",
     "test": "vitest run",

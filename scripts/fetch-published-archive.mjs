@@ -1,0 +1,98 @@
+/**
+ * Automatic deploys (Cloudflare Workers Builds, on every push to main) build from Git, which does not hold the
+ * Chiptune.app snapshot (work/, about 375 MB) that `npm run catalog:pack` packages into dist/catalog/. A deploy
+ * without it would delete the Browse archive from the site, because Wrangler uploads exactly what is in dist/.
+ * So this step downloads the archive that is already published, and the deploy keeps it unchanged (Wrangler only
+ * uploads files whose content changed). A new snapshot is still published with a local `npm run deploy`.
+ *
+ * Fails the build, leaving the live site untouched, when the published archive cannot be read in full.
+ */
+import { mkdir, writeFile } from 'node:fs/promises';
+import { dirname, join } from 'node:path';
+import { parseArgs } from 'node:util';
+
+const DEFAULT_SITE = 'https://chiptune-dj.risingpixel.workers.dev';
+const PARALLEL = 32;
+const ATTEMPTS = 4;
+
+async function get(url, { optional = false } = {}) {
+  for (let attempt = 1; ; attempt++) {
+    let res;
+    try {
+      res = await fetch(url, { headers: { 'cache-control': 'no-cache' } });
+    } catch (error) {
+      if (attempt >= ATTEMPTS) throw new Error(`${url}: ${error.message}`);
+      await new Promise((r) => setTimeout(r, 500 * attempt));
+      continue;
+    }
+    if (res.status === 404 && optional) return null;
+    if (res.ok) {
+      const body = Buffer.from(await res.arrayBuffer());
+      // A missing file can come back as the app's HTML page instead of a 404.
+      if (body[0] === 0x3c) {
+        if (optional) return null;
+        throw new Error(`${url}: received HTML instead of archive data`);
+      }
+      return body;
+    }
+    if (attempt >= ATTEMPTS || (res.status < 500 && res.status !== 429)) throw new Error(`${url}: HTTP ${res.status}`);
+    await new Promise((r) => setTimeout(r, 500 * attempt));
+  }
+}
+
+/** Downloads `${prefix}-0.json`, `-1`, ... until the first missing chunk, PARALLEL at a time. */
+async function downloadSeries(base, out, prefix, save) {
+  let count = 0;
+  for (let start = 0; ; start += PARALLEL) {
+    const ids = Array.from({ length: PARALLEL }, (_, i) => start + i);
+    const bodies = await Promise.all(ids.map((id) => get(`${base}${prefix}-${id}.json`, { optional: true })));
+    for (let i = 0; i < ids.length; i++) {
+      if (!bodies[i]) return count;
+      await save(join(out, `${prefix}-${ids[i]}.json`), bodies[i]);
+      count++;
+    }
+  }
+}
+
+export async function fetchPublishedArchive(site, dist) {
+  const root = `${site.replace(/\/$/, '')}/catalog/chiptune-app/`;
+  const manifestBody = await get(`${root}manifest.json`);
+  const manifest = JSON.parse(manifestBody.toString('utf8'));
+  if (manifest.schemaVersion !== 1 || !/^[0-9a-f]{24}$/.test(manifest.snapshot)) throw new Error('Unexpected archive manifest');
+  const out = join(dist, 'catalog', 'chiptune-app', manifest.snapshot);
+  const base = `${root}${manifest.snapshot}/`;
+  let bytes = 0;
+  const save = async (file, body) => {
+    await mkdir(dirname(file), { recursive: true });
+    await writeFile(file, body);
+    bytes += body.length;
+  };
+  const entries = await downloadSeries(base, out, 'entries', save);
+  const folders = await downloadSeries(base, out, 'folders', save);
+  const buckets = manifest.search?.buckets ?? [];
+  for (let i = 0; i < buckets.length; i += PARALLEL) {
+    const ids = buckets.slice(i, i + PARALLEL);
+    const bodies = await Promise.all(ids.map((id) => get(`${base}search-${id}.json`)));
+    for (let k = 0; k < ids.length; k++) await save(join(out, `search-${ids[k]}.json`), bodies[k]);
+  }
+  if (manifest.search?.aliases) await save(join(out, 'aliases-0.json'), await get(`${base}aliases-0.json`));
+  // The entries hold every track and folder: an archive with fewer is not complete.
+  const minEntries = Math.ceil((manifest.counts?.tracks ?? 1) / (manifest.chunkSize ?? 256));
+  if (entries < minEntries || folders < 1) throw new Error(`Incomplete archive: ${entries} entry chunks, ${folders} folder chunks`);
+  await save(join(dist, 'catalog', 'chiptune-app', 'manifest.json'), manifestBody);
+  return { snapshot: manifest.snapshot, entries, folders, search: buckets.length, bytes };
+}
+
+if (import.meta.main) {
+  const { values } = parseArgs({ options: {
+    site: { type: 'string', default: process.env.PUBLISHED_SITE ?? DEFAULT_SITE },
+    dist: { type: 'string', default: 'dist' },
+  } });
+  try {
+    const result = await fetchPublishedArchive(values.site, values.dist);
+    console.log(JSON.stringify(result));
+  } catch (error) {
+    console.error(`The published Browse archive could not be copied, so nothing is deployed: ${error.message}`);
+    process.exit(1);
+  }
+}
