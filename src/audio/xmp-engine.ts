@@ -1,4 +1,4 @@
-import type { DeckEngine } from './deck-engine';
+import { GRID_CAPABILITIES, type DeckEngine } from './deck-engine';
 import { createWasiImports } from './wasi-shim';
 import { AppError, LIBXMP_ERRORS } from '../errors';
 import { analyzePatterns, type TrackAnalysis } from '../dj/analysis';
@@ -74,8 +74,8 @@ export interface ModuleMeta {
   /** Rows of the pattern played at each order position. */
   orderRows: number[];
   durationMs: number;
-  timeline?: 'time';
-  seekable?: boolean;
+  /** What the engine can do with this track (src/audio/deck-engine.ts). */
+  capabilities: import('./deck-engine').EngineCapabilities;
   /** Auto DJ analysis (intro, outro, energy per step), computed in the worklet right after loading. */
   analysis?: TrackAnalysis;
   /** Console decks: role and chip voice type of each channel, null where unknown (src/dj/roles.ts). */
@@ -102,6 +102,7 @@ const EMPTY_TRACK = new Uint8Array(0);
 
 export class XmpEngine implements DeckEngine {
   readonly kind = 'tracker' as const;
+  readonly capabilities = GRID_CAPABILITIES;
   readonly jumpBeforeBoundary = true;
   private ex: XmpExports;
   private deck: number;
@@ -166,6 +167,7 @@ export class XmpEngine implements DeckEngine {
       instruments,
       orderRows,
       durationMs: info.totalMs,
+      capabilities: this.capabilities,
     };
   }
 

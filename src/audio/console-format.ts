@@ -1,6 +1,8 @@
-export type ConsoleDecoder = 'gme' | 'usf' | 'gsf' | 'arcade' | 'sid' | 'mdx' | 'v2m';
+import { detectFormat, formatsForExtension, isMdx, type ConsoleEngineId } from '../formats/registry';
 
-const GME_FORMATS = new Set(['AY', 'GBS', 'GYM', 'HES', 'KSS', 'NSF', 'NSFE', 'SAP', 'SPC', 'VGM', 'VGZ']);
+export { isMdx };
+export type ConsoleDecoder = ConsoleEngineId;
+
 const SEGA_CLOCKS = [0x0c, 0x10, 0x2c];
 const ARCADE_CLOCKS = [0x30, 0x88, 0x98];
 const OTHER_CLOCKS = [
@@ -9,15 +11,15 @@ const OTHER_CLOCKS = [
   0xc0, 0xc4, 0xc8, 0xcc, 0xd0, 0xd8, 0xdc, 0xe0,
 ];
 
+/**
+ * The console decoder for a format (src/formats/registry.ts). A VGM log picks Game Music Emu or the arcade decoder
+ * from the chips it uses (pass its uncompressed bytes); undefined when no decoder covers those chips.
+ */
 export function consoleDecoder(ext: string, data?: Uint8Array): ConsoleDecoder | undefined {
   const format = ext.toUpperCase();
   if ((format === 'VGM' || format === 'VGZ') && data) return vgmDecoder(data);
-  if (GME_FORMATS.has(format)) return 'gme';
-  if (format === 'USF' || format === 'MINIUSF') return 'usf';
-  if (format === 'GSF' || format === 'MINIGSF') return 'gsf';
-  if (format === 'SID') return 'sid';
-  if (format === 'MDX') return 'mdx';
-  if (format === 'V2M') return 'v2m';
+  const spec = formatsForExtension(format).find((f) => f.family === 'console' && !f.companionFile);
+  return spec?.engine as ConsoleDecoder | undefined;
 }
 
 function vgmDecoder(data: Uint8Array): ConsoleDecoder | undefined {
@@ -32,35 +34,10 @@ function vgmDecoder(data: Uint8Array): ConsoleDecoder | undefined {
   return arcade ? 'arcade' : 'gme';
 }
 
+/** The console format of a file (its bytes, then its extension), or undefined for trackers, MIDI and unknown files. */
 export function consoleFormat(data: Uint8Array, ext = ''): string | undefined {
-  const header = String.fromCharCode(...data.subarray(0, 4));
-  if (header === 'NESM' && data[4] === 0x1a) return 'NSF';
-  if (header === 'NSFE' || header === 'HESM' || header === 'KSCC' || header === 'KSSX' || header === 'GYMX') {
-    return { NSFE: 'NSFE', HESM: 'HES', KSCC: 'KSS', KSSX: 'KSS', GYMX: 'GYM' }[header];
-  }
-  if (header === 'SNES' && String.fromCharCode(...data.subarray(4, 8)) === '-SPC') return 'SPC';
-  if (header === 'ZXAY') return 'AY';
-  if (header.startsWith('GBS') && data[3] === 1) return 'GBS';
-  if (header === 'SAP\r' || header === 'SAP\n') return 'SAP';
-  if (header === 'Vgm ') return 'VGM';
-  if (header === 'PSID' || header === 'RSID') return 'SID';
-  const format = ext.toUpperCase();
-  if (header.startsWith('PSF') && data[3] === 0x21) return format === 'USF' ? 'USF' : 'MINIUSF';
-  if (header.startsWith('PSF') && data[3] === 0x22) return format === 'GSF' ? 'GSF' : 'MINIGSF';
-  // VGZ is gzip-wrapped VGM. GYM logs can omit the GYMX header.
-  if (data[0] === 0x1f && data[1] === 0x8b && (format === 'VGZ' || format === 'VGM')) return 'VGZ';
-  if (format === 'MDX' && isMdx(data)) return 'MDX';
-  // Farbrausch V2 modules have no signature; the decoder checks the version when it loads them.
-  if (format === 'V2M' && data.length >= 64) return 'V2M';
-  return format === 'GYM' ? format : undefined;
-}
-
-/** Sharp X68000 MXDRV song: a title ending in CR LF EOF (0x0d 0x0a 0x1a) near the start. */
-export function isMdx(data: Uint8Array): boolean {
-  for (let i = 0; i + 2 < Math.min(data.length, 1024); i++) {
-    if (data[i] === 0x0d && data[i + 1] === 0x0a && data[i + 2] === 0x1a) return true;
-  }
-  return false;
+  const spec = detectFormat(data, ext);
+  return spec?.family === 'console' ? spec.id : undefined;
 }
 
 /** The PDX sample bank an MDX song names (".pdx" added when missing), or undefined. */

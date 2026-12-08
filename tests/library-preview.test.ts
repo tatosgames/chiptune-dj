@@ -1,3 +1,4 @@
+import { GRID_CAPABILITIES } from '../src/audio/deck-engine';
 import { describe, expect, it, vi } from 'vitest';
 import { LibraryPreview } from '../src/audio/library-preview';
 import type { MixerEvent } from '../src/audio/protocol';
@@ -5,7 +6,7 @@ import type { ModuleMeta } from '../src/audio/xmp-engine';
 import type { Track } from '../src/dj/player';
 import { AppError, toErrorInfo } from '../src/errors';
 
-const meta: ModuleMeta = { title: 'Preview', format: 'MOD', channels: 4, length: 1, instruments: [], orderRows: [], durationMs: 2000 };
+const meta: ModuleMeta = { title: 'Preview', format: 'MOD', channels: 4, length: 1, instruments: [], orderRows: [], durationMs: 2000, capabilities: GRID_CAPABILITIES };
 
 function track(id: string, getData: Track['getData'] = async () => new ArrayBuffer(8)): Track {
   return { id, name: id, ext: 'MOD', source: 'set', getData };

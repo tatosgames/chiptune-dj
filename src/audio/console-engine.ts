@@ -1,5 +1,5 @@
 import { AppError } from '../errors';
-import type { DeckEngine } from './deck-engine';
+import { GRID_CAPABILITIES, type DeckEngine, type EngineCapabilities } from './deck-engine';
 import { createWasiImports } from './wasi-shim';
 import type { ChannelState, FrameInfo, ModuleMeta } from './xmp-engine';
 import { roleFromWave, waveFromVoiceName } from '../dj/roles';
@@ -33,6 +33,7 @@ const DEFAULT_DURATION_MS = 150_000;
 
 export class ConsoleEngine implements DeckEngine {
   readonly kind = 'console' as const;
+  capabilities: EngineCapabilities = { ...GRID_CAPABILITIES, grid: false };
   readonly jumpBeforeBoundary = false;
   private readonly exports: ConsoleExports;
   private context = 0;
@@ -111,9 +112,16 @@ export class ConsoleEngine implements DeckEngine {
     this.headData.set([0, 0, 0, orderRows[0], 1, 0, 0, this.duration, 0, count, length, 0, 0]);
     return {
       title: this.name || this.title() || this.format, format: this.format, channels: count,
-      length, orderRows, instruments: [], durationMs: this.duration, timeline: 'time',
+      length, orderRows, instruments: [], durationMs: this.duration,
       waves, roles: waves.map(roleFromWave),
-      seekable: !!ex.dj_seek && (ex.dj_seekable?.(this.context) ?? Number(this.format !== 'SID')) !== 0,
+      capabilities: this.capabilities = {
+        grid: false,
+        mute: count > 0,
+        meters: count > 0 && !!ex.dj_meters,
+        notesBetweenRows: false,
+        tempo: !!ex.dj_tempo,
+        seek: !!ex.dj_seek && (ex.dj_seekable?.(this.context) ?? Number(this.format !== 'SID')) !== 0,
+      },
     };
   }
 

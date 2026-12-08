@@ -1,0 +1,206 @@
+/**
+ * Every music format the app knows, in one place. Each entry says which engine plays it, how its bytes are
+ * recognised, whether the online catalog may serve it and which companion files it can name. The app (library,
+ * mixer), the Worker (download validation) and the catalog scripts all read this list, so adding a format means adding
+ * an entry here plus its engine.
+ *
+ * Plain TypeScript with no imports: Node runs it directly (Worker tests, catalog scripts) by stripping the types.
+ */
+
+export type FormatFamily = 'tracker' | 'midi' | 'console';
+
+/** Engine that plays a format: libxmp, the MIDI synth, or a console decoder (public/console/<engine>.wasm). */
+export type FormatEngine = 'xmp' | 'midi' | ConsoleEngineId;
+export type ConsoleEngineId = 'gme' | 'arcade' | 'usf' | 'gsf' | 'sid' | 'mdx' | 'v2m';
+
+export interface FormatSpec {
+  /** Canonical name, also what the UI shows for console formats. */
+  readonly id: string;
+  readonly family: FormatFamily;
+  readonly engine: FormatEngine;
+  /** File extensions, upper case. */
+  readonly extensions: readonly string[];
+  /** The bytes prove the format, whatever the file is called. */
+  readonly signature?: (bytes: Uint8Array) => boolean;
+  /** Plausibility check for a file known by its extension only (no signature, or a looser one). */
+  readonly check?: (bytes: Uint8Array) => boolean;
+  /** The online catalog may serve it (the Worker issues tickets and validates the download). */
+  readonly online?: boolean;
+  /** Not a song: a file another song loads (PSF library, PDX sample bank). */
+  readonly companionFile?: boolean;
+  /** Songs that can name companion files in their own folder. */
+  readonly companions?: 'psf' | 'pdx';
+  /** Converted to another format's bytes before playback (see src/formats/convert.ts). */
+  readonly convertTo?: string;
+}
+
+const ascii = (bytes: Uint8Array, offset: number, tag: string) =>
+  bytes.length >= offset + tag.length && [...tag].every((ch, i) => bytes[offset + i] === ch.charCodeAt(0));
+const text = (bytes: Uint8Array, start: number, end: number) => String.fromCharCode(...bytes.subarray(start, end));
+
+/** Offset of the MIDI header ("MThd") in the first 512 bytes, or -1. Handles RMID and MacBinary-wrapped files. */
+export function midiHeaderOffset(data: Uint8Array): number {
+  const end = Math.min(data.length - 4, 512);
+  for (let i = 0; i <= end; i++) {
+    if (data[i] === 0x4d && data[i + 1] === 0x54 && data[i + 2] === 0x68 && data[i + 3] === 0x64) return i;
+  }
+  return -1;
+}
+
+export function isMidi(data: Uint8Array): boolean {
+  if (data.length < 12) return false;
+  return (ascii(data, 0, 'RIFF') && ascii(data, 8, 'RMID')) || midiHeaderOffset(data) >= 0;
+}
+
+/** Sharp X68000 MXDRV song: a title ending in CR LF EOF (0x0d 0x0a 0x1a) near the start. */
+export function isMdx(data: Uint8Array): boolean {
+  for (let i = 0; i + 2 < Math.min(data.length, 1024); i++) {
+    if (data[i] === 0x0d && data[i + 1] === 0x0a && data[i + 2] === 0x1a) return true;
+  }
+  return false;
+}
+
+function isPdx(bytes: Uint8Array): boolean {
+  // 96 big-endian (offset, length) entries; samples follow the table and stay inside the file.
+  if (bytes.length < 96 * 8) return false;
+  const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  let any = false;
+  for (let i = 0; i < 96; i++) {
+    const offset = view.getUint32(i * 8);
+    const length = view.getUint32(i * 8 + 4);
+    if (!length) continue;
+    if (offset < 96 * 8 || offset + length > bytes.length + 16) return false;
+    any = true;
+  }
+  return any;
+}
+
+const MOD_TAG = /^(M\.K\.|M!K!|M&K!|N\.T\.|[0-9]CHN|[0-9]{2}CH|FLT[48]|EXO[48]|CD81|OKTA|OCTA|TDZ[1-3])$/;
+const gzip = (b: Uint8Array) => b.length >= 20 && b[0] === 0x1f && b[1] === 0x8b && b[2] === 0x08;
+const notHtml = (b: Uint8Array) => b.length > 0 && b[0] !== 0x3c;
+
+/** Formats libxmp plays besides the four with their own entry below. */
+const OTHER_TRACKERS = [
+  'MTM', 'STM', '669', 'FAR', 'MED', 'MMD0', 'MMD1', 'MMD2', 'MMD3', 'OKT', 'OKTA', 'ULT', 'PTM', 'MDL', 'DBM',
+  'AMF', 'GDM', 'IMF', 'PSM', 'RTM', 'UMX', 'FNK', 'DSM', 'LIQ', 'MGT', 'STX', 'SYM',
+];
+
+export const FORMATS: readonly FormatSpec[] = [
+  // Trackers: libxmp recognises the module itself; the checks only guard online downloads.
+  { id: 'MOD', family: 'tracker', engine: 'xmp', extensions: ['MOD'], online: true,
+    check: (b) => MOD_TAG.test(text(b, 1080, 1084)) },
+  { id: 'XM', family: 'tracker', engine: 'xmp', extensions: ['XM'], online: true, check: (b) => ascii(b, 0, 'Extended Module: ') },
+  { id: 'S3M', family: 'tracker', engine: 'xmp', extensions: ['S3M'], online: true, check: (b) => ascii(b, 44, 'SCRM') },
+  { id: 'IT', family: 'tracker', engine: 'xmp', extensions: ['IT'], online: true, check: (b) => ascii(b, 0, 'IMPM') },
+  ...OTHER_TRACKERS.map((ext): FormatSpec => ({ id: ext, family: 'tracker', engine: 'xmp', extensions: [ext] })),
+
+  { id: 'MIDI', family: 'midi', engine: 'midi', extensions: ['MID', 'MIDI', 'RMI', 'SMF', 'KAR'], online: true,
+    signature: isMidi, check: (b) => b.length >= 14 && (ascii(b, 0, 'MThd') || (ascii(b, 0, 'RIFF') && ascii(b, 8, 'RMID'))) },
+
+  // Game Music Emu.
+  { id: 'NSF', family: 'console', engine: 'gme', extensions: ['NSF'], online: true,
+    signature: (b) => b.length > 128 && ascii(b, 0, 'NESM\x1a') },
+  { id: 'NSFE', family: 'console', engine: 'gme', extensions: ['NSFE'], online: true, signature: (b) => ascii(b, 0, 'NSFE') },
+  { id: 'SPC', family: 'console', engine: 'gme', extensions: ['SPC'], online: true,
+    signature: (b) => ascii(b, 0, 'SNES-SPC700 Sound File Data') },
+  { id: 'GBS', family: 'console', engine: 'gme', extensions: ['GBS'], online: true,
+    signature: (b) => b.length > 112 && ascii(b, 0, 'GBS\x01') },
+  { id: 'VGM', family: 'console', engine: 'gme', extensions: ['VGM'], online: true, signature: (b) => ascii(b, 0, 'Vgm ') },
+  // gzip-wrapped VGM; some packs keep the .vgm name.
+  { id: 'VGZ', family: 'console', engine: 'gme', extensions: ['VGZ', 'VGM'], online: true, check: gzip },
+  { id: 'AY', family: 'console', engine: 'gme', extensions: ['AY'], online: true, signature: (b) => ascii(b, 0, 'ZXAYEMUL') },
+  { id: 'HES', family: 'console', engine: 'gme', extensions: ['HES'], online: true, signature: (b) => ascii(b, 0, 'HESM') },
+  { id: 'KSS', family: 'console', engine: 'gme', extensions: ['KSS'], online: true,
+    signature: (b) => ascii(b, 0, 'KSCC') || ascii(b, 0, 'KSSX') },
+  { id: 'SAP', family: 'console', engine: 'gme', extensions: ['SAP'], online: true,
+    signature: (b) => ascii(b, 0, 'SAP\r') || ascii(b, 0, 'SAP\n') },
+  // GYM logs can omit the GYMX header.
+  { id: 'GYM', family: 'console', engine: 'gme', extensions: ['GYM'], signature: (b) => ascii(b, 0, 'GYMX'), check: notHtml },
+
+  // Nintendo 64 and Game Boy Advance rips (PSF). A mini file names its library with `_lib` tags.
+  { id: 'MINIUSF', family: 'console', engine: 'usf', extensions: ['MINIUSF'], online: true, companions: 'psf',
+    signature: (b) => ascii(b, 0, 'PSF\x21') },
+  { id: 'USF', family: 'console', engine: 'usf', extensions: ['USF'], online: true, companions: 'psf',
+    signature: (b) => ascii(b, 0, 'PSF\x21') },
+  { id: 'USFLIB', family: 'console', engine: 'usf', extensions: ['USFLIB'], companionFile: true, signature: (b) => ascii(b, 0, 'PSF\x21') },
+  { id: 'MINIGSF', family: 'console', engine: 'gsf', extensions: ['MINIGSF'], online: true, companions: 'psf',
+    signature: (b) => ascii(b, 0, 'PSF\x22') },
+  { id: 'GSF', family: 'console', engine: 'gsf', extensions: ['GSF'], online: true, companions: 'psf',
+    signature: (b) => ascii(b, 0, 'PSF\x22') },
+  { id: 'GSFLIB', family: 'console', engine: 'gsf', extensions: ['GSFLIB'], companionFile: true, signature: (b) => ascii(b, 0, 'PSF\x22') },
+
+  // Commodore 64. RSID needs the C64 ROMs, so it is recognised but refused by the decoder.
+  { id: 'SID', family: 'console', engine: 'sid', extensions: ['SID'], online: true,
+    signature: (b) => b.length >= 0x7c && (ascii(b, 0, 'PSID') || ascii(b, 0, 'RSID')),
+    check: (b) => b.length >= 0x7c && ascii(b, 0, 'PSID') },
+
+  // Sharp X68000: the song names an optional PDX sample bank.
+  { id: 'MDX', family: 'console', engine: 'mdx', extensions: ['MDX'], online: true, companions: 'pdx', check: isMdx },
+  { id: 'PDX', family: 'console', engine: 'mdx', extensions: ['PDX'], companionFile: true, check: isPdx },
+
+  // Farbrausch V2 modules have no signature; the decoder checks the version when it loads them.
+  { id: 'V2M', family: 'console', engine: 'v2m', extensions: ['V2M'], online: true,
+    check: (b) => {
+      if (b.length < 64 || !notHtml(b)) return false;
+      const timediv = new DataView(b.buffer, b.byteOffset, b.byteLength).getUint32(0, true);
+      return timediv > 0 && timediv < 1 << 24;
+    } },
+];
+
+const extensionOf = (ext: string) => ext.replace(/^\./, '').toUpperCase();
+
+/** Formats a file extension can stand for, most specific first. */
+export function formatsForExtension(ext: string): FormatSpec[] {
+  const wanted = extensionOf(ext);
+  return FORMATS.filter((spec) => spec.extensions.includes(wanted));
+}
+
+export function formatById(id: string): FormatSpec | undefined {
+  return FORMATS.find((spec) => spec.id === id.toUpperCase());
+}
+
+/**
+ * The format of a file from its bytes and extension: a format of that extension whose signature or check passes,
+ * else any format whose signature the bytes carry. Trackers and MIDI fall back to their extension (their engines
+ * recognise the data themselves). Companion files (libraries, sample banks) are never songs.
+ */
+export function detectFormat(bytes: Uint8Array, ext = ''): FormatSpec | undefined {
+  const byExtension = formatsForExtension(ext).filter((spec) => !spec.companionFile);
+  for (const spec of byExtension) {
+    if (spec.signature?.(bytes) || (spec.check?.(bytes) ?? false)) return spec;
+  }
+  const signed = FORMATS.find((spec) => !spec.companionFile && spec.signature?.(bytes));
+  if (signed) return signed;
+  return byExtension.find((spec) => spec.family !== 'console');
+}
+
+/** Whether a file with this extension can be offered as a song (the bytes are checked when it loads). */
+export function playableExtension(ext: string): boolean {
+  return formatsForExtension(ext).some((spec) => !spec.companionFile);
+}
+
+/** Companion files (PSF libraries, PDX banks) kept beside songs instead of listed as songs. */
+export function isCompanionExtension(ext: string): boolean {
+  return formatsForExtension(ext).some((spec) => spec.companionFile);
+}
+
+/** Songs that can name companion files (PSF libraries, a PDX bank) to fetch from their folder. */
+export function namesCompanions(ext: string): boolean {
+  return formatsForExtension(ext).some((spec) => !!spec.companions);
+}
+
+/** Extensions the online catalog may serve as songs. */
+export const ONLINE_AUDIO_EXTENSIONS: ReadonlySet<string> =
+  new Set(FORMATS.filter((spec) => spec.online && !spec.companionFile).flatMap((spec) => spec.extensions));
+
+/** Extensions of files the Worker may fetch beside a song (named by the song, from the same folder). */
+export const ONLINE_COMPANION_EXTENSIONS: ReadonlySet<string> =
+  new Set(FORMATS.filter((spec) => spec.companionFile).flatMap((spec) => spec.extensions));
+
+/**
+ * Whether downloaded bytes are what a file of this extension should hold (the Worker refuses error pages and wrong
+ * files). Stricter than detectFormat: an extension-only format must pass its check.
+ */
+export function validDownload(bytes: Uint8Array, ext: string): boolean {
+  return formatsForExtension(ext).some((spec) => (spec.check ?? spec.signature)?.(bytes) ?? false);
+}

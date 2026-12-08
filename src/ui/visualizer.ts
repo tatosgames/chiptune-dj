@@ -1,3 +1,4 @@
+import { capabilitiesOf, onGrid } from '../audio/deck-engine';
 import type { Mixer } from '../audio/mixer';
 import type { DeckId, MixerEvent } from '../audio/protocol';
 import type { Player } from '../dj/player';
@@ -93,7 +94,7 @@ export class Visualizer {
     timeline.onpointerdown = (ev) => {
       const state = this.mixer.state[this.player.active];
       const length = state.info?.length ?? 0;
-      if (ev.button !== 0 || this.scrub || length <= 0 || this.mixer.meta[this.player.active]?.seekable === false) return;
+      if (ev.button !== 0 || this.scrub || length <= 0 || !capabilitiesOf(this.mixer.meta[this.player.active]).seek) return;
       timeline.setPointerCapture(ev.pointerId);
       this.scrub = { pointerId: ev.pointerId, length, position: this.timelinePosition(ev.clientX, length) };
       this.updateTimeline();
@@ -114,7 +115,7 @@ export class Visualizer {
     timeline.onlostpointercapture = (ev) => this.endScrub(ev.pointerId);
     timeline.onkeydown = (ev) => {
       const info = this.mixer.state[this.player.active].info;
-      if (!info?.length || this.scrub || this.mixer.meta[this.player.active]?.seekable === false) return;
+      if (!info?.length || this.scrub || !capabilitiesOf(this.mixer.meta[this.player.active]).seek) return;
       let order = info.pos;
       switch (ev.key) {
         case 'ArrowLeft':
@@ -147,7 +148,7 @@ export class Visualizer {
     const info = this.mixer.state[this.player.active].info;
     const length = info?.length ?? 0;
     const order = this.scrub ? Math.floor(this.scrub.position) : info?.pos ?? 0;
-    const canSeek = length > 0 && this.mixer.meta[this.player.active]?.seekable !== false;
+    const canSeek = length > 0 && capabilitiesOf(this.mixer.meta[this.player.active]).seek;
     this.timeline.tabIndex = canSeek ? 0 : -1;
     this.timeline.setAttribute('aria-disabled', String(!canSeek));
     this.timeline.setAttribute('aria-valuemax', String(Math.max(1, length)));
@@ -230,7 +231,7 @@ export class Visualizer {
     }
     const view = this.player.view();
     const active = view.active;
-    const lastActive = this.mixer.meta[active]?.timeline === 'time' ? null : this.last[active];
+    const lastActive = !onGrid(this.mixer.meta[active]) ? null : this.last[active];
     const lanes = Math.max(1, lastActive?.channels ?? this.mixer.meta[active]?.channels ?? 4);
     const stripH = STRIP_H * dpr;
     const rainH = h - stripH - 4 * dpr;
@@ -316,7 +317,7 @@ export class Visualizer {
   private drawOrders(g: CanvasRenderingContext2D, w: number, h: number, stripH: number, dpr: number, autoDj: boolean) {
     const active = this.player.active;
     const info = this.mixer.state[active].info;
-    const timeBased = this.mixer.meta[active]?.timeline === 'time';
+    const timeBased = !onGrid(this.mixer.meta[active]);
     const ev = timeBased ? info : this.last[active] ?? info;
     const len = ev?.length ?? this.mixer.meta[this.player.active]?.length ?? 0;
     const y = h - stripH;

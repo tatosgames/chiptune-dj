@@ -1,4 +1,4 @@
-import { ONLINE_AUDIO_EXTENSIONS, ONLINE_COMPANION_EXTENSIONS } from './online-formats.ts';
+import { ONLINE_AUDIO_EXTENSIONS, ONLINE_COMPANION_EXTENSIONS } from '../formats/registry.ts';
 
 export function archiveFileName(path) {
   const filename = path.slice(path.lastIndexOf('/') + 1);

@@ -1,17 +1,10 @@
 import { AppError } from '../errors';
 import { reportError } from '../error-center';
 import type { Track } from '../dj/player';
-import { isMidi } from '../audio/deck-engine';
-import { consoleDecoder, consoleFormat } from '../audio/console-format';
+import { detectFormat, isCompanionExtension, playableExtension } from '../formats/registry';
 import { chiptunePage, EMPTY_COLLECTION_STATE, type CollectionState, type CollectionTrack } from './collection';
 import { readMidiTempo } from './midi-tempo';
 import { companionReferences, localPsfCompanions, psfLibraryNames, resolveCompanions } from './psf-companions';
-
-/** Tracker formats offered for playback in the collection. */
-const TRACKER_EXTENSIONS = [
-  'mod', 'xm', 's3m', 'it', 'mtm', 'stm', '669', 'far', 'med', 'mmd0', 'mmd1', 'mmd2', 'mmd3', 'okt', 'okta',
-  'ult', 'ptm', 'mdl', 'dbm', 'amf', 'gdm', 'imf', 'psm', 'rtm', 'umx', 'fnk', 'dsm', 'liq', 'mgt', 'stx', 'sym',
-];
 
 interface StoredFile {
   id: string;
@@ -27,15 +20,15 @@ interface StoredFile {
 const DB_NAME = 'chiptune-dj';
 const STORE = 'files';
 const STATE_STORE = 'collection';
-const COMPANION_EXTENSIONS = new Set(['USFLIB', 'GSFLIB', 'PDX']);
 
 export interface LibraryTrack extends CollectionTrack {
   getData: Track['getData'];
   getCompanions?: Track['getCompanions'];
 }
 
+/** Whether a file with this extension can be played (src/formats/registry.ts). */
 export function supportedFormat(ext: string): boolean {
-  return ['MID', 'MIDI', 'RMI'].includes(ext) || !!consoleDecoder(ext) || TRACKER_EXTENSIONS.includes(ext.toLowerCase());
+  return playableExtension(ext);
 }
 
 function openDb(): Promise<IDBDatabase> {
@@ -190,10 +183,10 @@ export class Library {
     const all = await tx<StoredFile[]>(db, 'readonly', (s) => s.getAll() as IDBRequest<StoredFile[]>);
     const libraries = new Map<string, ArrayBuffer>();
     for (const file of all.sort((a, b) => a.addedAt - b.addedAt)) {
-      if (COMPANION_EXTENSIONS.has(extOf(file.name))) libraries.set(file.name, file.data);
+      if (isCompanionExtension(extOf(file.name))) libraries.set(file.name, file.data);
     }
     return all
-      .filter((file) => !COMPANION_EXTENSIONS.has(extOf(file.name)))
+      .filter((file) => !isCompanionExtension(extOf(file.name)))
       .map((f) => ({
         id: f.id,
         name: f.track?.name ?? titleFromFile(f.name),
@@ -205,8 +198,7 @@ export class Library {
         page: f.track?.page,
         description: f.track?.description,
         bpm: readMidiTempo(f.data) ?? f.track?.bpm,
-        playable: supportedFormat(f.track?.ext ?? extOf(f.name)) || !!consoleFormat(new Uint8Array(f.data)) ||
-          isMidi(new Uint8Array(f.data, 0, Math.min(f.data.byteLength, 512))),
+        playable: supportedFormat(f.track?.ext ?? extOf(f.name)) || !!detectFormat(new Uint8Array(f.data)),
         getData: () =>
           this.cached(f.id, async () => {
             const row = await tx<StoredFile>(db, 'readonly', (s) => s.get(f.id) as IDBRequest<StoredFile>);

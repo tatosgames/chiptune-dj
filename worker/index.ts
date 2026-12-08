@@ -1,3 +1,4 @@
+import { validDownload } from '../src/formats/registry.ts';
 import { archiveCompanionSource as companionUrl, archivePlayableSource as audioUrl } from '../src/library/archive-index.mjs';
 
 interface RateLimiter {
@@ -138,86 +139,6 @@ async function requestUpstream(fetcher: typeof fetch, url: string): Promise<Resp
   throw new HttpError(502, 'The source could not complete this request');
 }
 
-function looksLikeAudio(bytes: Uint8Array, ext: string): boolean {
-  const at = (offset: number, tag: string) =>
-    [...tag].every((character, i) => bytes[offset + i] === character.charCodeAt(0));
-  switch (ext) {
-    case 'MID':
-    case 'MIDI':
-    case 'RMI':
-      return bytes.length >= 14 && (at(0, 'MThd') || (at(0, 'RIFF') && at(8, 'RMID')));
-    case 'XM':
-      return at(0, 'Extended Module: ');
-    case 'S3M':
-      return at(44, 'SCRM');
-    case 'IT':
-      return at(0, 'IMPM');
-    case 'NSF':
-      return bytes.length > 128 && at(0, 'NESM\x1a');
-    case 'NSFE':
-      return at(0, 'NSFE');
-    case 'SPC':
-      return at(0, 'SNES-SPC700 Sound File Data');
-    case 'GBS':
-      return bytes.length > 112 && at(0, 'GBS\x01');
-    case 'VGM':
-      return at(0, 'Vgm ');
-    case 'VGZ':
-      return bytes.length >= 20 && at(0, '\x1f\x8b\x08');
-    case 'AY':
-      return at(0, 'ZXAYEMUL');
-    case 'HES':
-      return at(0, 'HESM');
-    case 'KSS':
-      return at(0, 'KSCC') || at(0, 'KSSX');
-    case 'SAP':
-      return at(0, 'SAP\r') || at(0, 'SAP\n');
-    case 'USF':
-    case 'MINIUSF':
-    case 'USFLIB':
-      return at(0, 'PSF\x21');
-    case 'GSF':
-    case 'MINIGSF':
-    case 'GSFLIB':
-      return at(0, 'PSF\x22');
-    case 'MDX':
-      // A title ended by CR LF EOF, then the PDX name.
-      for (let i = 0; i + 2 < Math.min(bytes.length, 1024); i++) {
-        if (bytes[i] === 0x0d && bytes[i + 1] === 0x0a && bytes[i + 2] === 0x1a) return true;
-      }
-      return false;
-    case 'V2M': {
-      // No signature: a plausible header (time division, length) and not an HTML error page.
-      if (bytes.length < 64 || bytes[0] === 0x3c) return false;
-      const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
-      const timediv = view.getUint32(0, true);
-      return timediv > 0 && timediv < 1 << 24;
-    }
-    case 'PDX': {
-      // 96 big-endian (offset, length) entries; samples follow the table and stay inside the file.
-      if (bytes.length < 96 * 8) return false;
-      const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
-      let any = false;
-      for (let i = 0; i < 96; i++) {
-        const offset = view.getUint32(i * 8);
-        const length = view.getUint32(i * 8 + 4);
-        if (!length) continue;
-        if (offset < 96 * 8 || offset + length > bytes.length + 16) return false;
-        any = true;
-      }
-      return any;
-    }
-    case 'SID':
-      return bytes.length >= 0x7c && at(0, 'PSID');
-    case 'MOD': {
-      const tag = decoder.decode(bytes.subarray(1080, 1084));
-      return /^(M\.K\.|M!K!|M&K!|N\.T\.|[0-9]CHN|[0-9]{2}CH|FLT[48]|EXO[48]|CD81|OKTA|OCTA|TDZ[1-3])$/.test(tag);
-    }
-    default:
-      return false;
-  }
-}
-
 function trackFromSearch(row: unknown): SearchItem | undefined {
   if (!row || typeof row !== 'object') return;
   const { song_id: id, file } = row as { song_id?: unknown; file?: unknown };
@@ -338,13 +259,13 @@ export function createWorker(fetcher: typeof fetch = fetch, clock: () => number 
           const ext = name.match(/\.([a-z0-9]{1,12})$/i)?.[1].toUpperCase() ?? '';
           const href = await findCompanion(fetcher, ticket.url, name, ext);
           const data = await readLimited(await requestUpstream(fetcher, href), MAX_AUDIO_BYTES);
-          if (!looksLikeAudio(new Uint8Array(data), ext)) throw new HttpError(502, 'The source did not return the expected companion file');
+          if (!validDownload(new Uint8Array(data), ext)) throw new HttpError(502, 'The source did not return the expected companion file');
           const headers = responseHeaders(origin);
           headers.set('Content-Type', 'application/octet-stream');
           return new Response(data, { headers });
         }
         const data = await readLimited(await requestUpstream(fetcher, ticket.url), MAX_AUDIO_BYTES);
-        if (!looksLikeAudio(new Uint8Array(data), ticket.ext)) throw new HttpError(502, 'The source did not return the expected audio format');
+        if (!validDownload(new Uint8Array(data), ticket.ext)) throw new HttpError(502, 'The source did not return the expected audio format');
         const headers = responseHeaders(origin);
         headers.set('Content-Type', 'application/octet-stream');
         return new Response(data, { headers });

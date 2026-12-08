@@ -11,7 +11,7 @@ import {
 } from './collection';
 import { Library, type LibraryTrack } from './library';
 import { OnlineLibrary } from './online';
-import { ONLINE_AUDIO_EXTENSIONS } from './online-formats';
+import { ONLINE_AUDIO_EXTENSIONS } from '../formats/registry';
 import { LibraryArchive, type ArchiveFilters, type ArchivePage } from './archive';
 
 export class LibraryController {

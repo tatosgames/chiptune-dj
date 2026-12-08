@@ -1,11 +1,51 @@
 import type { FrameInfo, ModuleMeta } from './xmp-engine';
 
 /**
+ * What an engine can do with the track it loaded. Player, Auto DJ, worklet and UI ask these instead of checking which
+ * engine they talk to, so a decoder that gains a feature (meters, tempo) gets every system built on it.
+ */
+export interface EngineCapabilities {
+  /**
+   * Rows and order positions are musical: quantized jumps and synced starts, pattern loops, row-rate beat matching.
+   * false: the timeline is a sequence of time segments (console decoders).
+   */
+  grid: boolean;
+  /** Channels can be muted one by one. */
+  mute: boolean;
+  /** Level and note per channel while playing (channel strips, roles, key). */
+  meters: boolean;
+  /** Notes can start between rows, so they are reported every slice (MIDI). */
+  notesBetweenRows: boolean;
+  /** Playback speed can change (tempo matching, manual tempo). */
+  tempo: boolean;
+  /** The position can change while loaded (jumps, seek bar). */
+  seek: boolean;
+}
+
+/** Trackers (libxmp) do everything on a row grid. */
+export const GRID_CAPABILITIES: EngineCapabilities = {
+  grid: true, mute: true, meters: true, notesBetweenRows: false, tempo: true, seek: true,
+};
+
+/** The capabilities of a loaded track; tracks loaded before capabilities existed behave like trackers. */
+export function capabilitiesOf(meta: ModuleMeta | null | undefined): EngineCapabilities {
+  return meta?.capabilities ?? GRID_CAPABILITIES;
+}
+
+/** Whether a deck's track plays on a musical row grid (false for time-segment engines). */
+export function onGrid(meta: ModuleMeta | null | undefined): boolean {
+  return capabilitiesOf(meta).grid;
+}
+
+/**
  * What the worklet needs from a playback engine. Every format is mapped onto the tracker model:
  * order positions (MIDI: bars), rows (MIDI: 16th notes), channels (MIDI: used MIDI channels).
  */
 export interface DeckEngine {
+  /** For diagnostics only: behaviour follows the capabilities in the loaded ModuleMeta. */
   readonly kind: 'tracker' | 'midi' | 'console';
+  /** What the engine can do with the loaded track (also in the ModuleMeta that load() returns). */
+  readonly capabilities: EngineCapabilities;
   /** Intro/outro analysis for the Auto DJ; engines without note data (console formats) leave it out. */
   analyze?(): import('../dj/analysis').TrackAnalysis;
   /** Back to the start with fresh playback state (after the loudness meter rendered ahead). Not for console engines. */
@@ -29,17 +69,4 @@ export interface DeckEngine {
   setTempoRelative(factor: number): void;
 }
 
-/** Offset of the MIDI header ("MThd") in the first 512 bytes, or -1. Handles RMID and MacBinary-wrapped files. */
-export function midiHeaderOffset(data: Uint8Array): number {
-  const end = Math.min(data.length - 4, 512);
-  for (let i = 0; i <= end; i++) {
-    if (data[i] === 0x4d && data[i + 1] === 0x54 && data[i + 2] === 0x68 && data[i + 3] === 0x64) return i;
-  }
-  return -1;
-}
-
-export function isMidi(data: Uint8Array): boolean {
-  if (data.length < 12) return false;
-  const tag = (o: number) => String.fromCharCode(data[o], data[o + 1], data[o + 2], data[o + 3]);
-  return (tag(0) === 'RIFF' && tag(8) === 'RMID') || midiHeaderOffset(data) >= 0;
-}
+export { isMidi, midiHeaderOffset } from '../formats/registry';

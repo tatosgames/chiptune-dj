@@ -1,3 +1,4 @@
+import { GRID_CAPABILITIES } from '../src/audio/deck-engine';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { DeckId, DeckState, MixerCommand, MixerEvent } from '../src/audio/protocol';
 import type { FrameInfo, ModuleMeta } from '../src/audio/xmp-engine';
@@ -11,7 +12,7 @@ function info(over: Partial<FrameInfo> = {}): FrameInfo {
   };
 }
 
-const META: ModuleMeta = { title: 't', format: 'Protracker', channels: 4, length: 20, instruments: [], orderRows: [], durationMs: 120_000 };
+const META: ModuleMeta = { title: 't', format: 'Protracker', channels: 4, length: 20, instruments: [], orderRows: [], durationMs: 120_000, capabilities: GRID_CAPABILITIES };
 
 class FakeMixer implements MixerPort {
   private wallStart = Date.now();
@@ -288,7 +289,7 @@ describe('Player with Auto DJ', () => {
     player.setAutoDj(true);
     await player.playIndex(0);
     await flush();
-    mixer.meta[0] = { ...META, format: 'SPC', timeline: 'time' };
+    mixer.meta[0] = { ...META, format: 'SPC', capabilities: { ...GRID_CAPABILITIES, grid: false } };
     const deck = { ...mixer.state[0], info: info({ bpm: 0, timeMs: 117_000 }) };
     mixer.emit({ type: 'state', deck: 0, state: deck });
     expect(mixer.last('play')).toMatchObject({ deck: 1, syncTo: 0, quantize: 'now' });

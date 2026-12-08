@@ -1,5 +1,5 @@
 import { BasicMIDI, SoundBankLoader, SpessaSynthProcessor, SpessaSynthSequencer, type BasicSoundBank } from 'spessasynth_core';
-import { midiHeaderOffset, type DeckEngine } from './deck-engine';
+import { GRID_CAPABILITIES, midiHeaderOffset, type DeckEngine, type EngineCapabilities } from './deck-engine';
 import { AppError } from '../errors';
 import { finishAnalysis, type RawStep, type TrackAnalysis } from '../dj/analysis';
 import { RoleTally, roleFromProgram } from '../dj/roles';
@@ -26,6 +26,7 @@ interface TempoSegment {
  */
 export class MidiEngine implements DeckEngine {
   readonly kind = 'midi' as const;
+  readonly capabilities: EngineCapabilities = { ...GRID_CAPABILITIES, notesBetweenRows: true };
   readonly jumpBeforeBoundary = false;
   private synth: SpessaSynthProcessor | null = null;
   private seq: SpessaSynthSequencer | null = null;
@@ -101,6 +102,7 @@ export class MidiEngine implements DeckEngine {
       instruments: [],
       orderRows: new Array(this.lengthBars).fill(ROWS_PER_BAR),
       durationMs: Math.round(midi.duration * 1000),
+      capabilities: this.capabilities,
     };
   }
 

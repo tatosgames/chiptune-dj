@@ -1,3 +1,4 @@
+import { capabilitiesOf, onGrid } from '../audio/deck-engine';
 import type { Mixer } from '../audio/mixer';
 import type { Player, Track } from '../dj/player';
 import { perceivedBpm } from '../dj/tempo';
@@ -343,10 +344,10 @@ export class View {
       this.playBtn.setAttribute('aria-label', v.playing ? 'Pause' : 'Play');
     }
     this.loopBtn.setAttribute('aria-pressed', String(s.loopPattern));
-    this.loopBtn.setAttribute('aria-label', meta?.timeline === 'time' ? 'Loop two bars' : 'Loop pattern');
-    this.backBtn.disabled = this.forwardBtn.disabled = meta?.seekable === false;
-    this.backBtn.setAttribute('aria-label', meta?.timeline === 'time' ? 'Previous time segment' : 'Previous pattern');
-    this.forwardBtn.setAttribute('aria-label', meta?.timeline === 'time' ? 'Next time segment' : 'Next pattern');
+    this.loopBtn.setAttribute('aria-label', !onGrid(meta) ? 'Loop two bars' : 'Loop pattern');
+    this.backBtn.disabled = this.forwardBtn.disabled = !capabilitiesOf(meta).seek;
+    this.backBtn.setAttribute('aria-label', !onGrid(meta) ? 'Previous time segment' : 'Previous pattern');
+    this.forwardBtn.setAttribute('aria-label', !onGrid(meta) ? 'Next time segment' : 'Next pattern');
 
     const track = p.track;
     this.title.textContent = meta?.title || track?.name || '';

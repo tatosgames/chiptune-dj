@@ -58,7 +58,7 @@ describe('bundled console catalog', () => {
     const bytes = format === 'VGZ' ? gunzipSync(file) : file;
     const engine = new ConsoleEngine(moduleFor(consoleDecoder(format, bytes)!), format, '', companionsFor(track));
     try {
-      expect(engine.load(bytes, 48_000)).toMatchObject({ format, timeline: 'time' });
+      expect(engine.load(bytes, 48_000)).toMatchObject({ format, capabilities: { grid: false } });
       expect(hasAudibleOutput(engine)).toBe(true);
       expect(engine.info()).toMatchObject({ bpm: 0 });
     } finally {

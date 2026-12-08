@@ -170,7 +170,7 @@ class DjMixerProcessor extends AudioWorkletProcessor {
           d.loopPattern = false;
           d.loopOrder = -1;
           d.timeLoop = null;
-          d.beats = engine.kind === 'console' ? new BeatTracker(sampleRate) : null;
+          d.beats = !engine.capabilities.grid ? new BeatTracker(sampleRate) : null;
           d.pendingJump = null;
           d.pendingStart = null;
           d.lastPos = -1;
@@ -208,7 +208,7 @@ class DjMixerProcessor extends AudioWorkletProcessor {
           engine.setPosition(0);
         }
         if (cmd.syncTo !== undefined && cmd.quantize && cmd.quantize !== 'now' &&
-          this.decks[cmd.syncTo].playing && this.decks[cmd.syncTo].engine?.kind !== 'console') {
+          this.decks[cmd.syncTo].playing && this.decks[cmd.syncTo].engine?.capabilities.grid) {
           d.pendingStart = { syncTo: cmd.syncTo, quantize: cmd.quantize, matchTempo: cmd.matchTempo };
         } else {
           d.playing = true;
@@ -225,7 +225,7 @@ class DjMixerProcessor extends AudioWorkletProcessor {
         break;
       case 'jump':
         if (!d.loaded) break;
-        if (cmd.quantize === 'now' || !d.playing || engine.kind === 'console') {
+        if (cmd.quantize === 'now' || !d.playing || !engine.capabilities.grid) {
           engine.setPosition(cmd.order, cmd.row);
           if (d.loopPattern) d.loopOrder = cmd.order;
           d.pendingJump = null;
@@ -237,7 +237,7 @@ class DjMixerProcessor extends AudioWorkletProcessor {
         }
         break;
       case 'loopPattern':
-        if (engine.kind === 'console') {
+        if (!engine.capabilities.grid) {
           if (!d.loaded) break;
           d.loopPattern = cmd.enabled;
           d.loopOrder = -1;
@@ -374,7 +374,7 @@ class DjMixerProcessor extends AudioWorkletProcessor {
       d.lastRow = row;
     }
     // Tracker notes are read only on row starts; MIDI notes can fall between rows, so they are flushed every slice.
-    const notes = newRow || engine.kind === 'midi' ? engine.rowNotes() : [];
+    const notes = newRow || engine.capabilities.notesBetweenRows ? engine.rowNotes() : [];
     if (newRow || notes.length) this.emitRow(id, time, newRow, notes);
     // The waiting deck begins its row 0 within one sub-chunk (< 1 ms) of our new row.
     const otherId: DeckId = id === 0 ? 1 : 0;
@@ -415,7 +415,7 @@ class DjMixerProcessor extends AudioWorkletProcessor {
       // Edges first for both decks, so sync decisions use the same instant.
       for (const id of [0, 1] as DeckId[]) {
         const d = this.decks[id];
-        if (d.loaded && d.playing && d.engine?.kind !== 'console') {
+        if (d.loaded && d.playing && d.engine?.capabilities.grid) {
           const e = lastTickEdges(d.engine!.head());
           d.edge.row = e.row; d.edge.beat = e.beat; d.edge.pattern = e.pattern;
         } else {

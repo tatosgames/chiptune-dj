@@ -1,3 +1,4 @@
+import { capabilitiesOf, onGrid } from '../audio/deck-engine';
 import { loopSeconds } from '../audio/time-loop';
 import { reportError } from '../error-center';
 import type { DeckId, DeckState, MixerCommand, MixerEvent, Quantize, TrackLoadOptions } from '../audio/protocol';
@@ -338,7 +339,7 @@ export class Player {
   /** Jump relative to the current order position, landing on the chosen boundary. */
   jumpBy(delta: number, quantize: Quantize = 'beat'): void {
     const info = this.mixer.state[this.active].info;
-    if (!info || this.loading || this.mixer.meta[this.active]?.seekable === false) return;
+    if (!info || this.loading || !capabilitiesOf(this.mixer.meta[this.active]).seek) return;
     const target = Math.min(info.length - 1, Math.max(0, info.pos + delta));
     if (target === info.pos) return;
     if (this.mix?.seek) {
@@ -353,13 +354,13 @@ export class Player {
     const track = this.track;
     const from = this.active;
     const meta = this.mixer.meta[from];
-    if (!track || !meta?.length || meta.seekable === false || this.loading ||
+    if (!track || !meta?.length || !capabilitiesOf(meta).seek || this.loading ||
       !Number.isInteger(order) || !Number.isFinite(rowFraction)) return;
     order = Math.max(0, Math.min(order, meta.length - 1));
     const live = this.mixer.state[from];
     const rows = meta.orderRows[order] || live.info?.numRows || 64;
     const position = Math.max(0, Math.min(rows - 1, rowFraction * rows));
-    if (meta.timeline === 'time') {
+    if (!onGrid(meta)) {
       if (this.mix) return;
       this.mixer.send({ type: 'jump', deck: from, order, row: Math.floor(position), quantize: 'now' });
       return;
@@ -406,7 +407,7 @@ export class Player {
 
   toggleLoop(): void {
     const s = this.mixer.state[this.active];
-    if (this.mixer.meta[this.active]?.timeline === 'time') {
+    if (!onGrid(this.mixer.meta[this.active])) {
       // Console tracks have no patterns: loop two bars of audio, from the track's BPM when known.
       if (this.mix) return;
       const bpm = this.track?.bpm;
@@ -552,7 +553,7 @@ export class Player {
   }
 
   private timeBased(from: DeckId, to: DeckId): boolean {
-    return this.mixer.meta[from]?.timeline === 'time' || this.mixer.meta[to]?.timeline === 'time';
+    return !onGrid(this.mixer.meta[from]) || !onGrid(this.mixer.meta[to]);
   }
 
   setTransition(mode: TransitionMode): void {
@@ -566,11 +567,11 @@ export class Player {
     const info = s.info;
     const seek = this.mix.seek;
     const rows = seek ? ROWS_PER_BAR : (info?.numRows || 64) * this.settings.fadePatterns;
-    let seconds = this.mixer.meta[this.mix.from]?.timeline === 'time' && info
+    let seconds = !onGrid(this.mixer.meta[this.mix.from]) && info
       ? Math.max(0.15, Math.min(4, (info.totalMs - info.timeMs) / 1000))
       : (info && secondsForRows(rows, info.bpm, info.speed, s.tempoFactor)) || (seek ? 2 : 8);
     const outgoing = this.mixer.meta[this.mix.from]?.analysis;
-    if (!seek && outgoing && info && this.mixer.meta[this.mix.from]?.timeline !== 'time') {
+    if (!seek && outgoing && info && onGrid(this.mixer.meta[this.mix.from])) {
       // Intro/outro mix: the shorter of A's outro and B's intro, between two bars and 4 patterns of A.
       const bar = secondsForRows(ROWS_PER_BAR, info.bpm, info.speed, s.tempoFactor) || 1;
       const plan = planTransition(outgoing, this.mixer.meta[this.mix.to]?.analysis, s.tempoFactor, this.mix.match.factor, bar * MIN_MIX_BARS,
@@ -789,7 +790,7 @@ export class Player {
         if (ev.deck !== this.active) break;
         if (ev.state.playing) void this.preloadNext();
         const info = ev.state.info;
-        if (this.autoDj && this.timers.pause === null && ev.state.playing && info && this.mixer.meta[this.active]?.timeline === 'time' &&
+        if (this.autoDj && this.timers.pause === null && ev.state.playing && info && !onGrid(this.mixer.meta[this.active]) &&
           info.totalMs - info.timeMs <= 4000) this.startMix('now');
         this.changed();
         break;

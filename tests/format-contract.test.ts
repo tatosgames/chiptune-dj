@@ -1,0 +1,154 @@
+/**
+ * Every format in src/formats/registry.ts against the systems built on it: detection, the engine that plays it and
+ * the capabilities that engine declares. A capability is only declared when it works: muting must silence, seeking
+ * must move, tempo must change the rate, meters must report. Samples come from the bundled catalog and test fixtures.
+ */
+import { existsSync, readFileSync } from 'node:fs';
+import { gunzipSync } from 'node:zlib';
+import { describe, expect, it } from 'vitest';
+import { ConsoleEngine } from '../src/audio/console-engine';
+import { consoleDecoder } from '../src/audio/console-format';
+import type { DeckEngine } from '../src/audio/deck-engine';
+import { MidiEngine } from '../src/audio/midi-engine';
+import { XmpEngine } from '../src/audio/xmp-engine';
+import {
+  FORMATS, ONLINE_AUDIO_EXTENSIONS, ONLINE_COMPANION_EXTENSIONS, detectFormat, isCompanionExtension, namesCompanions,
+  playableExtension, validDownload,
+} from '../src/formats/registry';
+import { writeTestMdx } from './fixtures/mdx';
+
+const publicDir = new URL('../public/', import.meta.url);
+const read = (path: string) => new Uint8Array(readFileSync(new URL(path, publicDir)));
+const catalog = JSON.parse(readFileSync(new URL('song/catalog.json', publicDir), 'utf8')) as
+  { tracks: { file?: string; dependencies?: string[] }[] };
+const songPath = (file: string) => `song/${file.split('/').map(encodeURIComponent).join('/')}`;
+
+interface Sample { format: string; bytes: Uint8Array; companions?: Record<string, ArrayBuffer> }
+
+/** One sample per format: the first bundled catalog track of that extension, plus fixtures. */
+function samples(): Sample[] {
+  const found = new Map<string, Sample>();
+  for (const track of catalog.tracks) {
+    if (!track.file) continue;
+    const ext = track.file.split('.').at(-1)!.toUpperCase();
+    const bytes = read(songPath(track.file));
+    const spec = detectFormat(bytes, ext);
+    if (!spec || found.has(spec.id)) continue;
+    const companions = Object.fromEntries((track.dependencies ?? []).map((file) =>
+      [file.split('/').at(-1)!, read(songPath(file)).slice().buffer]));
+    found.set(spec.id, { format: spec.id, bytes, companions });
+  }
+  const { mdx, pdx } = writeTestMdx();
+  found.set('MDX', { format: 'MDX', bytes: mdx, companions: { 'TEST.PDX': pdx.slice().buffer } });
+  found.set('V2M', { format: 'V2M', bytes: new Uint8Array(readFileSync(new URL('./fixtures/test.v2m', import.meta.url))) });
+  return [...found.values()];
+}
+
+const xmpModule = new WebAssembly.Module(read('xmp.wasm'));
+const sf2 = readFileSync(new URL('soundfont/GXSCC_gm_033.sf2', publicDir));
+const bank = MidiEngine.parseBank(sf2.buffer.slice(sf2.byteOffset, sf2.byteOffset + sf2.byteLength) as ArrayBuffer);
+
+async function engineFor(sample: Sample): Promise<{ engine: DeckEngine; bytes: Uint8Array }> {
+  const spec = FORMATS.find((f) => f.id === sample.format)!;
+  if (spec.engine === 'xmp') return { engine: await XmpEngine.create(xmpModule), bytes: sample.bytes };
+  if (spec.engine === 'midi') return { engine: new MidiEngine(() => bank), bytes: sample.bytes };
+  const bytes = sample.format === 'VGZ' ? new Uint8Array(gunzipSync(sample.bytes)) : sample.bytes;
+  const decoder = consoleDecoder(sample.format, bytes)!;
+  return { engine: new ConsoleEngine(new WebAssembly.Module(read(`console/${decoder}.wasm`)), sample.format, '', sample.companions), bytes };
+}
+
+function rms(engine: DeckEngine, seconds: number, each?: () => void): number {
+  let sum = 0;
+  let n = 0;
+  for (let i = 0; i < Math.ceil((seconds * 48000) / 128); i++) {
+    const { left, right } = engine.render(128);
+    for (let j = 0; j < left.length; j++) { sum += left[j] * left[j] + right[j] * right[j]; n += 2; }
+    each?.();
+  }
+  return Math.sqrt(sum / Math.max(1, n));
+}
+
+describe('format registry', () => {
+  it('has a decoder for every console engine', () => {
+    for (const spec of FORMATS.filter((f) => f.family === 'console')) {
+      expect(existsSync(new URL(`console/${spec.engine}.wasm`, publicDir)), spec.id).toBe(true);
+    }
+  });
+
+  it('keeps ids and extensions consistent', () => {
+    expect(new Set(FORMATS.map((f) => f.id)).size).toBe(FORMATS.length);
+    for (const spec of FORMATS) {
+      expect(spec.extensions.length, spec.id).toBeGreaterThan(0);
+      for (const ext of spec.extensions) expect(ext, spec.id).toBe(ext.toUpperCase());
+      if (spec.online && !spec.companionFile) expect(spec.check ?? spec.signature, `${spec.id} needs a download check`).toBeTruthy();
+    }
+  });
+
+  it('separates songs from companion files', () => {
+    for (const ext of ['USFLIB', 'GSFLIB', 'PDX']) {
+      expect(isCompanionExtension(ext)).toBe(true);
+      expect(ONLINE_COMPANION_EXTENSIONS.has(ext)).toBe(true);
+      expect(ONLINE_AUDIO_EXTENSIONS.has(ext)).toBe(false);
+    }
+    for (const ext of ['MINIUSF', 'MINIGSF', 'MDX']) expect(namesCompanions(ext)).toBe(true);
+    expect(namesCompanions('NSF')).toBe(false);
+    expect(playableExtension('xm')).toBe(true);
+    expect(playableExtension('PDX')).toBe(false);
+    expect(playableExtension('TXT')).toBe(false);
+  });
+
+  it('refuses an HTML error page for every online format', () => {
+    const html = new TextEncoder().encode('<!DOCTYPE html><html><body>Not found</body></html>'.padEnd(2048, ' '));
+    for (const ext of [...ONLINE_AUDIO_EXTENSIONS, ...ONLINE_COMPANION_EXTENSIONS]) expect(validDownload(html, ext), ext).toBe(false);
+  });
+});
+
+describe.each(samples())('$format', (sample) => {
+  it('is detected and accepted as a download', () => {
+    const ext = FORMATS.find((f) => f.id === sample.format)!.extensions[0];
+    expect(detectFormat(sample.bytes, ext)?.id).toBe(sample.format);
+    expect(validDownload(sample.bytes, ext)).toBe(true);
+  });
+
+  it('plays and keeps every capability it declares', async () => {
+    const { engine, bytes } = await engineFor(sample);
+    try {
+      const meta = engine.load(bytes, 48000);
+      const caps = meta.capabilities;
+      expect(caps).toEqual(engine.capabilities);
+      const spec = FORMATS.find((f) => f.id === sample.format)!;
+      expect(caps.grid).toBe(spec.family !== 'console');
+
+      let metered = false;
+      const base = rms(engine, 4, () => { if (engine.info().channel.some((c) => c.volume > 0)) metered = true; });
+      expect(base).toBeGreaterThan(0.002);
+      if (caps.meters) expect(metered).toBe(true);
+
+      if (caps.seek) {
+        engine.setPosition(Math.min(1, meta.length - 1), 0);
+        if (meta.length > 1) expect(engine.info().timeMs).toBeGreaterThan(0);
+        engine.setPosition(0, 0);
+      }
+      if (caps.mute) {
+        for (let ch = 0; ch < meta.channels; ch++) engine.setMute(ch, true);
+        engine.setPosition(0, 0);
+        // Game Music Emu renders ahead to the first sound when a track restarts: allow that buffer to play out.
+        rms(engine, 0.5);
+        expect(rms(engine, 2)).toBeLessThan(base * 0.2);
+        for (let ch = 0; ch < meta.channels; ch++) engine.setMute(ch, false);
+      }
+      if (caps.tempo) {
+        engine.setPosition(0, 0);
+        const before = engine.info().timeMs;
+        engine.setTempoRelative(2);
+        rms(engine, 2);
+        const slow = engine.info().timeMs - before;
+        engine.setTempoRelative(1);
+        // Twice the duration per beat: about one second of song in two seconds of audio.
+        expect(slow).toBeLessThan(1500);
+      }
+    } finally {
+      engine.dispose?.();
+    }
+  });
+});

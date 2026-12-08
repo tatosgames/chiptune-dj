@@ -1,4 +1,5 @@
 import { AppError } from '../errors';
+import { namesCompanions } from '../formats/registry';
 import { chiptunePage, type CollectionTrack } from './collection';
 import { titleFromFile } from './library';
 import { companionReferences, resolveCompanions } from './psf-companions';
@@ -82,7 +83,7 @@ export class OnlineLibrary {
 
   /** Whether a track needs files from its folder besides itself (PSF libraries, an MDX PDX bank). */
   hasCompanions(track: CollectionTrack): boolean {
-    return ['MINIUSF', 'MINIGSF', 'MDX'].includes(track.ext.toUpperCase());
+    return namesCompanions(track.ext);
   }
 
   /** Companion files of an online track, fetched from the track's folder through the Worker. */
