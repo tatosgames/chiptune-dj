@@ -284,7 +284,7 @@ export class Mixer {
       const capabilities = this.meta[cmd.deck]?.capabilities;
       if (source && capabilities && !capabilities.grid && !capabilities.instantSeek) {
         const ms = Math.min((this.meta[cmd.deck]?.durationMs ?? 1) - 1, (cmd.order * SEGMENT_SECONDS + (cmd.row ?? 0)) * 1000);
-        if (capabilities.seek || ms <= 0) void this.seekInWorker(cmd.deck, source, Math.max(0, ms));
+        if (capabilities.seek || ms <= 0) void this.seekInWorker(cmd.deck, source, Math.max(0, ms), cmd.whileIdle);
         return;
       }
     }
@@ -333,7 +333,7 @@ export class Mixer {
    * keeps playing where it is until the image arrives. A newer jump or load stops the one being worked out (a far
    * jump in an N64 or Mega Drive song takes seconds).
    */
-  private async seekInWorker(deck: DeckId, source: ConsoleSource, ms: number): Promise<void> {
+  private async seekInWorker(deck: DeckId, source: ConsoleSource, ms: number, whileIdle?: boolean): Promise<void> {
     const seq = ++this.seekSeq[deck];
     const worker = this.seekWorkers[deck];
     worker.cancel();
@@ -347,7 +347,7 @@ export class Mixer {
       if (seq !== this.seekSeq[deck] || this.sources[deck] !== source) return;
       if (response.error || !response.opened) throw response.error ? AppError.fromInfo(response.error) : new Error('No image');
       const image = response.opened.image;
-      this.node?.port.postMessage({ type: 'adopt', deck, id: source.id, image } satisfies MixerCommand, [image.memory]);
+      this.node?.port.postMessage({ type: 'adopt', deck, id: source.id, image, whileIdle } satisfies MixerCommand, [image.memory]);
     } catch (err) {
       if (seq === this.seekSeq[deck]) reportError(err, 'mixer.seek', { format: source.format, ms });
     }
@@ -386,7 +386,7 @@ export class Mixer {
           engine: 'console', ...consoleTrack, data: copy, companions: options.companions && cloneCompanions(options.companions),
           subsong: options.subsong, rate: this.ctx.sampleRate,
         });
-        if (this.latestLoad[deck] === id) this.sources[deck] = source;
+        if (opened && this.latestLoad[deck] === id) this.sources[deck] = source;
       } else if (isMidi(new Uint8Array(bytes))) {
         opened = await this.open({ engine: 'midi', data: copy, rate: this.ctx.sampleRate });
       } else if (this.xmpModule) {
@@ -417,8 +417,18 @@ export class Mixer {
     this.seekWorkers[deck].cancel();
   }
 
-  private async open(request: OpenRequest): Promise<Opened> {
-    const response = await this.openWorker.run({ kind: 'open', ...request }, [request.data]);
+  /**
+   * Opens a track in the worker. Undefined when the worker itself failed (it died, or cannot start): the deck then
+   * opens the file on its own, as it did before there was a worker. A file the decoder refuses is an error.
+   */
+  private async open(request: OpenRequest): Promise<Opened | undefined> {
+    let response: WorkerResponse;
+    try {
+      response = await this.openWorker.run({ kind: 'open', ...request }, [request.data]);
+    } catch (err) {
+      reportError(err, 'mixer.open', { engine: request.engine });
+      return undefined;
+    }
     if (response.error || !response.opened) {
       throw response.error ? AppError.fromInfo(response.error) : new AppError('ENGINE_INIT_FAILED', 'The track could not be opened');
     }

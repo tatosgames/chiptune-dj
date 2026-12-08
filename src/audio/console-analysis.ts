@@ -15,7 +15,6 @@ export interface AnalysisRequest {
   subsong?: number;
 }
 
-
 /** Low enough to render quickly, high enough for the noise channel that carries most chip drums. */
 const RATE = 22050;
 const FRAMES = 128;

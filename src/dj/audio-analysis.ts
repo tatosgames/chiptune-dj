@@ -4,7 +4,7 @@
  * chip voices play (when the decoder reports them). The result has the same shape as the note-based analysis of
  * src/dj/analysis.ts, on the time timeline of console decks: one step per segment, rows in seconds.
  *
- * Pure and synchronous: feed it hop by hop (src/audio/audio-analysis-worker.ts renders the track off the audio thread).
+ * Pure and synchronous: feed it hop by hop (src/audio/console-analysis.ts renders the track off the audio thread).
  */
 import { PitchHistogram } from './key';
 import type { SongStep, TrackAnalysis } from './analysis';

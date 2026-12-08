@@ -31,7 +31,7 @@ export type MixerCommand =
     opened?: { image: EngineImage; meta: ModuleMeta };
   }
   /** A console deck continues from a memory image seeked in a Web Worker; `id` is the load it belongs to. */
-  | { type: 'adopt'; deck: DeckId; id: number; image: EngineImage }
+  | { type: 'adopt'; deck: DeckId; id: number; image: EngineImage; whileIdle?: boolean }
   /** SoundFont (SF2/SF3/DLS) used by every MIDI deck loaded afterwards. */
   | { type: 'soundfont'; deck: DeckId; data: ArrayBuffer }
   /** Starts the deck. With `syncTo`, it starts exactly when that deck crosses the next `quantize` boundary. */
@@ -45,7 +45,8 @@ export type MixerCommand =
   }
   | { type: 'pause'; deck: DeckId }
   | { type: 'muteMask'; deck: DeckId; muted: boolean[] }
-  | { type: 'jump'; deck: DeckId; order: number; row?: number; quantize: Quantize }
+  /** `whileIdle`: a cue for a waiting deck, dropped if the deck has started by the time the jump is ready. */
+  | { type: 'jump'; deck: DeckId; order: number; row?: number; quantize: Quantize; whileIdle?: boolean }
   /** Trackers and MIDI repeat a pattern (bar); console decks repeat `seconds` of audio (estimated from the beat when absent). */
   | { type: 'loopPattern'; deck: DeckId; enabled: boolean; order?: number; seconds?: number }
   | { type: 'tempo'; deck: DeckId; factor: number }

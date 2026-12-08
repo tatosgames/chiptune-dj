@@ -5,7 +5,6 @@
  * (src/audio/engine-image.ts), or for MIDI the parsed song.
  */
 import { ConsoleEngine } from './console-engine';
-import { MidiEngine } from './midi-engine';
 import type { EngineImage } from './engine-image';
 import { XmpEngine, type ModuleMeta } from './xmp-engine';
 import { toErrorInfo } from '../errors';
@@ -32,16 +31,38 @@ export interface Opened {
 
 /** Instances larger than this are not kept between requests (the console emulators hold tens of megabytes). */
 const KEEP_MAX_BYTES = 16 * 1024 * 1024;
+/** A kept instance is let go when no request follows within this time. */
+const KEEP_MS = 30_000;
 
-let consoleEngine: { module: WebAssembly.Module; engine: ConsoleEngine } | null = null;
-let tracker: { module: WebAssembly.Module; engine: XmpEngine } | null = null;
+/** The instance used last, kept for the next track of the same decoder. */
+let kept: { module: WebAssembly.Module; engine: ConsoleEngine | XmpEngine } | null = null;
+let release: ReturnType<typeof setTimeout> | undefined;
+
+/** Takes the kept instance out. It goes back with `keep` only when the request ends well: a failed decoder may be inconsistent. */
+function take(module: WebAssembly.Module): ConsoleEngine | XmpEngine | null {
+  const engine = kept?.module === module ? kept.engine : null;
+  kept = null;
+  clearTimeout(release);
+  return engine;
+}
+
+function keep(module: WebAssembly.Module, engine: ConsoleEngine | XmpEngine, bytes: number): void {
+  if (bytes > KEEP_MAX_BYTES) return;
+  kept = { module, engine };
+  release = setTimeout(() => { kept = null; }, KEEP_MS);
+  (release as { unref?: () => void }).unref?.();
+}
 
 export async function openTrack(request: OpenRequest): Promise<Opened> {
-  if (request.engine === 'midi') return MidiEngine.open(new Uint8Array(request.data));
-  if (!request.module) throw new Error('No decoder for this track');
+  if (request.engine === 'midi') {
+    // Loaded on demand: the synthesizer library is most of this worker's code, and only MIDI needs it.
+    const { MidiEngine } = await import('./midi-engine');
+    return MidiEngine.open(new Uint8Array(request.data));
+  }
+  const module = request.module;
+  if (!module) throw new Error('No decoder for this track');
   if (request.engine === 'tracker') {
-    if (tracker?.module !== request.module) tracker = { module: request.module, engine: await XmpEngine.create(request.module) };
-    const engine = tracker.engine;
+    const engine = take(module) as XmpEngine | null ?? await XmpEngine.create(module);
     const meta = engine.load(new Uint8Array(request.data), request.rate);
     try {
       meta.analysis = engine.analyze();
@@ -49,23 +70,19 @@ export async function openTrack(request: OpenRequest): Promise<Opened> {
       // Not fatal: the Auto DJ falls back to fixed exit points.
       console.warn(toErrorInfo(err, 'open.analyze'));
     }
-    return { image: engine.image(), meta };
+    const image = engine.image();
+    keep(module, engine, image.memory.byteLength);
+    return { image, meta };
   }
-  let engine: ConsoleEngine;
-  if (consoleEngine?.module === request.module) {
-    engine = consoleEngine.engine;
-    engine.retarget(request.format!, '', request.companions, request.subsong);
-  } else {
-    engine = new ConsoleEngine(request.module, request.format!, '', request.companions, request.subsong);
-  }
-  // Dropped unless this request ends well: a decoder that failed may be in an inconsistent state.
-  consoleEngine = null;
+  let engine = take(module) as ConsoleEngine | null;
+  if (engine) engine.retarget(request.format!, '', request.companions, request.subsong);
+  else engine = new ConsoleEngine(module, request.format!, '', request.companions, request.subsong);
   const meta = engine.load(new Uint8Array(request.data), request.rate);
   if (request.seekMs) {
     const { order, row } = ConsoleEngine.positionOf(request.seekMs);
     engine.setPosition(order, row);
   }
   const image = engine.image();
-  if (image.memory.byteLength <= KEEP_MAX_BYTES) consoleEngine = { module: request.module, engine };
+  keep(module, engine, image.memory.byteLength);
   return { image, meta };
 }

@@ -381,7 +381,8 @@ describe('Player with Auto DJ', () => {
       player.setAutoDj(true);
       await player.playIndex(0);
       await flush();
-      const jumps = () => mixer.sent.filter((c) => c.type === 'jump' && c.deck === 1).length;
+      // A cue made ahead is only for a deck that still waits when it is ready.
+      const jumps = () => mixer.sent.filter((c) => c.type === 'jump' && c.deck === 1 && !!c.whileIdle === !instantSeek).length;
       const cued = jumps();
       player.startMix('pattern');
       return { cued, atMix: jumps() - cued };

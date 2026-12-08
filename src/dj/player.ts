@@ -525,7 +525,7 @@ export class Player {
     const step = intro ? meta?.analysis?.steps[intro.step] : undefined;
     if (deck !== this.idle || this.mix || this.mixer.state[deck].playing || capabilities.instantSeek || !capabilities.seek ||
       !intro || !step || intro.ms < MIN_CUED_INTRO_MS) return;
-    this.mixer.send({ type: 'jump', deck, order: step.order, row: intro.row, quantize: 'now' });
+    this.mixer.send({ type: 'jump', deck, order: step.order, row: intro.row, quantize: 'now', whileIdle: true });
   }
 
   /** Sets a deck's volume matching gain: 1 when off or not measured yet. */

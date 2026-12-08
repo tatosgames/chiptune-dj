@@ -223,6 +223,8 @@ class DjMixerProcessor extends AudioWorkletProcessor {
       case 'adopt':
         // A seek made in a Web Worker; stale when the deck has another track by now.
         if (!d.loaded || d.loadId !== cmd.id || !engine.adopt) break;
+        // A cue that comes too late would move a deck already in the mix.
+        if (cmd.whileIdle && (d.playing || d.pendingStart)) break;
         engine.adopt(cmd.image, true);
         d.seeking = true;
         break;
