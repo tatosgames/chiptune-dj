@@ -5,7 +5,7 @@ import { isMidi } from '../audio/deck-engine';
 import { consoleDecoder, consoleFormat } from '../audio/console-format';
 import { chiptunePage, EMPTY_COLLECTION_STATE, type CollectionState, type CollectionTrack } from './collection';
 import { readMidiTempo } from './midi-tempo';
-import { localPsfCompanions, psfLibraryNames } from './psf-companions';
+import { companionReferences, localPsfCompanions, psfLibraryNames, resolveCompanions } from './psf-companions';
 
 /** Tracker formats offered for playback in the collection. */
 const TRACKER_EXTENSIONS = [
@@ -20,12 +20,14 @@ interface StoredFile {
   addedAt: number;
   data: ArrayBuffer;
   track?: CollectionTrack;
+  /** Files fetched with an online import (PSF libraries, PDX bank), keyed by the path the decoder asks for. */
+  companions?: Record<string, ArrayBuffer>;
 }
 
 const DB_NAME = 'chiptune-dj';
 const STORE = 'files';
 const STATE_STORE = 'collection';
-const COMPANION_EXTENSIONS = new Set(['USFLIB', 'GSFLIB']);
+const COMPANION_EXTENSIONS = new Set(['USFLIB', 'GSFLIB', 'PDX']);
 
 export interface LibraryTrack extends CollectionTrack {
   getData: Track['getData'];
@@ -211,17 +213,25 @@ export class Library {
             if (!row) throw new AppError('STORAGE_FAILED', 'This file is no longer in the app storage');
             return row.data;
           }),
-        getCompanions: psfLibraryNames(f.data).length ? async () => localPsfCompanions(f.data, libraries) : undefined,
+        getCompanions: f.companions && Object.keys(f.companions).length
+          ? async () => Object.fromEntries(Object.entries(f.companions!).map(([path, bytes]) => [path, bytes.slice(0)]))
+          : psfLibraryNames(f.data).length ? async () => localPsfCompanions(f.data, libraries)
+          : companionReferences(f.data).names.length ? async () => resolveCompanions(f.data, async (path) => {
+            // An MDX song names its PDX bank in any case; match an added .pdx file by name.
+            const wanted = path.split('/').pop()!.toLowerCase();
+            for (const [name, bytes] of libraries) if (name.toLowerCase() === wanted) return bytes.slice(0);
+            return undefined;
+          }) : undefined,
       }));
   }
 
-  async importOnline(track: CollectionTrack, data: ArrayBuffer): Promise<void> {
+  async importOnline(track: CollectionTrack, data: ArrayBuffer, companions?: Record<string, ArrayBuffer>): Promise<void> {
     const db = await this.database();
     const record = {
       ...track, ticket: undefined, source: 'local' as const, playable: true,
       bpm: readMidiTempo(data) ?? track.bpm,
     };
-    const file = { id: track.id, name: track.name, size: data.byteLength, addedAt: Date.now(), data, track: record };
+    const file = { id: track.id, name: track.name, size: data.byteLength, addedAt: Date.now(), data, track: record, companions };
     await tx(db, 'readwrite', (s) => s.put(file));
     this.cache.delete(track.id);
   }

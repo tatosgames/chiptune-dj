@@ -176,3 +176,26 @@ test('propagates upstream throttling without converting it into a generic error'
   assert.equal(reply.status, 429);
   assert.equal(reply.headers.get('Retry-After'), '20');
 });
+
+test('serves the PDX bank an MDX song names, found case-insensitively in its folder', async () => {
+  const mdxBytes = Uint8Array.from([...Buffer.from('Song'), 0x0d, 0x0a, 0x1a, ...Buffer.from('BANK.PDX'), 0, 0, 0]);
+  const pdxBytes = new Uint8Array(96 * 8 + 16);
+  new DataView(pdxBytes.buffer).setUint32(0, 96 * 8);
+  new DataView(pdxBytes.buffer).setUint32(4, 16);
+  const song = { song_id: 'mdxsong', file: 'X68000/Game/song.mdx', href: 'https://gifx.co/music/X68000/Game/song.mdx' };
+  const bank = { song_id: 'bank', file: 'X68000/Game/bank.pdx', href: 'https://gifx.co/music/X68000/Game/bank.pdx' };
+  const worker = harness(() => new Response(worker.lastUrl?.endsWith('.pdx') ? pdxBytes : mdxBytes), [song, bank]);
+  const originalGet = worker.get.bind(worker);
+  const ticket = await firstTicket(worker);
+  assert.ok(ticket, 'MDX songs are playable online');
+  worker.lastUrl = 'x.mdx';
+  assert.equal((await originalGet(`/audio?ticket=${encodeURIComponent(ticket)}`)).status, 200);
+  worker.lastUrl = 'x.pdx';
+  const response = await originalGet(`/companion?ticket=${encodeURIComponent(ticket)}&name=BANK.PDX`);
+  assert.equal(response.status, 200);
+  assert.deepEqual(new Uint8Array(await response.arrayBuffer()), pdxBytes);
+  const fetched = worker.calls.at(-1).url.href;
+  assert.equal(fetched, bank.href, 'the listing gives the real spelling');
+  assert.equal((await originalGet(`/companion?ticket=${encodeURIComponent(ticket)}&name=../secret.pdx`)).status, 400);
+  assert.equal((await originalGet(`/companion?ticket=${encodeURIComponent(ticket)}&name=other.mid`)).status, 400);
+});

@@ -269,7 +269,8 @@ export class LibraryController {
     }
     this.message = '';
     this.updateReference();
-    void this.preview.play(this.asPlayerTrack(local ?? track, local?.getData ?? (() => this.online.download(track))));
+    const source = local ?? { ...track, getCompanions: this.online.hasCompanions(track) ? () => this.online.companions(track) : undefined };
+    void this.preview.play(this.asPlayerTrack(source, local?.getData ?? (() => this.online.download(track))));
   }
 
   private async search(query: string): Promise<void> {
@@ -332,7 +333,8 @@ export class LibraryController {
     this.render();
     try {
       if (!this.local.get(track.id)?.playable) {
-        await this.library.importOnline(track, await this.online.download(track));
+        const data = await this.online.download(track);
+        await this.library.importOnline(track, data, await this.online.companions(track));
         this.updateFiles(await this.library.localTracks());
       }
       this.state = { ...this.state, queue: updateQueue(this.state.queue, [track.id], 'append') };

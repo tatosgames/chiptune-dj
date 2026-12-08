@@ -1,4 +1,5 @@
 import { AppError } from '../errors';
+import { mdxPdxName } from '../audio/console-format';
 
 /** PSF tags follow the reserved and compressed sections. Import dependencies by their exact names. */
 export function psfLibraryNames(data: ArrayBuffer): string[] {
@@ -30,5 +31,45 @@ export function localPsfCompanions(data: ArrayBuffer, files: ReadonlyMap<string,
     }
   };
   visit(data, '', 0);
+  return companions;
+}
+
+/**
+ * Companion files a track names, in load order: PSF libraries from `_lib` tags (required, and they can name their
+ * own), or the PDX sample bank of an MDX song (optional: without it only the FM part plays).
+ */
+export function companionReferences(data: ArrayBuffer): { names: string[]; required: boolean } {
+  const psf = psfLibraryNames(data);
+  if (psf.length) return { names: psf, required: true };
+  const pdx = mdxPdxName(new Uint8Array(data, 0, Math.min(data.byteLength, 1024)));
+  return { names: pdx ? [pdx] : [], required: false };
+}
+
+/**
+ * Loads every companion of a track through `load` (relative path in, bytes or undefined out), keyed by the path the
+ * decoder asks for. Missing PSF libraries are an error; a missing PDX bank is skipped.
+ */
+export async function resolveCompanions(data: ArrayBuffer,
+  load: (path: string) => Promise<ArrayBuffer | undefined>): Promise<Record<string, ArrayBuffer>> {
+  const companions: Record<string, ArrayBuffer> = Object.create(null);
+  const visit = async (bytes: ArrayBuffer, folder: string, depth: number) => {
+    const { names, required } = companionReferences(bytes);
+    for (const reference of names) {
+      const path = folder + reference.replaceAll('\\', '/');
+      const parts = path.split('/');
+      if (depth > 8 || parts.some((part) => !part || part === '.' || part === '..' || /[:\0]/.test(part))) {
+        throw new AppError('CORRUPT_FILE', 'This track has an invalid companion path', { details: { reference } });
+      }
+      if (Object.hasOwn(companions, path)) continue;
+      const companion = await load(path);
+      if (!companion) {
+        if (!required) continue;
+        throw new AppError('CORRUPT_FILE', `The companion file ${parts[parts.length - 1]} is not available`, { details: { reference } });
+      }
+      companions[path] = companion;
+      if (required) await visit(companion, path.slice(0, path.lastIndexOf('/') + 1), depth + 1);
+    }
+  };
+  await visit(data, '', 0);
   return companions;
 }

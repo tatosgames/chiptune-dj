@@ -1,4 +1,4 @@
-import { archivePlayableSource as audioUrl } from '../src/library/archive-index.mjs';
+import { archiveCompanionSource as companionUrl, archivePlayableSource as audioUrl } from '../src/library/archive-index.mjs';
 
 interface RateLimiter {
   limit(options: { key: string }): Promise<{ success: boolean }>;
@@ -173,9 +173,33 @@ function looksLikeAudio(bytes: Uint8Array, ext: string): boolean {
     case 'SAP':
       return at(0, 'SAP\r') || at(0, 'SAP\n');
     case 'USF':
+    case 'MINIUSF':
+    case 'USFLIB':
       return at(0, 'PSF\x21');
     case 'GSF':
+    case 'MINIGSF':
+    case 'GSFLIB':
       return at(0, 'PSF\x22');
+    case 'MDX':
+      // A title ended by CR LF EOF, then the PDX name.
+      for (let i = 0; i + 2 < Math.min(bytes.length, 1024); i++) {
+        if (bytes[i] === 0x0d && bytes[i + 1] === 0x0a && bytes[i + 2] === 0x1a) return true;
+      }
+      return false;
+    case 'PDX': {
+      // 96 big-endian (offset, length) entries; samples follow the table and stay inside the file.
+      if (bytes.length < 96 * 8) return false;
+      const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+      let any = false;
+      for (let i = 0; i < 96; i++) {
+        const offset = view.getUint32(i * 8);
+        const length = view.getUint32(i * 8 + 4);
+        if (!length) continue;
+        if (offset < 96 * 8 || offset + length > bytes.length + 16) return false;
+        any = true;
+      }
+      return any;
+    }
     case 'SID':
       return bytes.length >= 0x7c && at(0, 'PSID');
     case 'MOD': {
@@ -197,6 +221,31 @@ function trackFromSearch(row: unknown): SearchItem | undefined {
   return { id, name, file, ext, page: `https://chiptune.app/?play=${encodeURIComponent(id)}` };
 }
 
+/**
+ * URL of a companion file named relative to a track. The folder listing gives the file's real spelling (MDX songs often
+ * name their PDX in another case); without a listing match the name is used as written.
+ */
+async function findCompanion(fetcher: typeof fetch, trackUrl: string, name: string, ext: string): Promise<string> {
+  const trackParts = new URL(trackUrl).pathname.slice('/music/'.length).split('/').map(decodeURIComponent);
+  const parts = [...trackParts.slice(0, -1), ...name.split('/')];
+  const folder = parts.slice(0, -1).join('/');
+  const wanted = parts.join('/').toLowerCase();
+  const listing = new URL('https://chiptune.app/api/browse');
+  listing.searchParams.set('path', folder);
+  try {
+    const rows = JSON.parse(decoder.decode(await readLimited(await requestUpstream(fetcher, listing.href), MAX_DIRECTORY_BYTES)));
+    const row = Array.isArray(rows) ? rows.find((entry) => entry?.type === 'file' && typeof entry.path === 'string'
+      && entry.path.toLowerCase() === wanted) : undefined;
+    const href = row && companionUrl(row.href, ext);
+    if (href) return href;
+  } catch (error) {
+    if (error instanceof HttpError && error.status === 429) throw error;
+  }
+  const href = companionUrl(`https://gifx.co/music/${parts.map(encodeURIComponent).join('/')}`, ext);
+  if (!href) throw new HttpError(400, 'Invalid companion name');
+  return href;
+}
+
 function catalogFile(path: string | null): path is string {
   return !!path && path.length <= 1024
     && path.split('/').every((part) => part && part !== '.' && part !== '..' && !/[\\\x00-\x1f]/.test(part));
@@ -215,7 +264,7 @@ export function createWorker(fetcher: typeof fetch = fetch, clock: () => number 
         return reply(null, 403, { error: 'Origin not allowed' });
       }
       const route = onApp ? url.pathname.slice(4) : url.pathname;
-      if (!['/search', '/track', '/audio'].includes(route)) return reply(origin, 404, { error: 'Route not found' });
+      if (!['/search', '/track', '/audio', '/companion'].includes(route)) return reply(origin, 404, { error: 'Route not found' });
       if (request.method === 'OPTIONS') {
         const headers = responseHeaders(origin);
         headers.set('Access-Control-Allow-Methods', 'GET, OPTIONS');
@@ -225,7 +274,7 @@ export function createWorker(fetcher: typeof fetch = fetch, clock: () => number 
 
       try {
         const isSearch = route === '/search';
-        const limiter = route === '/audio' ? env.AUDIO_LIMIT : env.SEARCH_LIMIT;
+        const limiter = route === '/audio' || route === '/companion' ? env.AUDIO_LIMIT : env.SEARCH_LIMIT;
         const ip = request.headers.get('CF-Connecting-IP') || 'local';
         if (!(await limiter.limit({ key: ip })).success) throw new HttpError(429, 'Too many requests. Try again shortly.', '60');
         const now = Math.floor(clock() / 1000);
@@ -275,6 +324,18 @@ export function createWorker(fetcher: typeof fetch = fetch, clock: () => number 
 
         const key = await signingKey(env.AUDIO_TICKET_SECRET);
         const ticket = await readTicket(key, url.searchParams.get('ticket'), origin, now);
+        if (route === '/companion') {
+          // A file the ticketed track names (PSF _lib, MDX PDX), looked up in the track's own folder.
+          const name = url.searchParams.get('name');
+          if (!catalogFile(name) || name.length > 255) throw new HttpError(400, 'Invalid companion name');
+          const ext = name.match(/\.([a-z0-9]{1,12})$/i)?.[1].toUpperCase() ?? '';
+          const href = await findCompanion(fetcher, ticket.url, name, ext);
+          const data = await readLimited(await requestUpstream(fetcher, href), MAX_AUDIO_BYTES);
+          if (!looksLikeAudio(new Uint8Array(data), ext)) throw new HttpError(502, 'The source did not return the expected companion file');
+          const headers = responseHeaders(origin);
+          headers.set('Content-Type', 'application/octet-stream');
+          return new Response(data, { headers });
+        }
         const data = await readLimited(await requestUpstream(fetcher, ticket.url), MAX_AUDIO_BYTES);
         if (!looksLikeAudio(new Uint8Array(data), ticket.ext)) throw new HttpError(502, 'The source did not return the expected audio format');
         const headers = responseHeaders(origin);

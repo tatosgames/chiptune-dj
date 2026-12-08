@@ -1,4 +1,4 @@
-export type ConsoleDecoder = 'gme' | 'usf' | 'gsf' | 'arcade' | 'sid';
+export type ConsoleDecoder = 'gme' | 'usf' | 'gsf' | 'arcade' | 'sid' | 'mdx';
 
 const GME_FORMATS = new Set(['AY', 'GBS', 'GYM', 'HES', 'KSS', 'NSF', 'NSFE', 'SAP', 'SPC', 'VGM', 'VGZ']);
 const SEGA_CLOCKS = [0x0c, 0x10, 0x2c];
@@ -16,6 +16,7 @@ export function consoleDecoder(ext: string, data?: Uint8Array): ConsoleDecoder |
   if (format === 'USF' || format === 'MINIUSF') return 'usf';
   if (format === 'GSF' || format === 'MINIGSF') return 'gsf';
   if (format === 'SID') return 'sid';
+  if (format === 'MDX') return 'mdx';
 }
 
 function vgmDecoder(data: Uint8Array): ConsoleDecoder | undefined {
@@ -47,5 +48,28 @@ export function consoleFormat(data: Uint8Array, ext = ''): string | undefined {
   if (header.startsWith('PSF') && data[3] === 0x22) return format === 'GSF' ? 'GSF' : 'MINIGSF';
   // VGZ is gzip-wrapped VGM. GYM logs can omit the GYMX header.
   if (data[0] === 0x1f && data[1] === 0x8b && (format === 'VGZ' || format === 'VGM')) return 'VGZ';
+  if (format === 'MDX' && isMdx(data)) return 'MDX';
   return format === 'GYM' ? format : undefined;
+}
+
+/** Sharp X68000 MXDRV song: a title ending in CR LF EOF (0x0d 0x0a 0x1a) near the start. */
+export function isMdx(data: Uint8Array): boolean {
+  for (let i = 0; i + 2 < Math.min(data.length, 1024); i++) {
+    if (data[i] === 0x0d && data[i + 1] === 0x0a && data[i + 2] === 0x1a) return true;
+  }
+  return false;
+}
+
+/** The PDX sample bank an MDX song names (".pdx" added when missing), or undefined. */
+export function mdxPdxName(data: Uint8Array): string | undefined {
+  for (let i = 0; i + 2 < Math.min(data.length, 1024); i++) {
+    if (data[i] !== 0x0d || data[i + 1] !== 0x0a || data[i + 2] !== 0x1a) continue;
+    let end = i + 3;
+    while (end < data.length && end < i + 3 + 128 && data[end] !== 0) end++;
+    if (end === i + 3 || data[end] !== 0) return undefined;
+    const name = String.fromCharCode(...data.subarray(i + 3, end)).trim();
+    if (!name || /[\\/:\x00-\x1f]/.test(name)) return undefined;
+    return /\.pdx$/i.test(name) ? name : `${name}.pdx`;
+  }
+  return undefined;
 }

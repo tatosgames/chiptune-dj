@@ -1,6 +1,7 @@
 import { AppError } from '../errors';
 import { chiptunePage, type CollectionTrack } from './collection';
 import { titleFromFile } from './library';
+import { companionReferences, resolveCompanions } from './psf-companions';
 
 interface SearchItem {
   id: string;
@@ -18,6 +19,9 @@ export class OnlineLibrary {
   private readonly recentAudio = new Map<string, ArrayBuffer>();
   private readonly pendingAudio = new Map<string, Promise<ArrayBuffer>>();
   private recentAudioBytes = 0;
+  /** Last working ticket per track: companion files are requested with it. */
+  private readonly tickets = new Map<string, string>();
+  private readonly pendingCompanions = new Map<string, Promise<Record<string, ArrayBuffer>>>();
 
   get available(): boolean { return !!this.base; }
 
@@ -76,10 +80,57 @@ export class OnlineLibrary {
     }
   }
 
+  /** Whether a track needs files from its folder besides itself (PSF libraries, an MDX PDX bank). */
+  hasCompanions(track: CollectionTrack): boolean {
+    return ['MINIUSF', 'MINIGSF', 'MDX'].includes(track.ext.toUpperCase());
+  }
+
+  /** Companion files of an online track, fetched from the track's folder through the Worker. */
+  async companions(track: CollectionTrack): Promise<Record<string, ArrayBuffer>> {
+    if (!this.hasCompanions(track)) return {};
+    let pending = this.pendingCompanions.get(track.id);
+    if (!pending) {
+      pending = (async () => {
+        const data = await this.download(track);
+        if (!companionReferences(data).names.length) return {};
+        let ticket = this.tickets.get(track.id) ?? track.ticket ?? await this.refreshTicket(track);
+        if (!ticket) throw new AppError('NETWORK_FAILED', 'This file cannot be imported from Chiptune.app');
+        return resolveCompanions(data, async (path) => {
+          const request = () => {
+            const url = new URL(this.url('companion', 'ticket', ticket!));
+            url.searchParams.set('name', path);
+            return fetch(url);
+          };
+          let response = await request();
+          if (response.status === 410 || response.status === 400) {
+            ticket = await this.refreshTicket(track);
+            if (!ticket) throw new AppError('NETWORK_FAILED', 'This file cannot be imported from Chiptune.app');
+            this.tickets.set(track.id, ticket);
+            response = await request();
+          }
+          if (response.status === 404) return undefined;
+          if (!response.ok) {
+            throw new AppError('NETWORK_FAILED', response.status === 429 ? 'Too many requests; try again shortly'
+              : 'A file this track needs is not available', { details: { path, status: response.status } });
+          }
+          return response.arrayBuffer();
+        });
+      })();
+      this.pendingCompanions.set(track.id, pending);
+      pending.catch(() => this.pendingCompanions.delete(track.id));
+      while (this.pendingCompanions.size > RECENT_AUDIO_LIMIT) this.pendingCompanions.delete(this.pendingCompanions.keys().next().value!);
+    }
+    // Buffers move to the AudioWorklet on load, so every caller gets copies.
+    return Object.fromEntries(Object.entries(await pending).map(([path, bytes]) => [path, bytes.slice(0)]));
+  }
+
   private async fetchAudio(track: CollectionTrack): Promise<ArrayBuffer> {
     if (track.ticket) {
       const response = await fetch(this.url('audio', 'ticket', track.ticket));
-      if (response.ok) return response.arrayBuffer();
+      if (response.ok) {
+        this.tickets.set(track.id, track.ticket);
+        return response.arrayBuffer();
+      }
       if (response.status !== 401 && response.status !== 403 && response.status !== 410) {
         throw new AppError('NETWORK_FAILED', 'This file is not available; open the track on Chiptune.app');
       }
@@ -88,6 +139,7 @@ export class OnlineLibrary {
     if (!ticket) throw new AppError('NETWORK_FAILED', 'This file cannot be imported from Chiptune.app');
     const response = await fetch(this.url('audio', 'ticket', ticket));
     if (!response.ok) throw new AppError('NETWORK_FAILED', 'This file is not available; open the track on Chiptune.app', { details: { status: response.status } });
+    this.tickets.set(track.id, ticket);
     return response.arrayBuffer();
   }
 

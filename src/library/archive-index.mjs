@@ -1,4 +1,4 @@
-import { ONLINE_AUDIO_EXTENSIONS } from './online-formats.ts';
+import { ONLINE_AUDIO_EXTENSIONS, ONLINE_COMPANION_EXTENSIONS } from './online-formats.ts';
 
 export function archiveFileName(path) {
   const filename = path.slice(path.lastIndexOf('/') + 1);
@@ -45,9 +45,18 @@ export function archiveBucket(key) {
 }
 
 export function archivePlayableSource(href, ext) {
+  return archiveSource(href, ext, ONLINE_AUDIO_EXTENSIONS);
+}
+
+/** A companion file (PSF library, PDX bank) on the same host, under the same rules as a track. */
+export function archiveCompanionSource(href, ext) {
+  return archiveSource(href, ext, ONLINE_COMPANION_EXTENSIONS);
+}
+
+function archiveSource(href, ext, allowed) {
   if (typeof href !== 'string' || href.length > 1800 || typeof ext !== 'string') return;
   const extension = ext.toUpperCase();
-  if (!ONLINE_AUDIO_EXTENSIONS.has(extension)) return;
+  if (!allowed.has(extension)) return;
   try {
     const url = new URL(href);
     if (url.origin !== 'https://gifx.co' || url.username || url.password || url.search || url.hash
