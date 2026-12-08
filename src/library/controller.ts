@@ -16,6 +16,8 @@ import { LibraryArchive, type ArchiveFilters, type ArchivePage } from './archive
 
 export class LibraryController {
   readonly preview: LibraryPreview;
+  /** Online tracks being saved and queued. */
+  private readonly importing = new Set<string>();
   private readonly screen: LibraryView;
   private readonly online = new OnlineLibrary();
   private readonly archive = new LibraryArchive();
@@ -205,6 +207,7 @@ export class LibraryController {
       archiveError: this.archiveError,
       favoriteIds: this.state.favorites.map(({ id }) => id),
       selectedIds: [...this.selection],
+      importingIds: [...this.importing],
       referenceBpm: this.referenceBpm,
       referenceKey: this.referenceKey,
       previewId: this.preview.id,
@@ -315,14 +318,25 @@ export class LibraryController {
     }
   }
 
+  /** Online track: save it on this device and add it to the end of the queue, as one action. */
   private async importTrack(track: CollectionTrack): Promise<void> {
-    if (!track.playable || this.local.has(track.id)) return;
+    if (!track.playable || this.importing.has(track.id)) return;
+    this.importing.add(track.id);
+    this.render();
     try {
-      await this.library.importOnline(track, await this.online.download(track));
-      this.message = 'Track saved on this device.';
-      this.updateFiles(await this.library.localTracks());
+      if (!this.local.get(track.id)?.playable) {
+        await this.library.importOnline(track, await this.online.download(track));
+        this.updateFiles(await this.library.localTracks());
+      }
+      this.state = { ...this.state, queue: updateQueue(this.state.queue, [track.id], 'append') };
+      this.message = 'Added to queue.';
+      this.persist();
+      this.syncQueue();
     } catch (error) {
       this.showError(error, 'library.onlineImport');
+    } finally {
+      this.importing.delete(track.id);
+      this.render();
     }
   }
 

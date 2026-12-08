@@ -37,6 +37,8 @@ export interface LibraryViewState {
   online: readonly CollectionTrack[];
   favoriteIds: readonly string[];
   selectedIds: readonly string[];
+  /** Online tracks being saved and added to the queue. */
+  importingIds?: readonly string[];
   referenceBpm: number | null;
   /** Key of the playing track (src/dj/key.ts), or null when unknown. */
   referenceKey?: number | null;
@@ -529,6 +531,7 @@ export class LibraryView {
 
     const favorites = new Set(s.favoriteIds);
     const selected = new Set(s.selectedIds);
+    const importing = new Set(s.importingIds ?? []);
     const available = new Map(s.tracks.map((track) => [track.id, track]));
     const rows = tracks.map((track) => ({
       track,
@@ -537,6 +540,7 @@ export class LibraryView {
       selected: selected.has(track.id),
       playing: s.previewId === track.id,
       available: available.has(track.id),
+      importing: importing.has(track.id),
     }));
     const rowsKey = JSON.stringify([this.mode, rows]);
     if (rowsKey !== this.rowKey) {
@@ -546,7 +550,7 @@ export class LibraryView {
         ? Array.from(this.results.children).indexOf(focused?.closest('.library-track') ?? this.results) : -1;
       this.rowKey = rowsKey;
       this.results.replaceChildren(...rows.map((row) =>
-        this.trackRow(row.track, row.liked, row.selected, row.playing, row.available, row.aliases),
+        this.trackRow(row.track, row.liked, row.selected, row.playing, row.available, row.aliases, row.importing),
       ));
       if (focusKey) {
         const buttons = Array.from(this.results.querySelectorAll<HTMLButtonElement>('button:not(:disabled)'));
@@ -601,7 +605,7 @@ export class LibraryView {
   }
 
   private trackRow(track: CollectionTrack, liked: boolean, selected: boolean, previewing: boolean, available: boolean,
-    aliases?: CollectionTrack[]): HTMLLIElement {
+    aliases?: CollectionTrack[], importing = false): HTMLLIElement {
     const item = el('li', 'library-track');
     item.classList.toggle('is-selected', selected);
     item.classList.toggle('is-previewing', previewing);
@@ -636,23 +640,27 @@ export class LibraryView {
     const glyph = heart.querySelector('.library-heart');
     if (glyph && liked) glyph.textContent = '♥';
     heart.onclick = () => this.handlers.onLike(track);
-    const select = button(selected ? `Deselect ${track.name}` : `Select ${track.name}`, 'library-track-action library-select', selected ? 'check' : 'add');
+    // An online track not yet on this device: + saves it here and adds it to the queue in one go.
+    const fetchAndQueue = canPlay && !available && track.source === 'online';
+    const select = fetchAndQueue
+      ? button(`Download and add ${track.name} to the queue`, 'library-track-action library-select library-fetch', 'add')
+      : button(selected ? `Deselect ${track.name}` : `Select ${track.name}`, 'library-track-action library-select', selected ? 'check' : 'add');
     select.dataset.libraryFocus = `select:${track.id}`;
-    select.disabled = !canPlay || !available;
-    setPressed(select, selected);
-    select.onclick = () => this.handlers.onSelect(track);
+    if (fetchAndQueue) {
+      select.disabled = importing;
+      select.classList.toggle('is-busy', importing);
+      select.setAttribute('aria-busy', String(importing));
+      select.onclick = () => this.handlers.onOnlineImport(track);
+    } else {
+      select.disabled = !canPlay || !available;
+      setPressed(select, selected);
+      select.onclick = () => this.handlers.onSelect(track);
+    }
     actions.append(play, heart, select);
     face.append(content, actions);
 
     if (publicPage && (!available || track.unavailable)) {
       const onlineActions = el('div', 'library-track-links');
-      if (canPlay && track.source === 'online') {
-        const download = button('Import', 'library-text-action');
-        download.dataset.libraryFocus = `import:${track.id}`;
-        download.setAttribute('aria-label', `Import ${track.name}`);
-        download.onclick = () => this.handlers.onOnlineImport(track);
-        onlineActions.append(download);
-      }
       const link = el('a', 'library-source-page', 'Open source page');
       link.href = publicPage.href;
       link.target = '_blank';

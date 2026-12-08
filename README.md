@@ -47,7 +47,7 @@ Filter **Tracks** or **Favorites** by title, game, console, or BPM similar to th
 
 In **Browse**, open a folder or search titles and paths in the published Chiptune.app snapshot. A partial last word such as `green hil` finds `Green Hill`. Title matches appear first, and alternate matches for the same song can be expanded from its row. Use **Playable** and **Format** to narrow the results. Returning to a folder restores its previous page and scroll position. **Online** searches the live Chiptune.app catalog.
 
-Use the selection bar to append tracks or replace upcoming tracks in the queue. Export or import favorites as a versioned JSON file from **Favorites**. Imported files, favorites, and the queue are stored on the device.
+Use the selection bar to append tracks or replace upcoming tracks in the queue. In **Online**, the blue + on a track not yet on the device saves it locally and adds it to the end of the queue in one step. Export or import favorites as a versioned JSON file from **Favorites**. Imported files, favorites, and the queue are stored on the device.
 
 The Library, preview and decks play MIDI, tracker modules, AY, GBS, GYM, HES, KSS, NSF, NSFE, SAP, SPC, VGM/VGZ, USF/MiniUSF, GSF/MiniGSF, and ROM-independent PSID files. VGM support depends on the chips used. The bundled arcade tracks use a separate decoder for YM2151, OKIM6295 and MultiPCM. Bundled MiniUSF tracks load their cataloged companion automatically. For a local MiniUSF or MiniGSF import, add the corresponding `.usflib` or `.gsflib` with its original name. Online imports support files the Worker can validate and fetch individually.
 

@@ -324,6 +324,10 @@ body:has(.library-dialog[open]) { overflow: hidden; }
 .library-dialog .library-track-action:disabled { opacity: 0.3; }
 .library-dialog .library-track-action[aria-pressed='true'] { background: #23463d; color: #a4ffda; }
 .library-dialog .library-like[aria-pressed='true'] { background: #4a2d3e; color: #ffc2d2; }
+.library-dialog .library-fetch { background: #2a3a5c; color: #9cc8ff; }
+.library-dialog .library-fetch:disabled { opacity: 1; }
+.library-dialog .library-fetch.is-busy .icon { animation: library-fetch-spin 0.9s linear infinite; }
+@keyframes library-fetch-spin { to { transform: rotate(360deg); } }
 .library-heart { font-size: 23px; line-height: 1; }
 .library-track-links {
   display: flex;
