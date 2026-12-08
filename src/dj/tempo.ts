@@ -5,6 +5,8 @@
  */
 
 export const ROWS_PER_BEAT = 4;
+/** Tracks without rows and without a measured outro start mixing out this long before their end. */
+export const TIME_EXIT_MS = 4000;
 
 export function rowsPerSecond(bpm: number, speed: number): number {
   if (bpm <= 0 || speed <= 0) return 0;

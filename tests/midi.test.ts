@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { isMidi } from '../src/audio/deck-engine';
+import { isMidi } from '../src/formats/registry';
 import { MidiEngine } from '../src/audio/midi-engine';
 import { writeTestMidi } from './fixtures/midi';
 

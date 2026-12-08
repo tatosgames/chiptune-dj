@@ -18,7 +18,7 @@ import {
 import { writeTestMdx } from './fixtures/mdx';
 import { threeSongs } from './fixtures/sid';
 import { writeTestMus } from './fixtures/mus';
-import { musToMidi } from '../src/formats/mus';
+import { convertForPlayback } from '../src/formats/convert';
 
 const publicDir = new URL('../public/', import.meta.url);
 const read = (path: string) => new Uint8Array(readFileSync(new URL(path, publicDir)));
@@ -57,7 +57,7 @@ async function engineFor(sample: Sample): Promise<{ engine: DeckEngine; bytes: U
   const spec = FORMATS.find((f) => f.id === sample.format)!;
   if (spec.engine === 'xmp') return { engine: await XmpEngine.create(xmpModule), bytes: sample.bytes };
   if (spec.engine === 'midi') {
-    return { engine: new MidiEngine(() => bank), bytes: spec.convertTo === 'MIDI' ? musToMidi(sample.bytes) : sample.bytes };
+    return { engine: new MidiEngine(() => bank), bytes: convertForPlayback(sample.bytes, spec.extensions[0]) };
   }
   const bytes = sample.format === 'VGZ' ? new Uint8Array(gunzipSync(sample.bytes)) : sample.bytes;
   const decoder = consoleDecoder(sample.format, bytes)!;

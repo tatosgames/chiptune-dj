@@ -28,6 +28,8 @@ const BEATS_PER_BAR = 4;
 const MAX_INTRO_BARS = 16;
 const MAX_OUTRO_BARS = 16;
 const DEFAULT_OUTRO_BARS = 8;
+/** Sections an intro lasts when the track starts at full energy. */
+const DEFAULT_INTRO_SECTIONS = 4;
 const INTRO_ENERGY = 0.6;
 const OUTRO_ENERGY = 0.7;
 /** Quieter than the loudest second by this much counts as silence. */
@@ -136,7 +138,7 @@ export class AudioAnalyzer {
     const introStartMs = beat ? Math.max(0, snapDown(firstSoundMs + 1, beat.firstMs, beat.periodMs)) : firstSoundMs;
     let introEnd = firstIdx;
     while (introEnd < lastIdx && introEnd - firstIdx < MAX_INTRO_BARS && sections[introEnd].energy < median * INTRO_ENERGY) introEnd++;
-    if (introEnd === firstIdx) introEnd = Math.min(lastIdx, firstIdx + (beat ? 4 : 4));
+    if (introEnd === firstIdx) introEnd = Math.min(lastIdx, firstIdx + DEFAULT_INTRO_SECTIONS);
     const introEndMs = Math.max(introStartMs, sections[introEnd]?.startMs ?? introStartMs);
 
     // Outro: the quieter tail before the music ends, at most 16 bars; a track that stays busy gets its last 8 bars.
@@ -185,8 +187,8 @@ export class AudioAnalyzer {
   }
 
   /**
-   * Tempo from the autocorrelation of the onset strength, leaning towards 120 BPM (one octave either side halves the
-   * weight), then the beat phase and the bar phase from comb sums over the whole track.
+   * Tempo from the autocorrelation of the onset strength, leaning towards PREFERRED_BPM, then period and beat phase
+   * refined together and the bar phase, from comb sums over the whole track.
    */
   private beatGrid(onset: Float32Array, hopMs: number): BeatGrid | undefined {
     const n = onset.length;
@@ -214,8 +216,8 @@ export class AudioAnalyzer {
       const bpm = 60000 / (lag * hopMs);
       const prior = Math.exp(-0.5 * (Math.log2(bpm / PREFERRED_BPM) / 0.8) ** 2);
       // A beat also repeats at two beats and splits into eighths; a lag whose triple correlates is more likely a
-      // dotted value (2/3 or 3/2 of the beat), the usual mistake on swung and shuffled chip music. Tuned on the
-      // catalog tracks with a reference tempo (tests/audio-analysis.test.ts).
+      // dotted value (2/3 or 3/2 of the beat), the usual mistake on swung and shuffled chip music. Weights tuned on
+      // the catalog tracks with a reference tempo (NOTES.md).
       const score = (acf[lag] + 0.5 * at(lag * 2) + 0.25 * at(lag / 2) - 0.5 * at(lag * 3)) * prior;
       if (score > best) { best = score; bestLag = lag; }
     }

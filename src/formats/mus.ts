@@ -10,7 +10,7 @@ const SYSTEM = [120, 123, 126, 127, 121]; // MUS system events 10..14 -> MIDI CC
 /** 70 ticks per quarter at 500000 us per quarter: 140 ticks per second, the MUS clock. */
 const DIVISION = 70;
 
-export function isMus(bytes: Uint8Array): boolean {
+function isMus(bytes: Uint8Array): boolean {
   return bytes.length >= 16 && bytes[0] === 0x4d && bytes[1] === 0x55 && bytes[2] === 0x53 && bytes[3] === 0x1a;
 }
 

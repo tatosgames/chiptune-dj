@@ -147,7 +147,16 @@ function nsfeTags(bytes: Uint8Array): TrackTags | undefined {
     const id = latin1(bytes.subarray(at + 4, at + 8));
     const data = bytes.subarray(at + 8, Math.min(bytes.length, at + 8 + size));
     if (id === 'NEND') break;
-    const strings = () => latin1(data).split('\0').map((s) => decodeText(Uint8Array.from(s, (c) => c.charCodeAt(0))));
+    const strings = () => {
+      const out: string[] = [];
+      for (let start = 0, i = 0; i <= data.length; i++) {
+        if (i === data.length || data[i] === 0) {
+          out.push(decodeText(data.subarray(start, i)));
+          start = i + 1;
+        }
+      }
+      return out;
+    };
     if (id === 'INFO' && data.length > 8) tags.songs = data[8];
     else if (id === 'auth') {
       const [game, artist, copyright] = strings();

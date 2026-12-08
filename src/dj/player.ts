@@ -8,7 +8,7 @@ import { cutPoint, planTransition, shouldTriggerMix, type TrackAnalysis } from '
 import { keyCompatibility } from './key';
 import { trimGain } from '../audio/loudness';
 import { CUT_SECONDS, resolveTransition, swapMasks, type TransitionKind, type TransitionMode } from './transitions';
-import { exitOrder, matchTempo, ROWS_PER_BEAT, rowsPerSecond, secondsForRows, type TempoMatch } from './tempo';
+import { exitOrder, matchTempo, ROWS_PER_BEAT, rowsPerSecond, secondsForRows, TIME_EXIT_MS, type TempoMatch } from './tempo';
 
 /** What the player needs from the audio side (the real Mixer, or a fake in tests). */
 export interface MixerPort {
@@ -88,6 +88,8 @@ export interface PlayerView {
 const SETTLE_STEPS = 24;
 /** Shortest overlapping transition: one bar left the blend sounding like a splice when an intro was very short. */
 const MIN_MIX_BARS = 2;
+/** Longest crossfade from measured console intros and outros. */
+const MAX_TIME_MIX_SECONDS = 30;
 const BEATS_PER_BAR = 4;
 const ROWS_PER_BAR = BEATS_PER_BAR * ROWS_PER_BEAT;
 
@@ -288,7 +290,7 @@ export class Player {
     const seconds = info && secondsForRows(ROWS_PER_BAR / 2, info.bpm, info.speed, tempoFactor);
     if (seconds && Number.isFinite(seconds)) return seconds;
     const measured = this.mixer.meta[this.active]?.analysis?.beat;
-    if (measured) return (measured.periodMs * 2 / 1000) * tempoFactor;
+    if (measured) return ((measured.periodMs * BEATS_PER_BAR) / 2 / 1000) * tempoFactor;
     const bpm = this.track?.bpm?.min;
     return bpm && Number.isFinite(bpm) && bpm > 0 ? 120 / bpm : 1;
   }
@@ -585,7 +587,7 @@ export class Player {
       const beat = this.mixer.meta[from]?.analysis?.beat;
       const grid = match.matched && beat && quantize !== 'now'
         ? { periodMs: beat.periodMs * (quantize === 'beat' ? 1 : BEATS_PER_BAR), phaseMs: beat.downbeatMs } : undefined;
-      this.mixer.send({ type: 'play', deck: to, syncTo: from, quantize: grid ? 'beat' : 'now', ...(grid ? { grid } : {}) });
+      this.mixer.send({ type: 'play', deck: to, syncTo: from, quantize: grid ? 'beat' : 'now', grid });
     }
     this.changed();
   }
@@ -639,7 +641,7 @@ export class Player {
     const seek = this.mix.seek;
     const rows = seek ? ROWS_PER_BAR : (info?.numRows || 64) * this.settings.fadePatterns;
     let seconds = !onGrid(this.mixer.meta[this.mix.from]) && info
-      ? Math.max(0.15, Math.min(4, (info.totalMs - info.timeMs) / 1000))
+      ? Math.max(0.15, Math.min(TIME_EXIT_MS / 1000, (info.totalMs - info.timeMs) / 1000))
       : (info && secondsForRows(rows, info.bpm, info.speed, s.tempoFactor)) || (seek ? 2 : 8);
     const outgoing = this.mixer.meta[this.mix.from]?.analysis;
     const beat = outgoing?.beat;
@@ -647,7 +649,8 @@ export class Player {
       // Measured intro/outro: the shorter of the two, from two bars up to 30 s, within what is left of A.
       const bar = beat ? (beat.periodMs * BEATS_PER_BAR / 1000) * s.tempoFactor : 2;
       const left = Math.max(0.15, ((info.totalMs - info.timeMs) / 1000) * s.tempoFactor - 0.1);
-      const plan = planTransition(outgoing, this.mixer.meta[this.mix.to]?.analysis, s.tempoFactor, this.mix.match.factor, bar * MIN_MIX_BARS, 30);
+      const plan = planTransition(outgoing, this.mixer.meta[this.mix.to]?.analysis, s.tempoFactor, this.mix.match.factor, bar * MIN_MIX_BARS,
+        MAX_TIME_MIX_SECONDS);
       seconds = Math.min(left, plan.seconds);
       this.mix.extendOrder = -1;
     } else if (!seek && outgoing && info && onGrid(this.mixer.meta[this.mix.from])) {
@@ -877,7 +880,7 @@ export class Player {
           // A cut has no overlap: it waits for the end of the music instead of the start of the outro.
           const cut = !!analysis && this.nextReady && this.transitionFor(this.active, this.idle) === 'cut';
           const exitAt = analysis ? (cut ? analysis.outro.endMs : analysis.outro.start.ms) - barMs : Infinity;
-          const exitMs = Math.min(exitAt, info.totalMs - 4000);
+          const exitMs = Math.min(exitAt, info.totalMs - TIME_EXIT_MS);
           if (info.timeMs >= exitMs) this.startMix(analysis?.beat ? 'pattern' : 'now');
         }
         this.changed();

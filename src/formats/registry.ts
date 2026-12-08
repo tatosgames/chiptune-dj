@@ -30,8 +30,6 @@ export interface FormatSpec {
   readonly companionFile?: boolean;
   /** Songs that can name companion files in their own folder. */
   readonly companions?: 'psf' | 'pdx';
-  /** Converted to another format's bytes before playback (see src/formats/convert.ts). */
-  readonly convertTo?: string;
 }
 
 const ascii = (bytes: Uint8Array, offset: number, tag: string) =>
@@ -99,8 +97,8 @@ export const FORMATS: readonly FormatSpec[] = [
 
   { id: 'MIDI', family: 'midi', engine: 'midi', extensions: ['MID', 'MIDI', 'RMI', 'SMF', 'KAR'], online: true,
     signature: isMidi, check: (b) => b.length >= 14 && (ascii(b, 0, 'MThd') || (ascii(b, 0, 'RIFF') && ascii(b, 8, 'RMID'))) },
-  // Doom and other DMX games: converted to MIDI before playback (src/formats/mus.ts).
-  { id: 'MUS', family: 'midi', engine: 'midi', extensions: ['MUS'], online: true, convertTo: 'MIDI',
+  // Doom and other DMX games: converted to MIDI before playback (src/formats/convert.ts).
+  { id: 'MUS', family: 'midi', engine: 'midi', extensions: ['MUS'], online: true,
     signature: (b) => b.length >= 16 && ascii(b, 0, 'MUS\x1a') },
 
   // Game Music Emu.
@@ -159,10 +157,6 @@ const extensionOf = (ext: string) => ext.replace(/^\./, '').toUpperCase();
 export function formatsForExtension(ext: string): FormatSpec[] {
   const wanted = extensionOf(ext);
   return FORMATS.filter((spec) => spec.extensions.includes(wanted));
-}
-
-export function formatById(id: string): FormatSpec | undefined {
-  return FORMATS.find((spec) => spec.id === id.toUpperCase());
 }
 
 /**

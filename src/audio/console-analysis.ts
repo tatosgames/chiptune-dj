@@ -21,7 +21,7 @@ export type AnalysisResponse = { id: number; analysis?: TrackAnalysis; error?: E
 /** Low enough to render quickly, high enough for the noise channel that carries most chip drums. */
 const RATE = 22050;
 const FRAMES = 128;
-/** Longest stretch measured; longer tracks are measured up to here and keep the fixed exit rule for their end. */
+/** Longer tracks are not measured (rendering them would take too long); they keep the fixed exit rule. */
 const MAX_ANALYSIS_MS = 8 * 60 * 1000;
 const SEGMENT_SECONDS = 10;
 

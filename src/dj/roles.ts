@@ -14,11 +14,6 @@ export type ChannelRole =
   | 'choir' | 'brass' | 'reed' | 'flute' | 'lead' | 'pad' | 'fx' | 'ethnic';
 export type VoiceWave = 'square' | 'triangle' | 'saw' | 'noise' | 'wavetable' | 'fm' | 'sample';
 
-export const CHANNEL_ROLES: readonly ChannelRole[] = [
-  'drums', 'percussion', 'bass', 'piano', 'bells', 'organ', 'guitar', 'strings',
-  'choir', 'brass', 'reed', 'flute', 'lead', 'pad', 'fx', 'ethnic',
-];
-
 /** Share of a channel's notes that must agree on one role. */
 const AGREE = 0.7;
 /** Fewer notes than this say nothing. */

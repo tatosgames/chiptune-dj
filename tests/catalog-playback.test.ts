@@ -1,9 +1,11 @@
 import { readFileSync } from 'node:fs';
+import type { ConsoleEngineId } from '../src/formats/registry';
 import { gunzipSync } from 'node:zlib';
 import { describe, expect, it } from 'vitest';
 import { ConsoleEngine } from '../src/audio/console-engine';
-import { consoleDecoder, consoleFormat, type ConsoleDecoder } from '../src/audio/console-format';
-import { isMidi, type DeckEngine } from '../src/audio/deck-engine';
+import { consoleDecoder, consoleFormat } from '../src/audio/console-format';
+import type { DeckEngine } from '../src/audio/deck-engine';
+import { isMidi } from '../src/formats/registry';
 import { MidiEngine } from '../src/audio/midi-engine';
 import { XmpEngine } from '../src/audio/xmp-engine';
 import { supportedFormat } from '../src/library/library';
@@ -14,9 +16,9 @@ const catalog = JSON.parse(readFileSync(new URL('song/catalog.json', publicDir),
   tracks: { file?: string; dependencies?: string[] }[];
 };
 const tracks = catalog.tracks.filter((track): track is { file: string; dependencies?: string[] } => !!track.file);
-const modules = new Map<ConsoleDecoder, WebAssembly.Module>();
+const modules = new Map<ConsoleEngineId, WebAssembly.Module>();
 
-function moduleFor(decoder: ConsoleDecoder): WebAssembly.Module {
+function moduleFor(decoder: ConsoleEngineId): WebAssembly.Module {
   let module = modules.get(decoder);
   if (!module) {
     module = new WebAssembly.Module(readFileSync(new URL(`console/${decoder}.wasm`, publicDir)));

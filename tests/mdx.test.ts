@@ -1,7 +1,8 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
 import { ConsoleEngine } from '../src/audio/console-engine';
-import { consoleDecoder, consoleFormat, isMdx, mdxPdxName } from '../src/audio/console-format';
+import { consoleDecoder, consoleFormat, mdxPdxName } from '../src/audio/console-format';
+import { isMdx } from '../src/formats/registry';
 import { writeTestMdx } from './fixtures/mdx';
 
 const module = new WebAssembly.Module(readFileSync(new URL('../public/console/mdx.wasm', import.meta.url)));

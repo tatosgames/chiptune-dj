@@ -1,7 +1,4 @@
-import { detectFormat, formatsForExtension, isMdx, type ConsoleEngineId } from '../formats/registry';
-
-export { isMdx };
-export type ConsoleDecoder = ConsoleEngineId;
+import { detectFormat, formatsForExtension, type ConsoleEngineId } from '../formats/registry';
 
 const SEGA_CLOCKS = [0x0c, 0x10, 0x2c];
 const ARCADE_CLOCKS = [0x30, 0x88, 0x98];
@@ -15,14 +12,14 @@ const OTHER_CLOCKS = [
  * The console decoder for a format (src/formats/registry.ts). A VGM log picks Game Music Emu or the arcade decoder
  * from the chips it uses (pass its uncompressed bytes); undefined when no decoder covers those chips.
  */
-export function consoleDecoder(ext: string, data?: Uint8Array): ConsoleDecoder | undefined {
+export function consoleDecoder(ext: string, data?: Uint8Array): ConsoleEngineId | undefined {
   const format = ext.toUpperCase();
   if ((format === 'VGM' || format === 'VGZ') && data) return vgmDecoder(data);
   const spec = formatsForExtension(format).find((f) => f.family === 'console' && !f.companionFile);
-  return spec?.engine as ConsoleDecoder | undefined;
+  return spec?.engine as ConsoleEngineId | undefined;
 }
 
-function vgmDecoder(data: Uint8Array): ConsoleDecoder | undefined {
+function vgmDecoder(data: Uint8Array): ConsoleEngineId | undefined {
   if (data.length < 0x40 || String.fromCharCode(...data.subarray(0, 4)) !== 'Vgm ') return;
   const view = new DataView(data.buffer, data.byteOffset, data.byteLength);
   const start = view.getUint32(8, true) >= 0x150 ? 0x34 + (view.getUint32(0x34, true) || 0x0c) : 0x40;

@@ -1,5 +1,6 @@
 import { BasicMIDI, SoundBankLoader, SpessaSynthProcessor, SpessaSynthSequencer, type BasicSoundBank } from 'spessasynth_core';
-import { GRID_CAPABILITIES, midiHeaderOffset, type DeckEngine, type EngineCapabilities } from './deck-engine';
+import { GRID_CAPABILITIES, type DeckEngine, type EngineCapabilities } from './deck-engine';
+import { midiHeaderOffset } from '../formats/registry';
 import { AppError } from '../errors';
 import { finishAnalysis, type RawStep, type TrackAnalysis } from '../dj/analysis';
 import { RoleTally, roleFromProgram } from '../dj/roles';

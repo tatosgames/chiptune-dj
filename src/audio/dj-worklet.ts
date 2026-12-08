@@ -8,7 +8,8 @@ import { XmpEngine } from './xmp-engine';
 import { MidiEngine } from './midi-engine';
 import { ConsoleEngine } from './console-engine';
 import { BeatTracker, LOOP_MAX_SECONDS, TimeLoop, loopSeconds } from './time-loop';
-import { isMidi, type DeckEngine } from './deck-engine';
+import type { DeckEngine } from './deck-engine';
+import { isMidi } from '../formats/registry';
 import { AppError, describeBytes, toErrorInfo } from '../errors';
 import { rowsPerSecond } from '../dj/tempo';
 import { LoudnessMeter } from './loudness';
@@ -412,6 +413,7 @@ class DjMixerProcessor extends AudioWorkletProcessor {
     const otherId: DeckId = id === 0 ? 1 : 0;
     const other = this.decks[otherId];
     const ps = other.pendingStart;
+    // A jump moves the position by more than a sub-chunk: no beat is crossed then.
     if (!ps?.grid || ps.syncTo !== id || before < 0 || now <= before || now - before > 1000) return;
     const { periodMs, phaseMs } = ps.grid;
     const next = phaseMs + Math.ceil((before - phaseMs) / periodMs) * periodMs;

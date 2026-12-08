@@ -27,7 +27,7 @@ export const GRID_CAPABILITIES: EngineCapabilities = {
   grid: true, mute: true, meters: true, notesBetweenRows: false, tempo: true, seek: true,
 };
 
-/** The capabilities of a loaded track; tracks loaded before capabilities existed behave like trackers. */
+/** The capabilities of a deck's track; an empty deck counts as a tracker. */
 export function capabilitiesOf(meta: ModuleMeta | null | undefined): EngineCapabilities {
   return meta?.capabilities ?? GRID_CAPABILITIES;
 }
@@ -69,4 +69,3 @@ export interface DeckEngine {
   setTempoRelative(factor: number): void;
 }
 
-export { isMidi, midiHeaderOffset } from '../formats/registry';

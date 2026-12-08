@@ -1,9 +1,9 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from 'vitest';
-import { isMidi } from '../src/audio/deck-engine';
 import { MidiEngine } from '../src/audio/midi-engine';
-import { detectFormat, playableExtension, validDownload } from '../src/formats/registry';
+import { detectFormat, isMidi, playableExtension, validDownload } from '../src/formats/registry';
 import { musToMidi } from '../src/formats/mus';
+import { convertForPlayback } from '../src/formats/convert';
 import { writeTestMus } from './fixtures/mus';
 
 const sf2 = readFileSync(new URL('../public/soundfont/GXSCC_gm_033.sf2', import.meta.url));
@@ -13,7 +13,8 @@ describe('Doom MUS', () => {
   const mus = writeTestMus();
 
   it('is recognised and offered for playback', () => {
-    expect(detectFormat(mus, 'mus')).toMatchObject({ id: 'MUS', engine: 'midi', convertTo: 'MIDI' });
+    expect(detectFormat(mus, 'mus')).toMatchObject({ id: 'MUS', engine: 'midi' });
+    expect(isMidi(convertForPlayback(mus, 'mus'))).toBe(true);
     expect(playableExtension('MUS')).toBe(true);
     expect(validDownload(mus, 'MUS')).toBe(true);
   });
