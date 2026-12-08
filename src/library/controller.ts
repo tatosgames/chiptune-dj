@@ -14,7 +14,7 @@ import { OnlineLibrary } from './online';
 import { ONLINE_AUDIO_EXTENSIONS } from '../formats/registry';
 import { LibraryArchive, type ArchiveFilters, type ArchivePage } from './archive';
 import { MagicDownloads } from './magic-downloads';
-import { MagicMix } from './magic-mix';
+import { MAGIC_MIX_SIZE, MagicMix } from './magic-mix';
 
 export class LibraryController {
   readonly preview: LibraryPreview;
@@ -24,11 +24,13 @@ export class LibraryController {
   private readonly online = new OnlineLibrary();
   private readonly archive = new LibraryArchive();
   private readonly local = new Map<string, LibraryTrack>();
+  private readonly downloads: MagicDownloads;
   private readonly magic: MagicMix;
   private catalog: LibraryTrack[] = [];
   private state: CollectionState = EMPTY_COLLECTION_STATE;
   private stateLoaded = false;
-  private selection = new Set<string>();
+  private readonly selection = new Set<string>();
+  private readonly magicSelection = new Set<string>();
   private results: CollectionTrack[] = [];
   private onlineTotal = 0;
   private onlineRequest: AbortController | null = null;
@@ -38,23 +40,24 @@ export class LibraryController {
   private writes = Promise.resolve();
   private referenceBpm: number | null = null;
   private referenceKey: number | null = null;
-  private keys = loadKeyCache();
+  private keys = loadNumericCache(KEY_CACHE, (key) => Number.isInteger(key) && key >= 0 && key < 24);
   /** Tempos measured from console tracks' audio, by track id. */
-  private bpms = loadBpmCache();
+  private bpms = loadNumericCache(BPM_CACHE, (bpm) => bpm >= 40 && bpm <= 300);
   private opened = false;
   private message = '';
 
   constructor(
     private readonly library: Library, private readonly player: Player, private readonly mixer: Mixer,
   ) {
-    const downloads = new MagicDownloads(library, this.online, (id) => this.local.get(id), () => this.render());
-    this.magic = new MagicMix(player, this.archive, downloads, {
+    this.downloads = new MagicDownloads(library, this.online, (id) => this.local.get(id), () => this.render());
+    this.magic = new MagicMix(this.archive, this.downloads, {
       changed: () => this.render(),
-      syncQueue: () => this.syncQueue(),
       save: (tracks) => {
         this.state = { ...this.state, magicMix: tracks };
+        this.selectMix(tracks);
         this.persist();
       },
+      queuedIds: () => this.player.playlist.map(({ id }) => id),
       measured: (track) => {
         const local = this.local.get(track.id);
         return this.withMeasured({ ...track, bpm: track.bpm ?? local?.bpm, key: track.key ?? local?.key });
@@ -81,23 +84,24 @@ export class LibraryController {
     this.screen = new LibraryView({
       onClose: () => this.didClose(),
       onLike: (track) => this.toggleLike(track),
-      onSelect: (track) => this.toggleSelection(track),
+      onSelect: (track, scope) => this.toggleSelection(track, scope),
       onPreview: (track) => this.playPreview(track),
       onStopPreview: () => void this.preview.stop(),
-      onQueue: (mode) => this.applySelection(mode),
+      onQueue: (mode, scope) => this.applySelection(mode, scope),
       onOnlineSearch: (query) => void this.search(query),
       onArchiveBrowse: (folder, page, filters) => void this.browseArchive(folder, page, filters),
       onOnlineImport: (track) => void this.importTrack(track),
       onAddFiles: (files) => void this.addFiles(files),
       onExport: () => this.downloadFavorites(),
       onImport: (file) => void this.importFavorites(file),
-      onMagicMix: (action, id) => this.magic.action(action, id),
+      onMagicMix: (action) => {
+        this.message = '';
+        this.magic.action(action, this.magicSelection.size ? this.magicSelection : undefined);
+      },
     });
     player.onChange(() => {
-      this.magic.playerChanged();
       if (!this.preview.busy && this.updateReference()) this.render();
     });
-    player.onTrackChange(() => this.magic.trackChanged());
   }
 
   async init(): Promise<void> {
@@ -126,7 +130,10 @@ export class LibraryController {
     }
     this.updateFiles(files);
     try {
-      await this.magic.restore(this.state.magicMix ?? []);
+      const savedMix = this.state.magicMix ?? [];
+      const queued = new Set(this.state.queue);
+      this.selectMix(savedMix.slice(0, MAGIC_MIX_SIZE).filter(({ id }) => !queued.has(id)));
+      await this.magic.restore(savedMix);
     } catch (error) {
       this.showError(error, 'library.magicMix.restore');
     }
@@ -141,17 +148,13 @@ export class LibraryController {
 
   /** Empties the queue. The playing track keeps playing (the player keeps it) but is no longer queued. */
   clearQueue(): void {
-    this.state = { ...this.state, queue: [], queueCleared: true };
-    this.magic.remove();
+    this.state = { ...this.state, queue: [], queuedOnline: undefined, queueCleared: true };
     this.persist();
     this.syncQueue();
   }
 
   removeFromQueue(id: string): void {
-    if (this.magic.removeTrack(id)) return;
-    this.state = { ...this.state, queue: this.state.queue.filter((entry) => entry !== id) };
-    this.persist();
-    this.syncQueue();
+    this.saveQueue(this.state.queue.filter((entry) => entry !== id));
   }
 
   async addFiles(files: File[]): Promise<void> {
@@ -184,11 +187,14 @@ export class LibraryController {
   }
 
   private syncQueue(): void {
+    const queuedOnline = new Map(this.state.queuedOnline?.map((track) => [track.id, track]));
     const tracks = this.state.queue.flatMap((id) => {
       const entry = this.local.get(id);
-      return entry?.playable ? [this.asPlayerTrack(entry, entry.getData)] : [];
+      if (entry?.playable) return [this.asPlayerTrack(entry, entry.getData)];
+      const remote = queuedOnline.get(id);
+      return remote ? [{ ...this.asRemotePlayerTrack(remote), waitAtEnd: true }] : [];
     });
-    this.player.setPlaylist(this.magic.project(tracks));
+    this.player.setPlaylist(tracks);
   }
 
   private updateFiles(imported: LibraryTrack[]): void {
@@ -213,8 +219,16 @@ export class LibraryController {
   private asPlayerTrack(track: CollectionTrack & Pick<LibraryTrack, 'getCompanions'>, getData: Track['getData']): Track {
     return {
       id: track.id, name: track.name, ext: track.ext, bpm: track.bpm, getData, getCompanions: track.getCompanions,
-      source: track.source === 'local' ? 'local' : 'set',
+      source: track.source === 'catalog' ? 'set' : track.source,
     };
+  }
+
+  private asRemotePlayerTrack(track: CollectionTrack): Track {
+    const getAudio: NonNullable<Track['getAudio']> = async (priority) => {
+      const { data, companions } = await this.downloads.prepare(track, priority === 'high' ? 'high' : 'normal');
+      return [data, companions];
+    };
+    return { ...this.asPlayerTrack(this.withMeasured(track), async (priority = 'high') => (await getAudio(priority))[0]), getAudio };
   }
 
   private updateReference(): boolean {
@@ -296,6 +310,7 @@ export class LibraryController {
       archiveError: this.archiveError,
       favoriteIds: this.state.favorites.map(({ id }) => id),
       selectedIds: [...this.selection],
+      magicSelectedIds: [...this.magicSelection],
       importingIds: [...this.importing],
       referenceBpm: this.referenceBpm,
       referenceKey: this.referenceKey,
@@ -318,29 +333,50 @@ export class LibraryController {
     this.render();
   }
 
-  private toggleSelection(track: CollectionTrack): void {
-    if (!this.local.get(track.id)?.playable) return;
-    if (this.selection.has(track.id)) this.selection.delete(track.id);
-    else this.selection.add(track.id);
+  private selectMix(tracks: CollectionTrack[]): void {
+    this.magicSelection.clear();
+    for (const track of tracks) if (track.playable && !track.unavailable) this.magicSelection.add(track.id);
+  }
+
+  private toggleSelection(track: CollectionTrack, scope?: 'magic'): void {
+    const selection = scope === 'magic' ? this.magicSelection : this.selection;
+    const available = scope === 'magic'
+      ? this.state.magicMix?.some(({ id, playable, unavailable }) => id === track.id && playable && !unavailable)
+      : this.local.get(track.id)?.playable;
+    if (!available) return;
+    if (selection.has(track.id)) selection.delete(track.id);
+    else selection.add(track.id);
     this.render();
   }
 
-  private applySelection(mode: 'append' | 'replace'): void {
+  private applySelection(mode: 'append' | 'replace', scope?: 'magic'): void {
     const current = this.player.track?.id;
     const incoming = this.player.mix && !this.player.mix.seek ? this.player.playlist[this.player.index + 1]?.id : undefined;
-    const selected = [...this.selection].filter((id) => id !== current && id !== incoming && this.local.get(id)?.playable);
+    const magic = scope === 'magic';
+    const draft = magic ? (this.state.magicMix ?? []).filter(({ id, playable, unavailable }) =>
+      playable && !unavailable && this.magicSelection.has(id) && id !== current && id !== incoming) : [];
+    const selected = magic ? draft.map(({ id }) => id)
+      : [...this.selection].filter((id) => id !== current && id !== incoming && this.local.get(id)?.playable);
     if (!selected.length) {
       this.message = 'Select a track that is not already playing.';
       this.render();
       return;
     }
-    const queue = updateQueue(this.state.queue, selected, mode);
-    this.state = { ...this.state, queue };
-    this.selection.clear();
+    const retained = magic && mode === 'replace' ? [current, incoming].filter((id): id is string => !!id) : [];
+    const queue = updateQueue(this.state.queue, [...retained, ...selected], mode);
+    (magic ? this.magicSelection : this.selection).clear();
     this.message = 'Queue updated.';
+    this.saveQueue(queue, draft.filter(({ id }) => !this.local.get(id)?.playable));
+    this.render();
+  }
+
+  private saveQueue(queue: string[], remote: CollectionTrack[] = []): void {
+    const ids = new Set(queue);
+    const references = new Map(this.state.queuedOnline?.filter(({ id }) => ids.has(id)).map((track) => [track.id, track]));
+    for (const track of remote) references.set(track.id, favoriteRecord(track));
+    this.state = { ...this.state, queue, queuedOnline: references.size ? [...references.values()] : undefined };
     this.persist();
     this.syncQueue();
-    this.render();
   }
 
   private playPreview(track: CollectionTrack): void {
@@ -352,12 +388,18 @@ export class LibraryController {
     }
     this.message = '';
     this.updateReference();
-    if (this.magic.contains(track.id)) {
-      void this.preview.play(this.magic.asTrack(track, false));
+    if (local?.playable) {
+      void this.preview.play(this.asPlayerTrack(local, local.getData));
       return;
     }
-    const source = local ?? { ...track, getCompanions: this.online.hasCompanions(track) ? () => this.online.companions(track) : undefined };
-    void this.preview.play(this.asPlayerTrack(source, local?.getData ?? (() => this.online.download(track))));
+    const sameTrack = (entry: CollectionTrack) =>
+      entry.id === track.id && entry.ext === track.ext && entry.description === track.description;
+    if (this.state.magicMix?.some(sameTrack) || this.state.queuedOnline?.some(sameTrack)) {
+      void this.preview.play(this.asRemotePlayerTrack(track));
+      return;
+    }
+    const getCompanions = this.online.hasCompanions(track) ? () => this.online.companions(track) : undefined;
+    void this.preview.play(this.asPlayerTrack({ ...track, getCompanions }, () => this.online.download(track)));
   }
 
   private async search(query: string): Promise<void> {
@@ -424,10 +466,8 @@ export class LibraryController {
         await this.library.importOnline(track, data, await this.online.companions(track));
         this.updateFiles(await this.library.localTracks());
       }
-      this.state = { ...this.state, queue: updateQueue(this.state.queue, [track.id], 'append') };
       this.message = 'Added to queue.';
-      this.persist();
-      this.syncQueue();
+      this.saveQueue(updateQueue(this.state.queue, [track.id], 'append'));
     } catch (error) {
       this.showError(error, 'library.onlineImport');
     } finally {
@@ -483,21 +523,14 @@ export class LibraryController {
 const KEY_CACHE = 'chiptune-dj.keys';
 const BPM_CACHE = 'chiptune-dj.bpms';
 
-function loadBpmCache(): Record<string, number> {
+function loadNumericCache(key: string, isValid: (value: number) => boolean): Record<string, number> {
   try {
-    const raw = JSON.parse(localStorage.getItem(BPM_CACHE) ?? '{}') as unknown;
+    const raw = JSON.parse(localStorage.getItem(key) ?? '{}') as unknown;
     if (!raw || typeof raw !== 'object') return {};
-    return Object.fromEntries(Object.entries(raw).filter(([, v]) => typeof v === 'number' && v >= 40 && v <= 300)) as Record<string, number>;
-  } catch {
-    return {};
-  }
-}
-
-function loadKeyCache(): Record<string, number> {
-  try {
-    const raw = JSON.parse(localStorage.getItem(KEY_CACHE) ?? '{}') as unknown;
-    if (!raw || typeof raw !== 'object') return {};
-    return Object.fromEntries(Object.entries(raw).filter(([, v]) => Number.isInteger(v) && v >= 0 && v < 24)) as Record<string, number>;
+    const entries = Object.entries(raw).filter(
+      (entry): entry is [string, number] => typeof entry[1] === 'number' && isValid(entry[1]),
+    );
+    return Object.fromEntries(entries);
   } catch {
     return {};
   }

@@ -11,6 +11,7 @@ import { keyCompatibility } from './key';
 import { trimGain } from '../audio/loudness';
 import { PlayerClock } from './player-clock';
 import { positionPlaylist } from './player-playlist';
+import { loadLoudness, loadSubsongs, saveLoudness, saveSubsongs, trackKey } from './player-storage';
 import { planFadeTiming } from './transition-fade';
 import { resolveTransition, swapMasks, type TransitionKind, type TransitionMode } from './transitions';
 import { BEATS_PER_BAR, matchTempo, ROWS_PER_BAR, ROWS_PER_BEAT, rowsPerSecond, secondsForRows, type TempoMatch } from './tempo';
@@ -34,7 +35,7 @@ export interface MixerPort {
 export interface Track {
   id: string;
   name: string;
-  source: 'set' | 'local';
+  source: 'set' | 'local' | 'online';
   /** File extension shown as a tag (MOD, XM, IT...). */
   ext: string;
   bpm?: TempoRange;
@@ -42,8 +43,6 @@ export interface Track {
   getCompanions?(priority?: RequestPriority): Promise<Record<string, ArrayBuffer>>;
   /** Prepared remote tracks share a single download for audio and companion files. */
   getAudio?(priority: RequestPriority): Promise<TrackBytes>;
-  onLoadError?(phase: 'preload' | 'play'): void;
-  onEnded?(): void;
   /** Allow a queued remote track to load at the end if it missed the crossfade window. */
   waitAtEnd?: boolean;
 }
@@ -250,9 +249,6 @@ export class Player {
       const info = reportError(err, 'player.playIndex', { track: track.name, source: track.source, ext: track.ext });
       this.error = `${track.name}: ${info.message}`;
       this.changed();
-      queueMicrotask(() => {
-        if (token === this.currentLoadToken) track.onLoadError?.('play');
-      });
       return;
     } finally {
       if (token === this.currentLoadToken) this.loading = false;
@@ -575,7 +571,6 @@ export class Player {
       if (token !== this.nextLoadToken) return;
       const info = reportError(err, 'player.preloadNext', { track: track.name, source: track.source, ext: track.ext });
       this.error = `${track.name}: ${info.message}`;
-      track.onLoadError?.('preload');
     }
     this.changed();
   }
@@ -833,11 +828,6 @@ export class Player {
         break;
       case 'ended':
         if (ev.deck !== this.active || this.clock.pending('pause') || this.mix || this.loading) break;
-        if (this.nextIndex() < 0 && this.track?.onEnded) {
-          this.mixer.send({ type: 'pause', deck: this.active });
-          this.track.onEnded();
-          break;
-        }
         if (this.autoDj && this.nextReady) this.startMix('beat');
         else if (!this.autoDj || this.track?.waitAtEnd || this.tracks[this.nextIndex()]?.waitAtEnd) {
           const ni = this.nextIndex();
@@ -859,53 +849,5 @@ export class Player {
         break;
       }
     }
-  }
-}
-
-/** Cache key of a track: its id, plus the song for a chosen song of a multi-song file. */
-function trackKey(id: string, subsong?: number): string {
-  return subsong === undefined ? id : `${id}#${subsong}`;
-}
-
-const SUBSONG_KEY = 'chiptune-dj.subsongs';
-
-function loadSubsongs(): Map<string, number> {
-  try {
-    const raw = JSON.parse(globalThis.localStorage?.getItem(SUBSONG_KEY) ?? '{}') as unknown;
-    if (!raw || typeof raw !== 'object') return new Map();
-    return new Map(Object.entries(raw).filter((entry): entry is [string, number] => Number.isInteger(entry[1]) && entry[1] >= 0 && entry[1] < 256));
-  } catch {
-    return new Map();
-  }
-}
-
-function saveSubsongs(values: Map<string, number>) {
-  try {
-    globalThis.localStorage?.setItem(SUBSONG_KEY, JSON.stringify(Object.fromEntries([...values].slice(-500))));
-  } catch {
-    // No storage: the choice is kept for this session only.
-  }
-}
-
-const LOUDNESS_KEY = 'chiptune-dj.loudness';
-/** Oldest entries are dropped past this many tracks. */
-const LOUDNESS_MAX = 2000;
-
-function loadLoudness(): Record<string, number> {
-  try {
-    const raw = JSON.parse(globalThis.localStorage?.getItem(LOUDNESS_KEY) ?? '{}') as unknown;
-    if (!raw || typeof raw !== 'object') return {};
-    return Object.fromEntries(Object.entries(raw).filter(([, v]) => typeof v === 'number' && v > -80 && v < 10)) as Record<string, number>;
-  } catch {
-    return {};
-  }
-}
-
-function saveLoudness(values: Record<string, number>) {
-  try {
-    const entries = Object.entries(values);
-    globalThis.localStorage?.setItem(LOUDNESS_KEY, JSON.stringify(Object.fromEntries(entries.slice(-LOUDNESS_MAX))));
-  } catch {
-    // No storage: measurements are kept for this session only.
   }
 }

@@ -37,7 +37,7 @@ body:has(.library-dialog[open]) { overflow: hidden; }
 }
 .library-heading {
   display: grid;
-  grid-template-columns: var(--library-control) minmax(0, 1fr) var(--library-control);
+  grid-template-columns: var(--library-control) minmax(0, 1fr) auto;
   align-items: center;
   gap: 10px;
 }
@@ -58,8 +58,7 @@ body:has(.library-dialog[open]) { overflow: hidden; }
   grid-column: 3;
 }
 .library-heading > .library-back,
-.library-heading-actions > button,
-.library-heading-actions > .library-actions > button {
+.library-heading-actions .library-heading-icon {
   display: grid;
   place-items: center;
   width: var(--library-control);
@@ -71,7 +70,7 @@ body:has(.library-dialog[open]) { overflow: hidden; }
 }
 .library-heading .icon,
 .library-filter-action .icon { width: 20px; height: 20px; }
-.library-favorites-menu {
+.library-actions-menu {
   position: absolute;
   z-index: 3;
   inset: calc(100% + 6px) 0 auto auto;
@@ -82,7 +81,7 @@ body:has(.library-dialog[open]) { overflow: hidden; }
   background: #242b33;
   box-shadow: 0 8px 20px #0007;
 }
-.library-dialog .library-favorites-menu button {
+.library-dialog .library-actions-menu button {
   display: flex;
   align-items: center;
   justify-content: flex-start;
@@ -94,7 +93,7 @@ body:has(.library-dialog[open]) { overflow: hidden; }
   text-align: left;
   white-space: nowrap;
 }
-.library-dialog .library-favorites-menu button:hover { background: #303943; }
+.library-dialog .library-actions-menu button:hover { background: #303943; }
 .library-dialog .library-stop,
 .library-dialog .library-selection button {
   display: grid;
@@ -151,34 +150,24 @@ body:has(.library-dialog[open]) { overflow: hidden; }
   background: #101114;
 }
 .library-search-form:focus-within { border-color: var(--accent); }
-.library-magic-toolbar {
+.library-magic-actions { gap: 6px; }
+.library-dialog .library-new-mix {
   display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-}
-.library-dialog .library-magic-action {
-  display: flex;
-  justify-content: center;
   align-items: center;
-  flex: 1 0 auto;
   gap: 6px;
   min-height: var(--library-control);
   padding: 0 10px;
   font-size: 13px;
   white-space: nowrap;
+  border-color: #3a434c;
+  background: #222830;
 }
-.library-magic-action .icon { width: 16px; height: 16px; flex: none; }
-.library-dialog .library-magic-action.library-magic-play:not(:disabled) {
-  border-color: var(--accent);
-  background: #23463d;
-  color: #a4ffda;
-}
+.library-new-mix .icon { flex: none; }
 .library-search-icon {
   display: grid;
   place-items: center;
   color: #b6bac6;
 }
-.library-search-icon .icon,
 .library-search-icon.icon,
 .library-clear .icon { width: 18px; height: 18px; }
 .library-search {
@@ -267,8 +256,8 @@ body:has(.library-dialog[open]) { overflow: hidden; }
   color: #ffe193;
   font-variant-numeric: tabular-nums;
 }
-.library-dialog .library-match[aria-pressed='true'] { box-shadow: inset 4px 0 0 var(--key-color, transparent); }
 .library-dialog .library-match[aria-pressed='true'] {
+  box-shadow: inset 4px 0 0 var(--key-color, transparent);
   border-color: var(--accent-2);
   background: #42371c;
   color: #ffe193;
@@ -465,18 +454,9 @@ body:has(.library-dialog[open]) { overflow: hidden; }
   background: var(--bg);
   transform: translateX(var(--library-offset, 0px));
 }
-.library-track.is-selected .library-track-face,
-.library-track.is-magic-playing .library-track-face { background: #192923; box-shadow: inset 2px 0 #7cf2c4; }
+.library-track.is-selected .library-track-face { background: #192923; box-shadow: inset 2px 0 #7cf2c4; }
 .library-track.is-previewing .library-track-face { background: #302a1c; box-shadow: inset 2px 0 #ffd166; }
 .library-track-content { min-width: 0; }
-.library-magic-track-heading { display: flex; align-items: baseline; gap: 6px; }
-.library-magic-track-position {
-  flex: none;
-  font-size: 11px;
-  font-variant-numeric: tabular-nums;
-  color: #b6bac6;
-}
-.library-magic-track-status { color: #b6bac6; white-space: nowrap; }
 .library-track-title {
   display: block;
   overflow-wrap: anywhere;
@@ -540,13 +520,6 @@ body:has(.library-dialog[open]) { overflow: hidden; }
 .library-dialog .library-fetch.is-busy .icon { animation: library-fetch-spin 0.9s linear infinite; }
 @keyframes library-fetch-spin { to { transform: rotate(360deg); } }
 .library-heart { font-size: 23px; line-height: 1; }
-.library-track-links {
-  display: flex;
-  grid-column: 1 / -1;
-  align-items: center;
-  gap: 10px;
-  padding-top: 2px;
-}
 .library-source-page {
   display: inline-flex;
   align-items: center;

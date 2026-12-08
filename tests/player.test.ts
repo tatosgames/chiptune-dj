@@ -129,7 +129,7 @@ describe('Player with Auto DJ', () => {
   beforeEach(() => vi.useFakeTimers());
   afterEach(() => vi.useRealTimers());
 
-  it('does not skip a Magic Mix track that is still loading at a repeated loop boundary', async () => {
+  it('does not skip a queued download that is still loading at a repeated loop boundary', async () => {
     const mixer = new FakeMixer();
     const player = new Player(mixer);
     const pending = deferredTrack();
@@ -144,12 +144,11 @@ describe('Player with Auto DJ', () => {
     expect(player.track?.id).toBe('b');
   });
 
-  it('waits for a Magic Mix download at the track boundary and stops when the mix has no successor', async () => {
+  it('waits for a queued download at the track boundary and stops at the end of the queue', async () => {
     const mixer = new FakeMixer();
     const player = new Player(mixer);
     const pending = deferredTrack();
-    const ended = vi.fn();
-    player.setPlaylist([tracks[0], { ...tracks[1], waitAtEnd: true, getData: () => pending.promise, onEnded: ended }]);
+    player.setPlaylist([tracks[0], { ...tracks[1], waitAtEnd: true, getData: () => pending.promise }]);
     player.setAutoDj(true);
     await player.playIndex(0);
     expect(player.nextReady).toBe(false);
@@ -160,7 +159,6 @@ describe('Player with Auto DJ', () => {
     expect(mixer.state[player.active].playing).toBe(true);
 
     mixer.emit({ type: 'ended', deck: player.active, contextTime: 75 });
-    expect(ended).toHaveBeenCalledOnce();
     expect(mixer.state[player.active].playing).toBe(false);
   });
 

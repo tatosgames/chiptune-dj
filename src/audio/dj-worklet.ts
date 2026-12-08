@@ -144,15 +144,13 @@ class Deck {
   }
 }
 
-function lastTickEdges(h: Int32Array) {
+function updateTickEdges(h: Int32Array, edge: Deck['edge']): void {
   const lastTick = h[H_FRAME] >= h[H_SPEED] - 1;
   const row = h[H_ROW];
   const pattern = lastTick && row >= h[H_NUMROWS] - 1;
-  return {
-    row: lastTick,
-    beat: pattern || (lastTick && (row + 1) % 4 === 0),
-    pattern,
-  };
+  edge.row = lastTick;
+  edge.beat = pattern || (lastTick && (row + 1) % 4 === 0);
+  edge.pattern = pattern;
 }
 
 class DjMixerProcessor extends AudioWorkletProcessor {
@@ -495,7 +493,7 @@ class DjMixerProcessor extends AudioWorkletProcessor {
     }
     const engine = d.engine!;
     if (newRow) {
-      // MIDI jumps here. For trackers this also catches early pattern breaks, which aren't visible in lastTickEdges.
+      // MIDI jumps here. For trackers this also catches early pattern breaks, which the last-tick check can't see.
       if (d.pendingJump && d.pendingJump.quantize !== 'now' && crossed[d.pendingJump.quantize]) {
         engine.setPosition(d.pendingJump.order, d.pendingJump.row);
         if (d.loopPattern) d.loopOrder = d.pendingJump.order;
@@ -586,8 +584,7 @@ class DjMixerProcessor extends AudioWorkletProcessor {
       for (const id of [0, 1] as DeckId[]) {
         const d = this.decks[id];
         if (d.loaded && d.playing && d.engine?.capabilities.grid) {
-          const e = lastTickEdges(d.engine!.head());
-          d.edge.row = e.row; d.edge.beat = e.beat; d.edge.pattern = e.pattern;
+          updateTickEdges(d.engine.head(), d.edge);
         } else {
           d.edge.row = d.edge.beat = d.edge.pattern = false;
         }

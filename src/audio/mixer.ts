@@ -154,7 +154,7 @@ export class Mixer {
   readonly meta: [ModuleMeta | null, ModuleMeta | null] = [null, null];
   private loadSeq = 0;
   private latestLoad: [number, number] = [0, 0];
-  private pendingLoads = new Map<number, { resolve: (m: ModuleMeta) => void; reject: (e: Error) => void }>();
+  private readonly pendingLoads = new Map<number, { resolve: (m: ModuleMeta) => void; reject: (e: Error) => void; tags?: TrackTags }>();
   private previewPause: { ready: Promise<void>; resume: boolean; revision: number } | null = null;
   private previewResumePending = false;
 
@@ -305,8 +305,6 @@ export class Mixer {
   /** What each console deck plays, to open it again at another position (a seek). */
   private sources: [ConsoleSource | null, ConsoleSource | null] = [null, null];
   private seekSeq: [number, number] = [0, 0];
-  /** Tags of loads in flight, applied to their meta when the worklet reports them loaded. */
-  private pendingTags = new Map<number, TrackTags>();
 
   /**
    * Measures a track whose engine gives only audio (console decoders): beat grid, intro, outro and key, rendered in a
@@ -399,9 +397,8 @@ export class Mixer {
       }
     }
     if (this.latestLoad[deck] !== id) throw new AppError('ENGINE_INIT_FAILED', 'This load was replaced by a newer request');
-    if (tags) this.pendingTags.set(id, tags);
     return new Promise((resolve, reject) => {
-      this.pendingLoads.set(id, { resolve, reject });
+      this.pendingLoads.set(id, { resolve, reject, tags });
       try {
         this.send({
           type: 'load', deck, id, data: opened ? new ArrayBuffer(0) : bytes.slice(0), name, console: consoleTrack, measure: options.measure,
@@ -577,14 +574,14 @@ export class Mixer {
     // A measurement of a track that has since been replaced on that deck is stale.
     if (ev.type === 'loudness' && ev.id !== this.latestLoad[ev.deck]) return;
     if (ev.type === 'loaded') {
-      const tags = this.pendingTags.get(ev.id);
-      this.pendingTags.delete(ev.id);
+      const pending = this.pendingLoads.get(ev.id);
+      const tags = pending?.tags;
       if (tags) {
         ev.meta.tags = tags;
         ev.meta.title = songTitle(tags, ev.meta.subsong) ?? ev.meta.title;
       }
       this.meta[ev.deck] = ev.meta;
-      this.pendingLoads.get(ev.id)?.resolve(ev.meta);
+      pending?.resolve(ev.meta);
       this.pendingLoads.delete(ev.id);
     }
     if (ev.type === 'error') {
@@ -594,7 +591,6 @@ export class Mixer {
         this.meta[ev.deck] = null;
         pending.reject(AppError.fromInfo(ev.error));
         this.pendingLoads.delete(ev.id!);
-        this.pendingTags.delete(ev.id!);
       } else if (ev.error.where !== 'worklet.init') {
         reportError(AppError.fromInfo(ev.error), ev.error.where);
       }

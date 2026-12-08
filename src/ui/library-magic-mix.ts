@@ -2,52 +2,76 @@ import type { MagicMixAction, MagicMixViewState } from '../library/magic-mix';
 import type { IconName } from './icons';
 import { button, el } from './library-dom';
 
-type MagicMixControl = Exclude<MagicMixAction, 'replace'>;
-
 export class LibraryMagicMixControls {
-  readonly element = el('div', 'library-magic-toolbar');
-  private readonly generate = this.createButton('generate', 'New Mix', 'transitionAuto');
-  private readonly play = this.createButton('play', 'Play Mix', 'play');
-  private readonly remove = this.createButton('remove', 'Remove Mix', 'remove');
-  private readonly preload = this.createButton('preload', 'Preload 8', 'importFile');
-  private readonly download = this.createButton('download', 'Download for offline', 'download');
-  private readonly cancel = this.createButton('cancel', 'Cancel download', 'remove');
+  readonly element = el('div', 'library-actions library-magic-actions');
+  private readonly generate = button('New Mix', 'library-new-mix', 'transitionAuto');
+  private readonly options = button('Magic Mix options', 'library-heading-icon', 'more');
+  private readonly menu = el('div', 'library-actions-menu');
+  private readonly preload = this.actionButton('preload', 'Preload 8', 'importFile');
+  private readonly download = this.actionButton('download', 'Download for offline', 'download');
+  private readonly cancel = this.actionButton('cancel', 'Cancel download', 'remove');
 
-  constructor(private readonly onAction: (action: MagicMixControl) => void) {
+  constructor(private readonly onAction: (action: MagicMixAction) => void) {
     this.element.setAttribute('role', 'group');
     this.element.setAttribute('aria-label', 'Magic Mix controls');
-    this.element.append(this.generate, this.play, this.remove, this.preload, this.download, this.cancel);
+    this.generate.append(el('span', '', 'New Mix'));
+    this.generate.onclick = () => {
+      this.closeMenu();
+      this.onAction('generate');
+    };
+    this.menu.id = 'library-magic-options';
+    this.menu.setAttribute('role', 'group');
+    this.menu.setAttribute('aria-label', 'Magic Mix downloads');
+    this.menu.append(this.preload, this.download, this.cancel);
+    this.options.title = 'Magic Mix options';
+    this.options.setAttribute('aria-controls', this.menu.id);
+    this.options.setAttribute('aria-expanded', 'false');
+    this.options.onclick = () => {
+      if (this.closeMenu()) return;
+      this.menu.hidden = false;
+      this.options.setAttribute('aria-expanded', 'true');
+    };
+    this.menu.hidden = true;
+    this.element.append(this.generate, this.options, this.menu);
   }
 
-  render(mix: MagicMixViewState | undefined, onlineAvailable: boolean): void {
-    const count = mix?.tracks.length ?? 0;
-    const remaining = count - (mix?.active ? mix.consumed + Number(!!mix.playingId) : 0);
+  closeMenu(restoreFocus = false): boolean {
+    if (this.menu.hidden) return false;
+    this.menu.hidden = true;
+    this.options.setAttribute('aria-expanded', 'false');
+    if (restoreFocus) this.options.focus();
+    return true;
+  }
+
+  render(mix: MagicMixViewState | undefined, onlineAvailable: boolean, selected: ReadonlySet<string>): void {
+    const tracks = mix?.tracks ?? [];
+    const scope = selected.size ? tracks.filter(({ id }) => selected.has(id)) : tracks;
     const busy = !!mix?.busy;
     const downloading = !!mix?.downloading;
+    const offline = new Set(mix?.offline);
 
     this.generate.disabled = busy || !onlineAvailable;
-    this.play.hidden = !count;
-    this.play.disabled = busy || !!mix?.active;
-    this.remove.hidden = !mix?.active;
-    this.preload.hidden = !count;
-    this.preload.disabled = busy || downloading || !remaining || !onlineAvailable;
-    this.download.hidden = !count;
-    this.download.disabled = busy || downloading || !onlineAvailable || (mix?.offline.length ?? 0) >= count;
+    this.options.hidden = tracks.length === 0;
+    if (this.options.hidden) this.closeMenu();
+    this.preload.disabled = busy || downloading || !onlineAvailable || scope.length === 0;
+    this.download.disabled = this.preload.disabled || scope.every(({ id }) => offline.has(id));
     this.cancel.hidden = !downloading;
   }
 
-  private createButton(action: MagicMixControl, label: string, glyph: IconName): HTMLButtonElement {
-    const control = button(label, `library-magic-action library-magic-${action}`, glyph);
+  private actionButton(action: MagicMixAction, label: string, glyph: IconName): HTMLButtonElement {
+    const control = button(label, 'library-text-action', glyph);
     control.append(el('span', '', label));
-    control.onclick = () => this.onAction(action);
+    control.onclick = () => {
+      this.closeMenu(true);
+      this.onAction(action);
+    };
     return control;
   }
 }
 
 export function magicMixSummary(mix: MagicMixViewState | undefined, count: number): string {
   const parts = [`${count} ${count === 1 ? 'track' : 'tracks'}`];
-  if (mix?.active) parts.push(`${mix.consumed} played`);
   if (mix?.ready.length) parts.push(`${mix.ready.length} ready`);
-  if (mix?.savingOffline || mix?.offline.length) parts.push(`${mix.offline.length}/${count} offline`);
+  if (mix?.savingOffline || mix?.offline.length) parts.push(`${mix.offline.length}/${mix.tracks.length} offline`);
   return parts.join(' · ');
 }

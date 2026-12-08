@@ -2,15 +2,6 @@ import type { CollectionTrack } from '../library/collection';
 import { camelotLabel, keyColor, keyCompatibility, keyName } from '../dj/key';
 import { bpmNumber, button, el, setPressed } from './library-dom';
 
-interface MagicMixRow {
-  position: number;
-  playing: boolean;
-  played: boolean;
-  ready: boolean;
-  offline: boolean;
-  replace: boolean;
-}
-
 export interface LibraryTrackRow {
   track: CollectionTrack;
   liked: boolean;
@@ -19,7 +10,8 @@ export interface LibraryTrackRow {
   available: boolean;
   aliases?: CollectionTrack[];
   importing: boolean;
-  magic?: MagicMixRow;
+  /** References can be selected before their audio is available. */
+  queueable?: boolean;
 }
 
 interface TrackRowHandlers {
@@ -28,7 +20,6 @@ interface TrackRowHandlers {
   onPreview(track: CollectionTrack): void;
   onStopPreview(): void;
   onOnlineImport(track: CollectionTrack): void;
-  onMagicMix?(action: 'replace', id: string): void;
 }
 
 function tempoLabel(track: CollectionTrack): string {
@@ -61,12 +52,10 @@ function keyChip(key: number, ref: number | null | undefined): HTMLElement {
 export function renderLibraryTrackRow(
   row: LibraryTrackRow, referenceKey: number | null | undefined, handlers: TrackRowHandlers,
 ): HTMLLIElement {
-  const { track, liked, selected, previewing, available, aliases, importing, magic } = row;
+  const { track, liked, selected, previewing, available, aliases, importing, queueable } = row;
   const item = el('li', 'library-track');
   item.classList.toggle('is-selected', selected);
   item.classList.toggle('is-previewing', previewing);
-  item.classList.toggle('is-magic-playing', !!magic?.playing);
-  if (magic?.playing) item.setAttribute('aria-current', 'true');
   const swipeIndicator = el('span', 'library-swipe-icon');
   swipeIndicator.setAttribute('aria-hidden', 'true');
   const face = el('div', 'library-track-face');
@@ -81,13 +70,6 @@ export function renderLibraryTrackRow(
   const tempo = tempoLabel(track);
   if (tempo) metadata.append(el('span', 'library-track-bpm', tempo));
   if (track.key !== undefined) metadata.append(keyChip(track.key, referenceKey));
-  if (magic) {
-    const status = [
-      magic.playing ? 'Playing' : magic.played ? 'Played' : '',
-      magic.offline ? 'Offline' : magic.ready ? 'Ready' : '',
-    ].filter(Boolean).join(' · ');
-    if (status) metadata.append(el('span', 'library-magic-track-status', status));
-  }
   const publicPage = httpsLink(track.page);
   if (publicPage) {
     const link = el('a', 'library-track-source', 'source');
@@ -97,17 +79,10 @@ export function renderLibraryTrackRow(
     link.setAttribute('aria-label', `Source page of ${track.name}`);
     metadata.append(link);
   }
-  if (magic) {
-    const heading = el('div', 'library-magic-track-heading');
-    const position = el('span', 'library-magic-track-position', String(magic.position).padStart(2, '0'));
-    position.setAttribute('aria-hidden', 'true');
-    heading.append(position, title);
-    content.append(heading);
-  } else content.append(title);
-  content.append(metadata);
-  const canPlay = !track.unavailable && track.playable && (available || !!publicPage);
+  content.append(title, metadata);
+  const canPlay = !track.unavailable && track.playable && (available || !!publicPage || !!queueable);
   if (!canPlay) {
-    const reason = track.description ?? (!available && track.source !== 'online'
+    const reason = queueable ? 'Preview unavailable offline' : track.description ?? (!available && track.source !== 'online'
       ? 'File unavailable' : !track.playable ? 'Playback unsupported' : 'Import unavailable');
     content.append(el('small', 'library-track-note', reason));
   }
@@ -124,34 +99,23 @@ export function renderLibraryTrackRow(
   if (glyph && liked) glyph.textContent = '♥';
   heart.onclick = () => handlers.onLike(track);
   actions.append(play, heart);
-  let swipeSelect: (() => void) | undefined;
-  if (magic) {
-    const replace = button(`Replace ${track.name}`, 'library-track-action', 'queueReplace');
-    replace.disabled = !magic.replace;
-    replace.title = 'Replace track';
-    replace.dataset.libraryFocus = `replace:${track.id}`;
-    replace.onclick = () => handlers.onMagicMix?.('replace', track.id);
-    actions.append(replace);
+  // An online result can be imported directly; queueable references use the selection footer.
+  const fetchAndQueue = !queueable && canPlay && !available && track.source === 'online';
+  const select = fetchAndQueue
+    ? button(`Download and add ${track.name} to the queue`, 'library-track-action library-select library-fetch', 'add')
+    : button(selected ? `Deselect ${track.name}` : `Select ${track.name}`, 'library-track-action library-select', selected ? 'check' : 'add');
+  select.dataset.libraryFocus = `select:${track.id}`;
+  if (fetchAndQueue) {
+    select.disabled = importing;
+    select.classList.toggle('is-busy', importing);
+    select.setAttribute('aria-busy', String(importing));
+    select.onclick = () => handlers.onOnlineImport(track);
   } else {
-    // An online track not yet on this device: + saves it here and adds it to the queue in one go.
-    const fetchAndQueue = canPlay && !available && track.source === 'online';
-    const select = fetchAndQueue
-      ? button(`Download and add ${track.name} to the queue`, 'library-track-action library-select library-fetch', 'add')
-      : button(selected ? `Deselect ${track.name}` : `Select ${track.name}`, 'library-track-action library-select', selected ? 'check' : 'add');
-    select.dataset.libraryFocus = `select:${track.id}`;
-    if (fetchAndQueue) {
-      select.disabled = importing;
-      select.classList.toggle('is-busy', importing);
-      select.setAttribute('aria-busy', String(importing));
-      select.onclick = () => handlers.onOnlineImport(track);
-    } else {
-      select.disabled = !canPlay || !available;
-      setPressed(select, selected);
-      select.onclick = () => handlers.onSelect(track);
-    }
-    if (!select.disabled) swipeSelect = () => select.click();
-    actions.append(select);
+    select.disabled = !(queueable || (canPlay && available));
+    setPressed(select, selected);
+    select.onclick = () => handlers.onSelect(track);
   }
+  actions.append(select);
   face.append(content, actions);
 
   item.append(swipeIndicator, face);
@@ -164,7 +128,7 @@ export function renderLibraryTrackRow(
     alternatives.append(paths);
     item.append(alternatives);
   }
-  bindSwipe(item, face, swipeIndicator, () => heart.click(), swipeSelect);
+  bindSwipe(item, face, swipeIndicator, () => heart.click(), select.disabled ? undefined : () => select.click());
   return item;
 }
 

@@ -42,13 +42,12 @@ function copyAudio(audio: MagicAudio): MagicAudio {
   };
 }
 
-/** Audio for Magic Mix, independent of the regular Library and queue. */
+/** Shared audio preparation for Magic Mix previews, offline saves and queued remote tracks. */
 export class MagicDownloads {
   private readonly pending = new Map<string, Preparation>();
   private readonly ready = new Map<string, { audio: MagicAudio; size: number }>();
   private readonly offline = new Set<string>();
   private tracks = new Map<string, CollectionTrack>();
-  private retained?: ReadonlySet<string>;
   private offlineHydration?: Promise<void>;
   private readyBytes = 0;
   private active = 0;
@@ -63,10 +62,6 @@ export class MagicDownloads {
 
   async setTracks(tracks: readonly CollectionTrack[]): Promise<void> {
     this.tracks = new Map(tracks.map((track) => [keyOf(track), track]));
-    this.retained = undefined;
-    for (const key of this.ready.keys()) {
-      if (!this.tracks.has(key)) this.forget(key);
-    }
     this.changed();
     if (!tracks.length) return;
     this.offlineHydration ??= this.storage.magicAudioKeys().then((keys) => {
@@ -77,19 +72,6 @@ export class MagicDownloads {
       throw new AppError('STORAGE_FAILED', 'Saved Magic Mix tracks could not be loaded', { cause: error });
     });
     await this.offlineHydration;
-  }
-
-  retain(ids: ReadonlySet<string>): void {
-    this.retained = new Set(ids);
-    let updated = false;
-    for (const key of this.ready.keys()) {
-      const track = this.tracks.get(key);
-      if (track && !ids.has(track.id)) {
-        this.forget(key);
-        updated = true;
-      }
-    }
-    if (updated) this.changed();
   }
 
   readyIds(): string[] {
@@ -185,7 +167,7 @@ export class MagicDownloads {
     try {
       const priority = [...job.waiters].some((waiter) => waiter.priority === 'high') ? 'high' : 'low';
       const audio = await this.load(job, priority);
-      if ([...job.waiters].some(({ keepReady }) => keepReady)) this.remember(key, job.track.id, audio);
+      if ([...job.waiters].some(({ keepReady }) => keepReady)) this.remember(key, audio);
       for (const waiter of job.waiters) waiter.resolve(audio);
     } catch (error) {
       for (const waiter of job.waiters) waiter.reject(error);
@@ -262,9 +244,9 @@ export class MagicDownloads {
     if (waiting) this.changed();
   }
 
-  private remember(key: string, id: string, audio: MagicAudio): void {
+  private remember(key: string, audio: MagicAudio): void {
     const size = sizeOf(audio);
-    if (size > MAX_READY_BYTES || !this.tracks.has(key) || (this.retained && !this.retained.has(id))) return;
+    if (size > MAX_READY_BYTES) return;
     this.ready.set(key, { audio, size });
     this.readyBytes += size;
     for (const oldest of this.ready.keys()) {

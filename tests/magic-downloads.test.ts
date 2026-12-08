@@ -109,8 +109,11 @@ describe('Magic Mix audio downloads', () => {
     pending.get(background.id)!.resolve(new ArrayBuffer(1));
     await Promise.all([second, spare]);
     expect(companions).toHaveBeenCalledTimes(4);
-    downloads.retain(new Set([next.id]));
+    await downloads.setTracks([next]);
     expect(downloads.readyIds()).toEqual([next.id]);
+    // Changing the draft only changes the visible ready list. The queue can still reuse preloaded audio.
+    expect(new Uint8Array((await downloads.prepare(one)).data)[0]).toBe(7);
+    expect(source.download).toHaveBeenCalledTimes(4);
   });
 
   it('recovers offline audio and companions after reopening without a network download', async () => {

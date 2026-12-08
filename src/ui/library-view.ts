@@ -13,17 +13,17 @@ type Mode = 'tracks' | 'favorites' | 'online' | 'archive' | 'magic';
 export interface LibraryViewHandlers {
   onClose(): void;
   onLike(track: CollectionTrack): void;
-  onSelect(track: CollectionTrack): void;
+  onSelect(track: CollectionTrack, scope?: 'magic'): void;
   onPreview(track: CollectionTrack): void;
   onStopPreview(): void;
-  onQueue(mode: 'append' | 'replace'): void;
+  onQueue(mode: 'append' | 'replace', scope?: 'magic'): void;
   onOnlineSearch(query: string): void;
   onArchiveBrowse(folder: number, page: number, filters?: ArchiveFilters): void;
   onOnlineImport(track: CollectionTrack): void;
   onAddFiles(files: File[]): void;
   onExport(): void;
   onImport(file: File): void;
-  onMagicMix?(action: MagicMixAction, id?: string): void;
+  onMagicMix?(action: MagicMixAction): void;
 }
 
 export interface LibraryViewState {
@@ -32,6 +32,7 @@ export interface LibraryViewState {
   online: readonly CollectionTrack[];
   favoriteIds: readonly string[];
   selectedIds: readonly string[];
+  magicSelectedIds?: readonly string[];
   /** Online tracks being saved and added to the queue. */
   importingIds?: readonly string[];
   referenceBpm: number | null;
@@ -88,16 +89,15 @@ export class LibraryView {
   private readonly selection = el('div', 'library-selection');
   private readonly selectedCount = el('span');
   private readonly favoritesActions = el('div', 'library-actions');
-  private readonly favoritesMenu = el('div', 'library-favorites-menu');
+  private readonly favoritesMenu = el('div', 'library-actions-menu');
   private readonly favoritesMenuButton = button('Favorites actions', 'library-heading-icon', 'more');
   private readonly localActions = el('div', 'library-actions');
-  private readonly localFilters = { tracks: new Set<string>(), favorites: new Set<string>() };
+  private readonly localFilters = { tracks: new Set<string>(), favorites: new Set<string>(), magic: new Set<string>() };
   private mode: Mode = 'tracks';
   private opener?: HTMLElement;
   private state = EMPTY;
   private localQuery = '';
-  private onlineQuery = '';
-  private searchedOnline = false;
+  private magicQuery = '';
   private matching = false;
   private rowKey = '';
   private chipKey = '';
@@ -108,15 +108,25 @@ export class LibraryView {
       onRootFocus: () => this.modeButtons.get('archive')?.focus({ preventScroll: true }),
       onRefresh: () => this.refreshResults(),
     });
-    this.magicControls = new LibraryMagicMixControls((action) => this.handlers.onMagicMix?.(action));
+    this.magicControls = new LibraryMagicMixControls((action) => {
+      if (action === 'generate') {
+        this.magicQuery = '';
+        this.localFilters.magic.clear();
+        this.setMode('magic');
+      }
+      this.handlers.onMagicMix?.(action);
+    });
     this.dialog.setAttribute('aria-labelledby', 'library-title');
     this.dialog.addEventListener('cancel', (event) => {
       event.preventDefault();
-      if (this.favoritesMenu.hidden) this.close();
-      else this.setFavoritesMenu(false, true);
+      if (this.magicControls.closeMenu(true)) return;
+      if (!this.favoritesMenu.hidden) this.setFavoritesMenu(false, true);
+      else this.close();
     });
     this.dialog.addEventListener('click', (event) => {
-      if (event.target instanceof Node && !this.favoritesActions.contains(event.target)) this.setFavoritesMenu(false);
+      if (!(event.target instanceof Node)) return;
+      if (!this.favoritesActions.contains(event.target)) this.setFavoritesMenu(false);
+      if (!this.magicControls.element.contains(event.target)) this.magicControls.closeMenu();
     });
 
     const frame = el('div', 'library-frame');
@@ -197,9 +207,9 @@ export class LibraryView {
     this.favoritesMenuButton.onclick = () => this.setFavoritesMenu(this.favoritesMenu.hidden);
     this.setFavoritesMenu(false);
     this.favoritesActions.append(this.favoritesMenuButton, this.favoritesMenu, favoritesInput);
-    headingActions.append(this.localActions, this.favoritesActions);
+    headingActions.append(this.localActions, this.favoritesActions, this.magicControls.element);
     heading.append(headingActions);
-    header.append(heading, tabs, this.form, this.filters, this.magicControls.element);
+    header.append(heading, tabs, this.form, this.filters);
 
     this.message.setAttribute('role', 'status');
     this.onlineFallback.href = 'https://chiptune.app/';
@@ -222,10 +232,10 @@ export class LibraryView {
     this.preview.append(icon('solo'), this.previewTitle, stop);
     const append = button('Add to queue', 'library-append', 'queueAdd');
     append.title = append.getAttribute('aria-label')!;
-    append.onclick = () => this.handlers.onQueue('append');
+    append.onclick = () => this.handlers.onQueue('append', this.mode === 'magic' ? 'magic' : undefined);
     const replace = button('Replace upcoming tracks', 'library-replace', 'queueReplace');
     replace.title = replace.getAttribute('aria-label')!;
-    replace.onclick = () => this.handlers.onQueue('replace');
+    replace.onclick = () => this.handlers.onQueue('replace', this.mode === 'magic' ? 'magic' : undefined);
     this.selectedCount.setAttribute('aria-live', 'polite');
     this.selection.append(this.selectedCount, append, replace);
     this.bottom.append(this.preview, this.selection);
@@ -251,6 +261,7 @@ export class LibraryView {
     this.browse.rememberScroll();
     this.browse.cancelSearch();
     this.setFavoritesMenu(false);
+    this.magicControls.closeMenu();
     this.dialog.close();
     this.opener?.focus();
     this.opener = undefined;
@@ -287,16 +298,15 @@ export class LibraryView {
   }
 
   private changeSearch(immediate = false): void {
-    if (this.mode === 'magic') return;
     const value = this.search.value;
     this.clearSearch.hidden = !value;
-    if (this.mode === 'tracks' || this.mode === 'favorites') {
-      this.localQuery = value;
+    if (this.mode === 'tracks' || this.mode === 'favorites' || this.mode === 'magic') {
+      if (this.mode === 'magic') this.magicQuery = value;
+      else this.localQuery = value;
       this.scroll.scrollTop = 0;
       this.refreshResults();
       return;
     }
-    if (this.mode === 'online') this.onlineQuery = value;
     this.browse.query = value;
     if (this.mode === 'archive' && value.trim() !== this.browse.applied.query) this.browse.onlineSearch.hidden = true;
     this.browse.scheduleSearch(immediate || !value.trim(), () => {
@@ -309,6 +319,7 @@ export class LibraryView {
     this.browse.rememberScroll();
     this.browse.cancelSearch();
     this.setFavoritesMenu(false);
+    this.magicControls.closeMenu();
     this.mode = mode;
     this.platforms.scrollLeft = 0;
     for (const [key, tab] of this.modeButtons) {
@@ -317,15 +328,16 @@ export class LibraryView {
     }
     this.localActions.hidden = mode !== 'tracks';
     this.favoritesActions.hidden = mode !== 'favorites';
-    this.form.hidden = mode === 'magic';
-    this.filters.hidden = mode === 'online' || mode === 'magic';
+    this.filters.hidden = mode === 'online';
     this.magicControls.element.hidden = mode !== 'magic';
     this.results.setAttribute('aria-label', mode === 'magic' ? 'Magic Mix tracks' : 'Track list');
     if (mode === 'magic') this.details.setAttribute('aria-live', 'polite');
     else this.details.removeAttribute('aria-live');
-    this.search.value = mode === 'archive' ? this.browse.query : mode === 'online' ? this.onlineQuery : this.localQuery;
+    this.search.value = mode === 'archive' ? this.browse.query : mode === 'online' ? this.browse.applied.query
+      : mode === 'magic' ? this.magicQuery : this.localQuery;
     this.search.placeholder = mode === 'archive' ? 'Search tracks or folders'
-      : mode === 'online' ? 'Search Chiptune.app' : mode === 'favorites' ? 'Search favorites' : 'Search tracks';
+      : mode === 'online' ? 'Search Chiptune.app' : mode === 'favorites' ? 'Search favorites'
+      : mode === 'magic' ? 'Search Magic Mix' : 'Search tracks';
     this.search.setAttribute('aria-label', this.search.placeholder);
     this.clearSearch.hidden = !this.search.value;
     if (mode === 'archive') this.browse.restoreScroll();
@@ -339,8 +351,6 @@ export class LibraryView {
   private searchOnline(): void {
     const query = this.browse.applied.query.trim();
     if (!this.state.onlineAvailable || query.length < 2) return;
-    this.onlineQuery = query;
-    this.searchedOnline = true;
     this.setMode('online');
     this.handlers.onOnlineSearch(query);
     this.onlineBack.focus({ preventScroll: true });
@@ -348,7 +358,7 @@ export class LibraryView {
 
   private refreshFilterChips(tracks: readonly CollectionTrack[], local: Set<string> | undefined): void {
     const archive = this.mode === 'archive';
-    this.match.hidden = !local;
+    this.match.hidden = !local || this.mode === 'magic';
     if (!archive && !local) return;
     const options = new Map<string, { label: string; description: string }>();
     options.set('', { label: 'All', description: archive ? 'All formats' : 'All tracks' });
@@ -403,9 +413,11 @@ export class LibraryView {
     const mix = magic ? s.magicMix : undefined;
     const source = magic ? (mix?.tracks ?? []) : archive ? (s.archive?.tracks ?? []) : online ? s.online
       : this.mode === 'favorites' ? s.favorites : s.tracks;
-    const local = this.mode === 'tracks' || this.mode === 'favorites' ? this.localFilters[this.mode] : undefined;
+    const local = this.mode === 'tracks' || this.mode === 'favorites' || this.mode === 'magic'
+      ? this.localFilters[this.mode] : undefined;
     this.browse.refresh({ active: archive, archive: s.archive, loading: s.archiveLoading, error: s.archiveError });
-    if (magic) this.magicControls.render(mix, s.onlineAvailable);
+    const selected = new Set(magic ? s.magicSelectedIds : s.selectedIds);
+    if (magic) this.magicControls.render(mix, s.onlineAvailable, selected);
     this.refreshFilterChips(source, local);
     if (s.referenceBpm === null) this.matching = false;
     this.match.disabled = s.referenceBpm === null;
@@ -413,7 +425,7 @@ export class LibraryView {
     const refKey = s.referenceKey ?? null;
     const matchLabel = s.referenceBpm === null ? ''
       : `${bpmNumber.format(s.referenceBpm)} BPM${refKey !== null ? ` · ${camelotLabel(refKey)}` : ''}`;
-    this.matchReference.hidden = !local || !this.matching;
+    this.matchReference.hidden = !local || magic || !this.matching;
     if (this.matchReference.textContent !== matchLabel) this.matchReference.textContent = matchLabel;
     this.match.style.setProperty('--key-color', refKey !== null && this.matching ? keyColor(refKey) : 'transparent');
     this.match.title = this.matching ? `Matching songs · ${matchLabel}` : 'Matching songs';
@@ -421,11 +433,11 @@ export class LibraryView {
       ? `Songs close to ${matchLabel}, harmonic keys first` : 'Show songs that match the current track’s BPM and key');
 
     const tracks = !local ? source : filterCollection([...source], {
-      query: this.localQuery,
+      query: magic ? this.magicQuery : this.localQuery,
       platforms: [...local ?? []].filter((filter) => filter.startsWith('platform:')).map((filter) => filter.slice('platform:'.length)),
       formatsWithoutPlatform: [...local ?? []].filter((filter) => filter.startsWith('format:')).map((filter) => filter.slice('format:'.length)),
-      bpm: this.matching ? s.referenceBpm : null,
-      key: this.matching ? refKey : null,
+      bpm: !magic && this.matching ? s.referenceBpm : null,
+      key: !magic && this.matching ? refKey : null,
     });
     const count = tracks.length;
     const onlineTotal = online ? ` on Chiptune.app${s.onlineTotal > source.length ? ` · ${s.onlineTotal} found` : ''}` : '';
@@ -440,7 +452,7 @@ export class LibraryView {
     this.details.hidden = archive || (magic && !count);
     if (this.details.textContent !== status) this.details.textContent = status;
     if (archive) this.browse.setStatus(status);
-    const message = magic ? (mix?.message ?? '') : (archive && count > 0 ? s.archiveError : undefined) ?? s.message ?? '';
+    const message = magic ? s.message || mix?.message || '' : (archive && count > 0 ? s.archiveError : undefined) ?? s.message ?? '';
     if (this.message.textContent !== message) this.message.textContent = message;
     this.message.hidden = !message;
     this.results.hidden = count === 0;
@@ -456,28 +468,17 @@ export class LibraryView {
     if (count === 0) this.empty.textContent = this.emptyText();
 
     const favorites = new Set(s.favoriteIds);
-    const selected = new Set(s.selectedIds);
     const importing = new Set(s.importingIds ?? []);
     const available = new Map(s.tracks.map((track) => [track.id, track]));
-    const ready = new Set(mix?.ready);
-    const offline = new Set(mix?.offline);
-    const rows: LibraryTrackRow[] = tracks.map((track, index) => ({
+    const rows: LibraryTrackRow[] = tracks.map((track) => ({
       track,
       aliases: archive ? s.archive?.aliases?.[track.id] : undefined,
       liked: favorites.has(track.id),
-      selected: !magic && selected.has(track.id),
+      selected: selected.has(track.id),
       previewing: s.previewId === track.id,
       available: available.has(track.id),
       importing: importing.has(track.id),
-      magic: mix ? {
-        position: index + 1,
-        playing: track.id === mix.playingId,
-        played: index < mix.consumed,
-        ready: ready.has(track.id),
-        offline: offline.has(track.id),
-        replace: index >= mix.consumed && track.id !== mix.playingId && track.id !== mix.lockedId &&
-          !mix.busy && !mix.downloading && s.onlineAvailable,
-      } : undefined,
+      queueable: magic && !track.unavailable,
     }));
     const rowsKey = JSON.stringify([this.mode, rows]);
     if (rowsKey !== this.rowKey) {
@@ -486,9 +487,9 @@ export class LibraryView {
       const previousIndex = focusKey
         ? Array.from(this.results.children).indexOf(focused?.closest('.library-track') ?? this.results) : -1;
       this.rowKey = rowsKey;
-      this.results.replaceChildren(...rows.map((row) =>
-        renderLibraryTrackRow(row, s.referenceKey, this.handlers),
-      ));
+      const handlers = magic ? { ...this.handlers, onSelect: (track: CollectionTrack) => this.handlers.onSelect(track, 'magic') }
+        : this.handlers;
+      this.results.replaceChildren(...rows.map((row) => renderLibraryTrackRow(row, s.referenceKey, handlers)));
       if (focusKey) {
         const buttons = Array.from(this.results.querySelectorAll<HTMLButtonElement>('button:not(:disabled)'));
         const replacement = buttons.find((element) => element.dataset.libraryFocus === focusKey);
@@ -500,7 +501,10 @@ export class LibraryView {
 
     const active = s.previewId !== null || s.previewLoading;
     this.preview.hidden = !active;
-    this.selection.hidden = magic || selected.size === 0;
+    if (magic && !selected.size && this.selection.contains(document.activeElement)) {
+      this.modeButtons.get('magic')?.focus({ preventScroll: true });
+    }
+    this.selection.hidden = selected.size === 0;
     this.bottom.hidden = !active && this.selection.hidden;
     const selectedText = `${selected.size} selected`;
     if (this.selectedCount.textContent !== selectedText) this.selectedCount.textContent = selectedText;
@@ -514,6 +518,7 @@ export class LibraryView {
   private emptyText(): string {
     if (this.mode === 'magic') {
       if (this.state.magicMix?.busy) return 'Preparing mix…';
+      if (this.state.magicMix?.tracks.length) return 'No matching tracks.';
       return this.state.onlineAvailable ? 'Generate a mix from the online catalog.' : 'The online catalog is unavailable.';
     }
     if (this.mode === 'archive') {
@@ -524,7 +529,6 @@ export class LibraryView {
     if (this.mode === 'online') {
       if (!this.state.onlineAvailable) return 'Online search is unavailable.';
       if (this.state.onlineLoading) return 'Searching…';
-      if (!this.searchedOnline && this.state.online.length === 0) return 'Search for a track or game.';
       return 'Nothing found on Chiptune.app either.';
     }
     if (this.mode === 'favorites' && !this.state.favorites.length) return 'Save a track to see it here.';
