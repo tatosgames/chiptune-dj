@@ -12,7 +12,17 @@ describe('roleFromName', () => {
     expect(roleFromName('D4SNA~26.WAV')).toBe('drums');
     expect(roleFromName('D4CYMB38.WAV')).toBe('drums');
     expect(roleFromName('slap bass')).toBe('bass');
-    expect(roleFromName('Strings')).toBe('pad');
+    expect(roleFromName('Strings')).toBe('strings');
+    expect(roleFromName('E.Piano 2')).toBe('piano');
+    expect(roleFromName('dist guitar')).toBe('guitar');
+    expect(roleFromName('Trumpet')).toBe('brass');
+    expect(roleFromName('alto sax')).toBe('reed');
+    expect(roleFromName('pan flute')).toBe('flute');
+    expect(roleFromName('choir aah')).toBe('choir');
+    expect(roleFromName('warm pad')).toBe('pad');
+    expect(roleFromName('glockenspiel')).toBe('bells');
+    expect(roleFromName('church organ')).toBe('organ');
+    expect(roleFromName('conga hi')).toBe('percussion');
     expect(roleFromName('lead synth')).toBe('lead');
   });
 
@@ -22,13 +32,15 @@ describe('roleFromName', () => {
 });
 
 describe('roleFromProgram', () => {
-  it('maps the General MIDI families with a clear job', () => {
-    expect(roleFromProgram(33)).toBe('bass');
-    expect(roleFromProgram(81)).toBe('lead');
-    expect(roleFromProgram(89)).toBe('pad');
-    expect(roleFromProgram(48)).toBe('pad');
-    expect(roleFromProgram(0)).toBeNull();
-    expect(roleFromProgram(56)).toBeNull();
+  it('maps every General MIDI program to its family', () => {
+    const cases: [number, string][] = [
+      [0, 'piano'], [11, 'bells'], [19, 'organ'], [30, 'guitar'], [33, 'bass'], [40, 'strings'], [47, 'percussion'],
+      [48, 'strings'], [52, 'choir'], [55, 'fx'], [56, 'brass'], [65, 'reed'], [73, 'flute'], [81, 'lead'],
+      [89, 'pad'], [99, 'fx'], [104, 'ethnic'], [116, 'percussion'], [125, 'fx'],
+    ];
+    for (const [program, role] of cases) expect(roleFromProgram(program)).toBe(role);
+    for (let p = 0; p < 128; p++) expect(roleFromProgram(p)).not.toBeNull();
+    expect(roleFromProgram(128)).toBeNull();
   });
 });
 
@@ -55,6 +67,12 @@ describe('RoleTally', () => {
     for (let i = 0; i < 10; i++) t.note(1, i < 6 ? 'bass' : null);
     for (let i = 0; i < 4; i++) t.note(2, 'lead');
     expect(t.roles()).toEqual(['drums', null, null]);
+  });
+
+  it('calls a low part bass even when another instrument plays it', () => {
+    const t = new RoleTally(1);
+    for (let i = 0; i < 20; i++) t.note(0, 'bells', 36 + (i % 6));
+    expect(t.roles()).toEqual(['bass']);
   });
 
   it('calls a channel bass when its absolute pitch stays low', () => {

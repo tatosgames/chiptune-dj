@@ -1,16 +1,23 @@
 /**
- * What each channel plays, shown as an icon on its strip. One fixed answer per channel for the whole song, and only
+ * What each channel plays (instrument family), shown as an icon on its strip. One fixed answer per channel for the whole song, and only
  * when the file says so clearly: a channel without enough evidence gets no role rather than a guess.
  *
- * - MIDI: channel 10 is drums; otherwise the General MIDI program most of the channel's notes use, or a note range
- *   that stays below C3 (absolute pitch is reliable in MIDI).
- * - Trackers: instrument names ("kick", "snare", "bass", "pad"...), which most composers write. Tracker pitch depends
+ * - MIDI: channel 10 is drums; otherwise the General MIDI family of the program most of the channel's notes use
+ *   (piano, organ, guitar, brass...), or a note range that stays below C3 (absolute pitch is reliable in MIDI).
+ * - Trackers: instrument names ("kick", "snare", "bass", "piano", "strings"...), when the composer wrote them. Tracker pitch depends
  *   on how each sample was recorded, so note range alone decides nothing there.
  * - Console chips: the voice type is fixed by the hardware (square, triangle, noise, FM, samples); a noise voice is
  *   percussion.
  */
-export type ChannelRole = 'drums' | 'bass' | 'lead' | 'pad';
+export type ChannelRole =
+  | 'drums' | 'percussion' | 'bass' | 'piano' | 'bells' | 'organ' | 'guitar' | 'strings'
+  | 'choir' | 'brass' | 'reed' | 'flute' | 'lead' | 'pad' | 'fx' | 'ethnic';
 export type VoiceWave = 'square' | 'triangle' | 'saw' | 'noise' | 'wavetable' | 'fm' | 'sample';
+
+export const CHANNEL_ROLES: readonly ChannelRole[] = [
+  'drums', 'percussion', 'bass', 'piano', 'bells', 'organ', 'guitar', 'strings',
+  'choir', 'brass', 'reed', 'flute', 'lead', 'pad', 'fx', 'ethnic',
+];
 
 /** Share of a channel's notes that must agree on one role. */
 const AGREE = 0.7;
@@ -19,29 +26,44 @@ const MIN_NOTES = 8;
 /** MIDI note C3 (middle C is 60). */
 const BASS_BELOW = 48;
 
+// Tested in order: the first match wins ("bass drum" is drums, "bass guitar" is bass).
 // Drum words also inside compact sample names ("Basskick", "D4SNA~26", "D4CYMB38").
-const DRUM_NAME = /(?:kick|snare|\bsn[ar]?\b|sna[\W\d]|hi-?hat|\bo?hh\b|\bc?hh\b|\bhats?\b|cymb|crash|\bride\b|\btoms?\b|tom\d|drums?|\bperc|clap|\brim\b|rimshot|cowbell|conga|bongo|shaker|tambo|\bbd\b|\bsd\b|\b(?:808|909)\b)/i;
-const BASS_NAME = /\b(?:bass|bas|sub ?bass|slap)\b/i;
-const LEAD_NAME = /\b(?:lead|melody|mel|solo)\b/i;
-const PAD_NAME = /\b(?:pads?|strings?|strngs?|str|choir|ensemble|ens|aah|ooh)\b/i;
+const NAME_ROLES: [RegExp, ChannelRole][] = [
+  [/(?:kick|snare|\bsn[ar]?\b|sna[\W\d]|hi-?hat|\bo?hh\b|\bc?hh\b|\bhats?\b|cymb|crash|\bride\b|\btoms?\b|tom\d|drums?|clap|\brim\b|rimshot|\bbd\b|\bsd\b|\b(?:808|909)\b)/i, 'drums'],
+  [/\b(?:perc(?:ussion)?|cowbell|conga|bongo|shaker|tambo\w*|timpani|timp|wood ?block|agogo|taiko|triangle)\b/i, 'percussion'],
+  [/\b(?:bass|bas|sub ?bass|slap)\b/i, 'bass'],
+  [/\b(?:piano|pno|e-?piano|epiano|rhodes|wurli\w*|clav\w*|harpsi\w*)\b/i, 'piano'],
+  [/\b(?:organ|orgn|org|accordion|harmonium)\b/i, 'organ'],
+  [/\b(?:bells?|glock\w*|vibra\w*|marimba|xylo\w*|celest\w*|chimes?|music ?box|kalimba)\b/i, 'bells'],
+  [/\b(?:guitar|gtr|guit|dist(?:ortion)?|overdrive|acoustic|nylon|pluck)\b/i, 'guitar'],
+  [/\b(?:strings?|strngs?|str|violin|viola|cello|fiddle|harp|pizz\w*|ensemble|ens)\b/i, 'strings'],
+  [/\b(?:choir|voice|vox|vocal|aah|ooh|sing\w*)\b/i, 'choir'],
+  [/\b(?:brass|trumpet|trp|tpt|horns?|trombone|tbn|tuba)\b/i, 'brass'],
+  [/\b(?:sax\w*|clarinet|clar|oboe|bassoon)\b/i, 'reed'],
+  [/\b(?:flute|piccolo|recorder|pan ?pipes?|ocarina|whistle)\b/i, 'flute'],
+  [/\b(?:pads?)\b/i, 'pad'],
+  [/\b(?:lead|melody|mel|solo)\b/i, 'lead'],
+  [/\b(?:s?fx|effects?|sweep|riser|zap)\b/i, 'fx'],
+];
 
 /** Role from an instrument name, or null when the name says nothing (most names are a single word or a greeting). */
 export function roleFromName(name: string): ChannelRole | null {
   const n = name.replace(/[_.\-:]+/g, ' ');
-  if (DRUM_NAME.test(n)) return 'drums';
-  if (BASS_NAME.test(n)) return 'bass';
-  if (PAD_NAME.test(n)) return 'pad';
-  if (LEAD_NAME.test(n)) return 'lead';
+  for (const [pattern, role] of NAME_ROLES) if (pattern.test(n)) return role;
   return null;
 }
 
-/** Role from a General MIDI program (0..127), for the families whose job in a mix is clear. */
+/** Instrument family of a General MIDI program (0..127). */
 export function roleFromProgram(program: number): ChannelRole | null {
-  if (program >= 32 && program <= 39) return 'bass'; // acoustic, electric, fretless, slap and synth basses
-  if (program >= 80 && program <= 87) return 'lead'; // synth leads
-  if (program >= 88 && program <= 95) return 'pad'; // synth pads
-  if (program >= 48 && program <= 54) return 'pad'; // string ensembles, synth strings, choir
-  return null;
+  if (!(program >= 0 && program <= 127)) return null;
+  if (program === 47) return 'percussion'; // timpani
+  if (program === 55) return 'fx'; // orchestra hit
+  if (program >= 52 && program <= 54) return 'choir'; // choir aahs, voice oohs, synth voice
+  const families: ChannelRole[] = [
+    'piano', 'bells', 'organ', 'guitar', 'bass', 'strings', 'strings', 'brass',
+    'reed', 'flute', 'lead', 'pad', 'fx', 'ethnic', 'percussion', 'fx',
+  ];
+  return families[program >> 3];
 }
 
 /** Chip voice type from the decoder's voice name, or null when the name does not tell. */
@@ -89,9 +111,12 @@ export class RoleTally {
     return this.votes.map((votes, ch) => {
       const n = this.notes[ch];
       if (n < MIN_NOTES) return null;
-      for (const [role, count] of votes) if (count >= n * AGREE) return role;
-      if (this.pitched[ch] >= MIN_NOTES && this.low[ch] >= this.pitched[ch] * 0.85) return 'bass';
-      return null;
+      let agreed: ChannelRole | null = null;
+      for (const [role, count] of votes) if (count >= n * AGREE) agreed = role;
+      // A pitched part that stays below C3 is the bass line, whatever instrument plays it.
+      const low = this.pitched[ch] >= MIN_NOTES && this.low[ch] >= this.pitched[ch] * 0.85;
+      if (low && agreed !== 'drums' && agreed !== 'percussion' && agreed !== 'fx') return 'bass';
+      return agreed;
     });
   }
 }

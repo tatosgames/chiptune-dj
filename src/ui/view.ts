@@ -54,8 +54,16 @@ function iconButton(cls: string, name: IconName, label: string, showLabel = fals
 }
 
 /** Plain DOM view. Builds once, then updates text and styles in place. */
-const ROLE_ICONS: Record<ChannelRole, IconName> = { drums: 'roleDrums', bass: 'roleBass', lead: 'roleLead', pad: 'rolePad' };
-const ROLE_LABELS: Record<ChannelRole, string> = { drums: 'drums', bass: 'bass', lead: 'lead', pad: 'pad' };
+const ROLE_ICONS: Record<ChannelRole, IconName> = {
+  drums: 'roleDrums', percussion: 'rolePercussion', bass: 'roleBass', piano: 'rolePiano', bells: 'roleBells',
+  organ: 'roleOrgan', guitar: 'roleGuitar', strings: 'roleStrings', choir: 'roleChoir', brass: 'roleBrass',
+  reed: 'roleReed', flute: 'roleFlute', lead: 'roleLead', pad: 'rolePad', fx: 'roleFx', ethnic: 'roleEthnic',
+};
+const ROLE_LABELS: Record<ChannelRole, string> = {
+  drums: 'drums', percussion: 'percussion', bass: 'bass', piano: 'piano', bells: 'bells and mallets',
+  organ: 'organ', guitar: 'guitar', strings: 'strings', choir: 'choir and voice', brass: 'brass',
+  reed: 'saxophone and reeds', flute: 'flute and pipes', lead: 'synth lead', pad: 'synth pad', fx: 'effects', ethnic: 'world instrument',
+};
 const WAVE_ICONS: Record<Exclude<VoiceWave, 'fm'>, IconName> = {
   square: 'waveSquare', triangle: 'waveTriangle', saw: 'waveSaw', noise: 'waveNoise', wavetable: 'waveSine', sample: 'waveSample',
 };

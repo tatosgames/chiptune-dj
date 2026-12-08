@@ -10,7 +10,9 @@
 | LazyUSF2, PSFLib and zlib | USF/MiniUSF decoder in `public/console/usf.wasm` | [Licenses](public/console/usf.LICENSE.txt) · [Corresponding source](public/console/usf-source.tar.gz) |
 | ViOGSF, PSFLib and zlib | GSF/MiniGSF decoder in `public/console/gsf.wasm` | [Notices and rebuild instructions](native/gsf-NOTICES.md) |
 | [libsidplayfp](https://github.com/libsidplayfp/libsidplayfp) and SIDLite | Standalone PSID decoder in `public/console/sid.wasm` | [Notices and corresponding source](public/console/sid-NOTICE.md) |
-| [Tabler Icons](https://tabler.io/icons) 3.55.0 | UI icons, 11 icons vendored in `src/ui/icons.ts` (licence in `public/licenses/tabler-icons.txt`) | MIT |
+| [Tabler Icons](https://tabler.io/icons) 3.55.0 | UI icons, 35 icons vendored in `src/ui/icons.ts` (licence in `public/licenses/tabler-icons.txt`) | MIT |
+| [Lucide](https://lucide.dev) 1.89.0 | Channel icons for drums and guitar, vendored in `src/ui/icons.ts` (licence in `public/licenses/lucide-icons.txt`) | ISC |
+| [Material Design Icons](https://pictogrammers.com/library/mdi/) 7.4.47 | Channel icons for bass, strings, brass, reed, choir and percussion, vendored in `src/ui/icons.ts` (licence in `public/licenses/material-design-icons.txt`) | Pictogrammers Free License (Apache 2.0 icons) |
 | Vite, vite-plugin-pwa, Workbox, TypeScript, Vitest | Build and test tooling | MIT |
 
 ## Original local demo music

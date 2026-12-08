@@ -217,9 +217,21 @@ button:disabled { opacity: 0.35; cursor: default; transform: none; }
 .strip .tags .role { color: var(--role); }
 .strip[data-role] .vu { background: linear-gradient(to top, var(--role), color-mix(in srgb, var(--role) 25%, transparent)); }
 .strip[data-role="drums"] { --role: #ff9f5a; }
+.strip[data-role="percussion"] { --role: #ffc48a; }
 .strip[data-role="bass"] { --role: #b18cff; }
-.strip[data-role="lead"] { --role: #ffd166; }
-.strip[data-role="pad"] { --role: #6cc4ff; }
+.strip[data-role="piano"] { --role: #6cc4ff; }
+.strip[data-role="bells"] { --role: #9fe7f5; }
+.strip[data-role="organ"] { --role: #5c8dff; }
+.strip[data-role="guitar"] { --role: #ff7ab0; }
+.strip[data-role="strings"] { --role: #f0b86e; }
+.strip[data-role="choir"] { --role: #e3a8ff; }
+.strip[data-role="brass"] { --role: #ffd166; }
+.strip[data-role="reed"] { --role: #d4e26a; }
+.strip[data-role="flute"] { --role: #9ef0b0; }
+.strip[data-role="lead"] { --role: #7ff0e0; }
+.strip[data-role="pad"] { --role: #8aa4ff; }
+.strip[data-role="fx"] { --role: #c9c9d6; }
+.strip[data-role="ethnic"] { --role: #e6a07a; }
 .strip.muted { border-color: var(--mute); }
 .strip.muted .vu { background: rgba(255, 93, 115, 0.35); }
 .strip.muted .note { color: var(--mute); }
