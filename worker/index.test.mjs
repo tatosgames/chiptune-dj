@@ -199,3 +199,16 @@ test('serves the PDX bank an MDX song names, found case-insensitively in its fol
   assert.equal((await originalGet(`/companion?ticket=${encodeURIComponent(ticket)}&name=../secret.pdx`)).status, 400);
   assert.equal((await originalGet(`/companion?ticket=${encodeURIComponent(ticket)}&name=other.mid`)).status, 400);
 });
+
+test('serves V2M modules and rejects an HTML page in their place', async () => {
+  const song = { song_id: 'v2msong', file: 'V2M/Artist/song.v2m', href: 'https://gifx.co/music/V2M/Artist/song.v2m' };
+  const module = new Uint8Array(128);
+  new DataView(module.buffer).setUint32(0, 1000, true);
+  let body = module;
+  const worker = harness(() => new Response(body), [song]);
+  const ticket = await firstTicket(worker);
+  assert.ok(ticket);
+  assert.equal((await worker.get(`/audio?ticket=${encodeURIComponent(ticket)}`)).status, 200);
+  body = new TextEncoder().encode('<!DOCTYPE html>'.padEnd(128, ' '));
+  assert.equal((await worker.get(`/audio?ticket=${encodeURIComponent(ticket)}`)).status, 502);
+});
