@@ -23,6 +23,54 @@ function setup(assets: Record<string, unknown>) {
 afterEach(() => vi.unstubAllGlobals());
 
 describe('published library archive', () => {
+  it('merges source collections, distributes VGM by machine and keeps distinct versions', async () => {
+    const dir = (id: number, name: string, count = 1) => ({ type: 'directory' as const, id, name, count });
+    const file = (id: string, path: string, sourceUrl: string | null = null) =>
+      ({ type: 'file' as const, id, path, sourceUrl });
+    const listings = new Map([
+      [0, { path: '', entries: [dir(1, 'Nintendo', 2), dir(2, 'Nintendo (NSFE)'), dir(3, 'VGM Rips', 3),
+        dir(4, 'Famicompo'), dir(5, 'Famicompo (NSFE)'), dir(6, 'Nintendo 64'), dir(7, 'Nintendo 64 (SoundFont MIDI)')] }],
+      [1, { path: 'Nintendo', entries: [dir(8, 'Game (1990)(Publisher)', 2)] }],
+      [2, { path: 'Nintendo (NSFE)', entries: [file('nsfe', 'Nintendo (NSFE)/Game.nsfe')] }],
+      [3, { path: 'VGM Rips', entries: [dir(9, 'Nintendo NES', 2), dir(10, 'Arcade'), dir(11, 'Nintendo GameBoy')] }],
+      [4, { path: 'Famicompo', entries: [] }],
+      [5, { path: 'Famicompo (NSFE)', entries: [] }],
+      [6, { path: 'Nintendo 64', entries: [] }],
+      [7, { path: 'Nintendo 64 (SoundFont MIDI)', entries: [] }],
+      [8, { path: 'Nintendo/Game (1990)(Publisher)', entries: [file('shared', 'Nintendo/Game/Theme.vgz'),
+        file('nsf', 'Nintendo/Game/Theme.nsf')] }],
+      [9, { path: 'VGM Rips/Nintendo NES', entries: [dir(12, 'Game', 2)] }],
+      [10, { path: 'VGM Rips/Arcade', entries: [file('arcade', 'VGM Rips/Arcade/Stage.vgz')] }],
+      [11, { path: 'VGM Rips/Nintendo GameBoy', entries: [] }],
+      [12, { path: 'VGM Rips/Nintendo NES/Game', entries: [file('shared', 'VGM Rips/Nintendo NES/Game/Theme.vgz',
+        'https://gifx.co/music/VGM%20Rips/Nintendo%20NES/Game/Theme.vgz'), file('vgm', 'VGM Rips/Nintendo NES/Game/Intro.vgz')] }],
+    ]);
+    const entries: unknown[] = [];
+    const folders = [...listings.values()].map(({ path, entries: listing }) => {
+      const start = entries.length;
+      entries.push(...listing);
+      return { path, start, count: listing.length };
+    });
+    const { archive, signal } = setup({
+      'manifest.json': manifest, 'folders-0.json': folders, 'entries-0.json': entries,
+    });
+    const root = await archive.browse(0, 0, true, signal);
+    expect(root.directories.map(({ name }) => name)).toEqual([
+      'Arcade', 'Famicompo', 'Nintendo 64', 'Nintendo Game Boy', 'Nintendo NES',
+    ]);
+    const nes = root.directories.find(({ name }) => name === 'Nintendo NES')!;
+    const platform = await archive.browse(nes.id, 0, true, signal);
+    expect(platform.tracks.map(({ id }) => id)).toEqual(['chiptune:nsfe']);
+    expect(platform.directories).toHaveLength(1);
+    const game = await archive.browse(platform.directories[0].id, 0, true, signal);
+    expect(game.tracks.map(({ id }) => id)).toEqual(['chiptune:shared', 'chiptune:nsf', 'chiptune:vgm']);
+    expect(game.tracks[0]).toMatchObject({ playable: true, description: 'VGM Rips/Nintendo NES/Game/Theme.vgz' });
+    expect(game.aliases?.['chiptune:shared']).toMatchObject([{ description: 'Nintendo/Game/Theme.vgz' }]);
+    await expect(archive.browse(10, 0, true, signal)).resolves.toMatchObject({
+      tracks: [{ description: 'VGM Rips/Arcade/Stage.vgz' }],
+    });
+  });
+
   it('derives compact titles, formats and canonical sources from paths', async () => {
     const makeEntry = (path: string, sourceUrl: 1 | string | null) => ({ type: 'file', id: path, path, sourceUrl });
     const { archive, signal } = setup({

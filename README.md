@@ -47,7 +47,7 @@ Filter **Tracks** or **Favorites** by title, game, console, or BPM similar to th
 
 In **Browse**, open a folder or search titles and paths in the published Chiptune.app snapshot. A partial last word such as `green hil` finds `Green Hill`. Title matches appear first, and alternate matches for the same song can be expanded from its row. Use **Playable** and **Format** to narrow the results. Returning to a folder restores its previous page and scroll position. When a Browse search finds nothing, **Search Chiptune.app** runs the same words on the live site, for songs added after the published snapshot; **Back to Browse** returns. Each track shows a small **source** link to its Chiptune.app page.
 
-The Browse home groups the source collections into six sections. Use the eye beside a collection to move it to **View hidden** at the bottom, or **Undo** to put it back. Visibility is saved on the device and applies only to the Browse home.
+The Browse home groups collections into six sections. Related releases share a platform folder, and VGM Rips appear under their original console or computer. Merged folders group tracks with the same song ID and retain alternate paths. Use the eye beside a collection to move it to **View hidden** at the bottom, or **Undo** to put it back. Visibility is saved on the device and applies only to the Browse home.
 
 Use the selection bar to append tracks or replace upcoming tracks in the queue. On a Chiptune.app result not yet on the device, the blue + saves it locally and adds it to the end of the queue in one step. Export or import favorites as a versioned JSON file from **Favorites**. Imported files, favorites, and the queue are stored on the device.
 

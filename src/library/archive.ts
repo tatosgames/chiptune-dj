@@ -1,6 +1,7 @@
 import { AppError } from '../errors';
 import { chiptunePage, type CollectionTrack } from './collection';
 import { archiveBucket, archiveFileName, archivePlayableSource, archiveSourceUrl, archiveWords } from './archive-index.mjs';
+import { archiveGameKey, archivePlatform } from './archive-platforms';
 
 interface ArchiveManifest {
   schemaVersion: number;
@@ -51,6 +52,7 @@ export interface ArchiveFilters {
 }
 
 const PAGE_SIZE = 48;
+type ArchiveEntry = ArchiveDirectory | ArchiveFile;
 
 interface ArchiveMatches {
   positions: number[];
@@ -62,25 +64,49 @@ export class LibraryArchive {
   private manifest?: ArchiveManifest;
   private readonly cache = new Map<string, unknown>();
   private lastSearch?: { key: string; matches: ArchiveMatches };
+  private readonly mergedFolders = new Map<number, { name: string; sources: ArchiveDirectory[] }>();
+  private readonly mergedIds = new Map<string, number>();
 
   async browse(id: number, page: number, online: boolean, signal: AbortSignal): Promise<ArchivePage> {
     const manifest = await this.loadManifest(signal);
+    if (id < 0) return this.browseMerged(id, page, online, manifest, signal);
+    const folder = await this.readFolder(id, manifest, signal);
+    const pages = Math.max(1, Math.ceil(folder.count / PAGE_SIZE));
+    const current = Math.max(0, Math.min(page, pages - 1));
+    const entries = await this.readFolderEntries(folder, manifest, signal, current);
+    if (id === 0 && entries.some((entry) => entry.type === 'directory' &&
+      (entry.name === 'VGM Rips' || archivePlatform(entry, false) !== entry.name))) {
+      return this.browseRoot(folder, online, manifest, signal);
+    }
+    return this.browsePage(folder.path, entries, current, pages, online, manifest);
+  }
+
+  private async readFolder(id: number, manifest: ArchiveManifest, signal: AbortSignal): Promise<Folder> {
     const { snapshot, chunkSize } = manifest;
     const folders = await this.read<Folder[]>(`${snapshot}/folders-${Math.floor(id / chunkSize)}.json`, signal);
     const folder = folders[id % chunkSize];
     if (!folder) throw new AppError('CORRUPT_FILE', 'The catalog folder could not be found');
+    return folder;
+  }
 
-    const pages = Math.max(1, Math.ceil(folder.count / PAGE_SIZE));
-    const current = Math.max(0, Math.min(page, pages - 1));
-    const start = folder.start + current * PAGE_SIZE;
-    const end = Math.min(start + PAGE_SIZE, folder.start + folder.count);
-    const chunks: Promise<(ArchiveDirectory | ArchiveFile)[]>[] = [];
-    for (let chunk = Math.floor(start / chunkSize); chunk * chunkSize < end && end > start; chunk++) {
+  private async readFolderEntries(folder: Folder, manifest: ArchiveManifest, signal: AbortSignal,
+    page?: number): Promise<ArchiveEntry[]> {
+    const { snapshot, chunkSize } = manifest;
+    const start = folder.start + (page ?? 0) * PAGE_SIZE;
+    const end = page === undefined ? folder.start + folder.count : Math.min(start + PAGE_SIZE, folder.start + folder.count);
+    if (end === start) return [];
+    const chunks: Promise<ArchiveEntry[]>[] = [];
+    for (let chunk = Math.floor(start / chunkSize); chunk * chunkSize < end; chunk++) {
       chunks.push(this.read(`${snapshot}/entries-${chunk}.json`, signal));
     }
     const offset = start % chunkSize;
     const entries = (await Promise.all(chunks)).flat().slice(offset, offset + end - start);
     if (entries.length !== end - start) throw new AppError('CORRUPT_FILE', 'This catalog page is incomplete');
+    return entries;
+  }
+
+  private browsePage(path: string, entries: ArchiveEntry[], page: number, pages: number,
+    online: boolean, manifest: ArchiveManifest): ArchivePage {
     const directories: ArchiveDirectory[] = [];
     const tracks: CollectionTrack[] = [];
     for (const entry of entries) {
@@ -88,9 +114,83 @@ export class LibraryArchive {
       else tracks.push(toTrack(entry, online));
     }
     return {
-      path: folder.path, page: current, pages, total: manifest.counts.tracks, directories, tracks,
+      path, page, pages, total: manifest.counts.tracks, directories, tracks,
       formats: manifest.search?.formats,
     };
+  }
+
+  private async browseRoot(folder: Folder, online: boolean, manifest: ArchiveManifest, signal: AbortSignal): Promise<ArchivePage> {
+    const entries = await this.readFolderEntries(folder, manifest, signal);
+    const directories = entries.filter((entry): entry is ArchiveDirectory => entry.type === 'directory');
+    const vgm = directories.find(({ name }) => name === 'VGM Rips');
+    const vgmEntries = vgm ? await this.readFolderEntries(await this.readFolder(vgm.id, manifest, signal), manifest, signal) : [];
+    const platforms = new Map<string, ArchiveDirectory[]>();
+    const addPlatform = (directory: ArchiveDirectory, fromVgm: boolean) => {
+      const name = archivePlatform(directory, fromVgm);
+      const sources = platforms.get(name) ?? [];
+      sources.push(directory);
+      platforms.set(name, sources);
+    };
+    for (const directory of directories) {
+      if (directory !== vgm) addPlatform(directory, false);
+    }
+    for (const entry of vgmEntries) {
+      if (entry.type === 'directory') addPlatform(entry, true);
+    }
+    const merged = [...platforms].map(([name, sources]) => this.mergeDirectory(name, sources))
+      .sort((a, b) => a.name.localeCompare(b.name, 'en'));
+    // Keep an entry point if an updated source lists unsorted files directly under VGM Rips.
+    if (vgm && vgmEntries.some((entry) => entry.type === 'file')) merged.push({ ...vgm, name: 'Unsorted VGM' });
+    return this.browsePage('', [...merged, ...entries.filter((entry) => entry.type === 'file')], 0, 1, online, manifest);
+  }
+
+  private mergeDirectory(name: string, sources: ArchiveDirectory[]): ArchiveDirectory {
+    if (sources.length === 1) return { ...sources[0], name };
+    const key = sources.map(({ id }) => id).join('/');
+    let id = this.mergedIds.get(key);
+    if (id === undefined) {
+      id = -this.mergedIds.size - 1;
+      this.mergedIds.set(key, id);
+      this.mergedFolders.set(id, { name, sources });
+    }
+    return { type: 'directory', id, name, count: sources.reduce((sum, source) => sum + source.count, 0) };
+  }
+
+  private async browseMerged(id: number, page: number, online: boolean, manifest: ArchiveManifest,
+    signal: AbortSignal): Promise<ArchivePage> {
+    const merged = this.mergedFolders.get(id);
+    if (!merged) throw new AppError('CORRUPT_FILE', 'The catalog folder could not be found');
+    const listings = await Promise.all(merged.sources.map(async (source) =>
+      this.readFolderEntries(await this.readFolder(source.id, manifest, signal), manifest, signal)));
+    const directories = new Map<string, ArchiveDirectory[]>();
+    const tracks = new Map<string, { first: ArchiveFile; alternatives: ArchiveFile[] }>();
+    for (const entry of listings.flat()) {
+      if (entry.type === 'directory') {
+        const key = archiveGameKey(entry.name);
+        const sources = directories.get(key) ?? [];
+        sources.push(entry);
+        directories.set(key, sources);
+      } else {
+        const group = tracks.get(entry.id);
+        if (!group) tracks.set(entry.id, { first: entry, alternatives: [] });
+        else if (!toTrack(group.first, online).playable && toTrack(entry, online).playable) {
+          group.alternatives.push(group.first);
+          group.first = entry;
+        } else group.alternatives.push(entry);
+      }
+    }
+    const folders = [...directories].map(([, sources]) => this.mergeDirectory(sources[0].name, sources))
+      .sort((a, b) => a.name.localeCompare(b.name, 'en'));
+    const entries = [...folders, ...[...tracks.values()].map(({ first }) => first)];
+    const pages = Math.max(1, Math.ceil(entries.length / PAGE_SIZE));
+    const current = Math.max(0, Math.min(page, pages - 1));
+    const result = this.browsePage(merged.name, entries.slice(current * PAGE_SIZE, (current + 1) * PAGE_SIZE),
+      current, pages, online, manifest);
+    result.aliases = Object.fromEntries(result.tracks.flatMap(({ id }) => {
+      const alternatives = tracks.get(id.slice('chiptune:'.length))?.alternatives;
+      return alternatives?.length ? [[id, alternatives.map((entry) => toTrack(entry, online))]] : [];
+    }));
+    return result;
   }
 
   async search(filters: ArchiveFilters, page: number, online: boolean, signal: AbortSignal): Promise<ArchivePage> {

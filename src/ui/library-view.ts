@@ -67,11 +67,13 @@ interface ArchiveGroupAppearance {
 }
 
 const ARCHIVE_GROUPS = [
-  ['Nintendo', ['Famicompo', 'Famicompo (NSFE)', 'Famitracker Forum Archive (NSF)', 'Nintendo',
-    'Nintendo (NSFE)', 'Nintendo 64', 'Nintendo 64 (SoundFont MIDI)', 'Nintendo Game Boy',
-    'Nintendo Game Boy Advance', 'Nintendo SNES'], { icon: 'folderNintendo', color: '#ff808d' }],
-  ['Sega', ['Sega Game Gear', 'Sega Genesis', 'Sega Master System'], { icon: 'folderSega', color: '#79b5ff' }],
-  ['Home Computers', ['High Voltage SID Collection', 'Project AY', 'Sharp X68000 MDX'],
+  ['Nintendo', ['Famicompo', 'Famitracker Forum Archive (NSF)', 'Nintendo NES', 'Nintendo 64', 'Nintendo Game Boy',
+    'Nintendo Game Boy Advance', 'Nintendo SNES', 'Nintendo Virtual Boy'], { icon: 'folderNintendo', color: '#ff808d' }],
+  ['Sega', ['Sega Game Gear', 'Sega Genesis', 'Sega Master System', 'Sega Pico', 'Sega SG-1000'],
+    { icon: 'folderSega', color: '#79b5ff' }],
+  ['Home Computers', ['Amstrad CPC', 'Apple II', 'Apple IIgs', 'Atari 8-bit', 'Atari ST', 'Fujitsu FM Towns',
+    'High Voltage SID Collection', 'MSX', 'NEC PC-88', 'NEC PC-98', 'PC DOS', 'Project AY', 'Sharp X1',
+    'Sharp X68000', 'Sinclair ZX Spectrum'],
     { icon: 'folderComputer', color: '#74ddb0' }],
   ['MIDI', ['Classical MIDI', 'Contemporary', 'Demo MIDI', 'Game MIDI', 'Jazz MIDI', 'MIDI', 'MIDI Datasets',
     'OnlyMIDIs', 'Piano E-Competition MIDI', 'Roland SMF MIDI Disks', 'Sound Canvas MIDI Collection',
@@ -90,7 +92,12 @@ const DEFAULT_HIDDEN_ARCHIVE_COLLECTIONS = [
 function hiddenArchiveCollections(): Set<string> {
   try {
     const saved: unknown = JSON.parse(localStorage.getItem(ARCHIVE_HIDDEN_KEY) ?? 'null');
-    if (Array.isArray(saved)) return new Set(saved.filter((name): name is string => typeof name === 'string'));
+    if (Array.isArray(saved)) {
+      const names = new Set(saved.filter((name): name is string => typeof name === 'string'));
+      if (names.delete('Nintendo')) names.add('Nintendo NES');
+      if (names.delete('Sharp X68000 MDX')) names.add('Sharp X68000');
+      return names;
+    }
   } catch {
     // Browse also works with storage disabled.
   }
