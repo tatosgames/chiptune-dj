@@ -1,5 +1,6 @@
 /* Bounded VGM player for YM2151, MultiPCM and OKIM6295. */
 #include <algorithm>
+#include <cmath>
 #include <array>
 #include <cstddef>
 #include <cstdint>
@@ -59,10 +60,50 @@ struct Resampler {
     }
 };
 
+/* YM2151 with a channel mask on its output (ymfm keeps the engine protected). */
+struct Ym2151 : ymfm::ym2151 {
+    using ymfm::ym2151::ym2151;
+    uint32_t mask = fm_engine::ALL_CHANNELS;
+
+    void generate_masked(output_data *output) {
+        m_fm.clock(fm_engine::ALL_CHANNELS);
+        m_fm.output(output->clear(), 0, 32767, mask);
+        output->roundtrip_fp();
+    }
+
+    /* Level 0..255 from the carriers' envelope and total level; MIDI note from the key code, 0 if silent. */
+    void meter(uint32_t ch, int32_t &level, int32_t &note) {
+        level = note = 0;
+        auto &regs = m_fm.regs();
+        auto *channel = m_fm.debug_channel(ch);
+        if (!channel || !regs.ch_output_any(ch)) return;
+        static const uint8_t carriers[8] = { 8, 8, 8, 8, 10, 14, 14, 15 };
+        const uint8_t mask = carriers[regs.ch_algorithm(ch)];
+        uint32_t best = 0x3ff;
+        for (uint32_t op = 0; op < 4; op++) {
+            if (!(mask & (1u << op))) continue;
+            const auto *oper = channel->debug_operator(op);
+            if (!oper) continue;
+            const uint32_t att = oper->debug_eg_attenuation() + (regs.op_total_level(oper->opoffs()) << 3);
+            best = std::min(best, att);
+        }
+        const double db = best * 0.09375;
+        if (db >= 48) return;
+        level = int32_t(255 * (1 - db / 48));
+        // Key code: octave in bits 4-6, note code in bits 0-3 (C# D D# - E F F# - G G# A - A# B C -).
+        const uint32_t kc = regs.ch_block_freq(ch) >> 6;
+        const uint32_t code = kc & 15;
+        if ((code & 3) == 3) return;
+        note = int32_t(12 * ((kc >> 4) + 1) + 1 + code - code / 4);
+    }
+};
+
 struct OpM {
     ymfm::ymfm_interface interface;
-    std::optional<ymfm::ym2151> core;
+    std::optional<Ym2151> core;
     unsigned rate = 0;
+    /* Unmuted channels, kept across restarts. */
+    uint32_t mask = 0xff;
     Resampler resampler{};
 
     void start(uint32_t clock) {
@@ -72,6 +113,7 @@ struct OpM {
         if (clock) {
             core.emplace(interface);
             core->reset();
+            core->mask = mask;
             rate = core->sample_rate(clock);
         }
     }
@@ -79,7 +121,7 @@ struct OpM {
     Stereo sample(unsigned out_rate) {
         return resampler.sample(rate, out_rate, [this]() {
             ymfm::ym2151::output_data pcm;
-            core->generate(&pcm);
+            core->generate_masked(&pcm);
             return Stereo{pcm.data[0], pcm.data[1]};
         });
     }
@@ -90,7 +132,11 @@ struct PcmChip {
     DEVFUNC_WRITE_A8D8 reg_write = nullptr;
     DEVFUNC_WRITE_MEMSIZE rom_alloc = nullptr;
     DEVFUNC_WRITE_BLOCK rom_write = nullptr;
+    DEVFUNC_READ_A8D8 reg_read = nullptr;
     unsigned rate = 0;
+    /* Peak of the output, decaying about 6 dB every 60 ms of output; drives the meters. */
+    float peak = 0;
+    uint32_t mute_mask = 0;
     bool has_rom = false;
     Resampler resampler{};
 
@@ -115,6 +161,8 @@ struct PcmChip {
         for (auto *entry = def->rwFuncs; entry->funcPtr; entry++) {
             if (entry->funcType == (RWF_REGISTER | RWF_WRITE) && entry->rwType == DEVRW_A8D8) {
                 reg_write = reinterpret_cast<DEVFUNC_WRITE_A8D8>(entry->funcPtr);
+            } else if (entry->funcType == (RWF_REGISTER | RWF_READ) && entry->rwType == DEVRW_A8D8) {
+                reg_read = reinterpret_cast<DEVFUNC_READ_A8D8>(entry->funcPtr);
             } else if (entry->funcType == (RWF_MEMORY | RWF_WRITE)) {
                 if (entry->rwType == DEVRW_MEMSIZE) rom_alloc = reinterpret_cast<DEVFUNC_WRITE_MEMSIZE>(entry->funcPtr);
                 if (entry->rwType == DEVRW_BLOCK) rom_write = reinterpret_cast<DEVFUNC_WRITE_BLOCK>(entry->funcPtr);
@@ -127,10 +175,20 @@ struct PcmChip {
             }, this);
         }
         def->Reset(chip.dataPtr);
+        if (def->SetMuteMask) def->SetMuteMask(chip.dataPtr, mute_mask);
         return rate > 0 && reg_write && rom_alloc && rom_write;
     }
 
     void write(uint8_t port, uint8_t data) { reg_write(chip.dataPtr, port, data); }
+
+    void set_mute(uint32_t mask) {
+        mute_mask = mask;
+        if (chip.devDef && chip.devDef->SetMuteMask) chip.devDef->SetMuteMask(chip.dataPtr, mask);
+    }
+
+    uint8_t status() const { return reg_read && chip.dataPtr ? reg_read(chip.dataPtr, 0) : 0; }
+
+    int32_t level() const { return int32_t(std::min(255.0f, 255.0f * std::sqrt(peak / 16384.0f))); }
 
     void load_rom(uint32_t size, uint32_t offset, const uint8_t *data, uint32_t count) {
         rom_alloc(chip.dataPtr, size);
@@ -143,6 +201,8 @@ struct PcmChip {
             DEV_SMPL pcm[2]{};
             DEV_SMPL *ports[] = { pcm, pcm + 1 };
             chip.devDef->Update(chip.dataPtr, 1, ports);
+            const float magnitude = float(std::max(std::abs(pcm[0]), std::abs(pcm[1])));
+            peak = std::max(magnitude, peak * 0.99984f);
             return Stereo{pcm[0], pcm[1]};
         });
     }
@@ -186,6 +246,45 @@ struct Arcade {
     std::array<OpM, 2> opm{};
     std::array<PcmChip, 2> multi{};
     std::array<PcmChip, 2> oki{};
+
+    /* Strip channels: each YM2151 channel, MultiPCM as one channel (its 28 slots are allocated on the fly), each OKIM6295 voice. */
+    enum Kind : uint8_t { fm, multipcm, adpcm };
+    struct Voice { Kind kind; uint8_t chip; uint8_t index; };
+    std::array<Voice, 32> voices{};
+    unsigned voice_count = 0;
+
+    void list_voices() {
+        voice_count = 0;
+        for (uint8_t i = 0; i < 2; i++) {
+            if (opm[i].rate) for (uint8_t c = 0; c < 8; c++) voices[voice_count++] = { fm, i, c };
+            if (multi[i].rate) voices[voice_count++] = { multipcm, i, 0 };
+            if (oki[i].rate) for (uint8_t v = 0; v < 4; v++) voices[voice_count++] = { adpcm, i, v };
+        }
+    }
+
+    void mute(unsigned index, bool muted) {
+        if (index >= voice_count) return;
+        const Voice v = voices[index];
+        if (v.kind == fm) {
+            auto &chip = opm[v.chip];
+            chip.mask = muted ? chip.mask & ~(1u << v.index) : chip.mask | (1u << v.index);
+            if (chip.core) chip.core->mask = chip.mask;
+        } else if (v.kind == multipcm) {
+            multi[v.chip].set_mute(muted ? 0x0fffffff : 0);
+        } else {
+            auto &chip = oki[v.chip];
+            chip.set_mute(muted ? chip.mute_mask | (1u << v.index) : chip.mute_mask & ~(1u << v.index));
+        }
+    }
+
+    void meter(unsigned index, int32_t &level, int32_t &note) {
+        level = note = 0;
+        if (index >= voice_count) return;
+        const Voice v = voices[index];
+        if (v.kind == fm) opm[v.chip].core->meter(v.index, level, note);
+        else if (v.kind == multipcm) level = multi[v.chip].level();
+        else if (oki[v.chip].status() & (1u << v.index)) level = std::max(oki[v.chip].level(), int32_t(40));
+    }
 
     ~Arcade() { std::free(data); }
 
@@ -268,6 +367,7 @@ struct Arcade {
         if (!data) return false;
         std::memcpy(data, bytes, size);
         if (!reset() || !validate_commands()) return false;
+        list_voices();
         for (auto &chip : multi) chip.has_rom = false;
         for (auto &chip : oki) chip.has_rom = false;
         end_frame = (ticks * rate + vgm_rate - 1) / vgm_rate;
@@ -360,4 +460,18 @@ int dj_seek(Arcade *deck, int ms) {
 }
 
 void dj_close(Arcade *deck) { delete deck; }
+
+int dj_voices(const Arcade *deck) { return deck ? int(deck->voice_count) : 0; }
+
+void dj_mute(Arcade *deck, int voice, int muted) {
+    if (deck && voice >= 0) deck->mute(unsigned(voice), muted != 0);
+}
+
+/* Writes [level 0..255, MIDI note or 0] per voice, like the Game Music Emu decoder; returns the voice count written. */
+int dj_meters(Arcade *deck, int32_t *out, int max) {
+    if (!deck || !out) return 0;
+    const int count = std::min(int(deck->voice_count), max);
+    for (int i = 0; i < count; i++) deck->meter(unsigned(i), out[i * 2], out[i * 2 + 1]);
+    return count;
+}
 }
