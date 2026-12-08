@@ -67,3 +67,19 @@ export function exitOrder(length: number, patternsBeforeEnd: number): number {
   if (length <= 1) return 0;
   return Math.max(1, length - patternsBeforeEnd);
 }
+
+/**
+ * The BPM a deck plays now: from its rows for trackers and MIDI, from the beat measured in the audio for decks without
+ * rows (console decoders). 0 when unknown.
+ */
+export function deckBpm(
+  meta: { capabilities?: { grid: boolean }; analysis?: { beat?: { bpm: number } } } | null | undefined,
+  info: { bpm: number; speed: number } | null | undefined,
+  tempoFactor: number,
+): number {
+  if (!meta) return 0;
+  const bpm = meta.capabilities?.grid === false
+    ? (meta.analysis?.beat?.bpm ?? 0) / tempoFactor
+    : info ? perceivedBpm(info.bpm, info.speed, tempoFactor) : 0;
+  return Number.isFinite(bpm) && bpm > 0 ? bpm : 0;
+}

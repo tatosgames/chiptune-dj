@@ -342,7 +342,7 @@ export class Visualizer {
       const outro = meta?.analysis?.outro.start;
       const outroStep = outro ? meta?.analysis?.steps[outro.step] : undefined;
       // The marker sits where the Auto DJ starts mixing out: the analysed outro, or the fixed fallback.
-      const exit = timeBased && info?.totalMs ? w * Math.max(0, 1 - 4000 / info.totalMs)
+      const exit = timeBased && info?.totalMs ? w * Math.max(0, Math.min(info.totalMs - 4000, outro?.ms ?? Infinity) / info.totalMs)
         : outro && outroStep ? (outroStep.order + outro.row / Math.max(1, meta?.orderRows[outroStep.order] || 64)) * seg
           : exitOrder(len, this.player.settings.exitPatterns) * seg;
       g.fillRect(exit, y - 3 * dpr, 2 * dpr, stripH + 3 * dpr);

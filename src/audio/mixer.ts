@@ -5,6 +5,8 @@ import type { ModuleMeta } from './xmp-engine';
 import { crossfadeGains } from '../dj/tempo';
 import type { TransitionKind } from '../dj/transitions';
 import { AppError, toErrorInfo } from '../errors';
+import type { TrackAnalysis } from '../dj/analysis';
+import type { AnalysisRequest, AnalysisResponse } from './console-analysis';
 import { reportError } from '../error-center';
 
 type Listener = (ev: MixerEvent) => void;
@@ -50,6 +52,10 @@ function getConsoleModule(decoder: ConsoleDecoder): Promise<WebAssembly.Module> 
   });
   consoleModules.set(decoder, pending);
   return pending;
+}
+
+function cloneCompanions(companions: Record<string, ArrayBuffer>): Record<string, ArrayBuffer> {
+  return Object.fromEntries(Object.entries(companions).map(([name, bytes]) => [name, bytes.slice(0)]));
 }
 
 /**
@@ -205,6 +211,50 @@ export class Mixer {
     if (!this.node) throw new Error('Mixer not initialised');
     if (cmd.type === 'unload') this.latestLoad[cmd.deck] = ++this.loadSeq;
     this.node.port.postMessage(cmd, cmd.type === 'load' ? [cmd.data] : []);
+  }
+
+  private analysisWorker: Worker | null = null;
+  private analysisSeq = 0;
+  private analysisQueue: Promise<unknown> = Promise.resolve();
+  private pendingAnalyses = new Map<number, (r: AnalysisResponse) => void>();
+
+  /**
+   * Measures a track whose engine gives only audio (console decoders): beat grid, intro, outro and key, rendered in a
+   * Web Worker (src/audio/audio-analysis-worker.ts) so neither the page nor the audio stutters. Undefined for tracks
+   * with their own note analysis, and when the measurement fails (the Auto DJ then keeps its fixed rules).
+   */
+  analyzeAudio(data: ArrayBuffer, ext?: string, companions?: Record<string, ArrayBuffer>): Promise<TrackAnalysis | undefined> {
+    const run = async (): Promise<TrackAnalysis | undefined> => {
+      const format = consoleFormat(new Uint8Array(data), ext);
+      if (!format || typeof Worker === 'undefined') return undefined;
+      const vgm = format === 'VGZ' ? await expandVgz(data) : null;
+      const decoder = consoleDecoder(format, vgm ?? new Uint8Array(data));
+      if (!decoder) return undefined;
+      const module = await getConsoleModule(decoder);
+      this.analysisWorker ??= new Worker(new URL('./audio-analysis-worker.ts', import.meta.url), { type: 'module' });
+      const worker = this.analysisWorker;
+      worker.onmessage = (ev: MessageEvent<AnalysisResponse>) => {
+        this.pendingAnalyses.get(ev.data.id)?.(ev.data);
+        this.pendingAnalyses.delete(ev.data.id);
+      };
+      const id = ++this.analysisSeq;
+      const bytes = vgm ? vgm.buffer : data.slice(0);
+      const request: AnalysisRequest = { id, module, format, data: bytes, companions: companions && cloneCompanions(companions) };
+      const response = await new Promise<AnalysisResponse>((resolve) => {
+        this.pendingAnalyses.set(id, resolve);
+        worker.postMessage(request, [bytes]);
+      });
+      if (response.error) {
+        reportError(new AppError(response.error.code, response.error.message, { details: response.error.details }), 'mixer.analyzeAudio');
+      }
+      return response.analysis;
+    };
+    const next = this.analysisQueue.then(run, run);
+    this.analysisQueue = next.catch(() => undefined);
+    return next.catch((err) => {
+      reportError(err, 'mixer.analyzeAudio', { ext });
+      return undefined;
+    });
   }
 
   /** Loads bytes and optional console companion files on a deck. */

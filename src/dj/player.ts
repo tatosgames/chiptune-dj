@@ -4,7 +4,7 @@ import { reportError } from '../error-center';
 import type { DeckId, DeckState, MixerCommand, MixerEvent, Quantize, TrackLoadOptions } from '../audio/protocol';
 import type { ModuleMeta } from '../audio/xmp-engine';
 import type { TempoRange } from '../library/midi-tempo';
-import { cutPoint, planTransition, shouldTriggerMix } from './analysis';
+import { cutPoint, planTransition, shouldTriggerMix, type TrackAnalysis } from './analysis';
 import { keyCompatibility } from './key';
 import { trimGain } from '../audio/loudness';
 import { CUT_SECONDS, resolveTransition, swapMasks, type TransitionKind, type TransitionMode } from './transitions';
@@ -22,6 +22,8 @@ export interface MixerPort {
   setDeckTrim(deck: DeckId, gain: number, seconds?: number): void;
   fadeTransport(target: 0 | 1, seconds: number): number;
   crossfade(from: DeckId, to: DeckId, startTime: number, seconds: number, fx?: { kind: TransitionKind; beatSeconds: number }): number;
+  /** Measures a track that has no note analysis from its audio (src/audio/mixer.ts). Optional: tests leave it out. */
+  analyzeAudio?(data: ArrayBuffer, ext?: string, companions?: Record<string, ArrayBuffer>): Promise<TrackAnalysis | undefined>;
 }
 
 export interface Track {
@@ -86,7 +88,8 @@ export interface PlayerView {
 const SETTLE_STEPS = 24;
 /** Shortest overlapping transition: one bar left the blend sounding like a splice when an intro was very short. */
 const MIN_MIX_BARS = 2;
-const ROWS_PER_BAR = 4 * ROWS_PER_BEAT;
+const BEATS_PER_BAR = 4;
+const ROWS_PER_BAR = BEATS_PER_BAR * ROWS_PER_BEAT;
 
 /**
  * Single owner of playback: playlist position, which deck is live, mute/solo, quantized jumps and Auto DJ.
@@ -110,6 +113,8 @@ export class Player {
   private loudness = loadLoudness();
   /** Track id loaded on each deck, to file its loudness when the worklet reports it. */
   private deckTrack: [string | null, string | null] = [null, null];
+  /** Audio analyses of console tracks by track id, kept across sessions (rendering a track to measure it takes a while). */
+  private audioAnalyses = loadAudioAnalyses();
   private nextLoadToken = 0;
   private nextPrefetch: { id: string; bytes: Promise<TrackBytes>; preparing: boolean } | null = null;
   private currentLoadToken = 0;
@@ -280,6 +285,8 @@ export class Player {
     const { info, tempoFactor } = this.mixer.state[this.active];
     const seconds = info && secondsForRows(ROWS_PER_BAR / 2, info.bpm, info.speed, tempoFactor);
     if (seconds && Number.isFinite(seconds)) return seconds;
+    const measured = this.mixer.meta[this.active]?.analysis?.beat;
+    if (measured) return (measured.periodMs * 2 / 1000) * tempoFactor;
     const bpm = this.track?.bpm?.min;
     return bpm && Number.isFinite(bpm) && bpm > 0 ? 120 / bpm : 1;
   }
@@ -411,7 +418,9 @@ export class Player {
       // Console tracks have no patterns: loop two bars of audio, from the track's BPM when known.
       if (this.mix) return;
       const bpm = this.track?.bpm;
-      const beat = bpm && bpm.min > 0 && Math.abs(bpm.max - bpm.min) < 0.5 ? (60 / bpm.min) * s.tempoFactor : 0;
+      const measured = this.mixer.meta[this.active]?.analysis?.beat;
+      const beat = measured ? (measured.periodMs / 1000) * s.tempoFactor
+        : bpm && bpm.min > 0 && Math.abs(bpm.max - bpm.min) < 0.5 ? (60 / bpm.min) * s.tempoFactor : 0;
       this.mixer.send({ type: 'loopPattern', deck: this.active, enabled: !s.loopPattern, ...(beat ? { seconds: loopSeconds(beat) } : {}) });
       return;
     }
@@ -455,7 +464,30 @@ export class Player {
     this.deckTrack[deck] = track.id;
     const meta = await this.mixer.load(deck, data, track.name, { ext: track.ext, companions, measure: this.loudness[track.id] === undefined });
     this.applyTrim(deck);
+    this.attachAudioAnalysis(deck, track, data, companions, meta);
     return meta;
+  }
+
+  /**
+   * Tracks without rows (console decoders) get their Auto DJ analysis from their audio: from the cache, or measured in
+   * the background and attached when ready, if the track is still on that deck.
+   */
+  private attachAudioAnalysis(deck: DeckId, track: Track, data: ArrayBuffer, companions: Record<string, ArrayBuffer> | undefined, meta: ModuleMeta) {
+    if (onGrid(meta) || meta.analysis) return;
+    const known = this.audioAnalyses.get(track.id);
+    if (known) {
+      meta.analysis = known;
+      return;
+    }
+    if (!this.mixer.analyzeAudio) return;
+    void this.mixer.analyzeAudio(data, track.ext, companions).then((analysis) => {
+      if (!analysis) return;
+      this.audioAnalyses.set(track.id, analysis);
+      saveAudioAnalyses(this.audioAnalyses);
+      if (this.deckTrack[deck] !== track.id || this.mixer.meta[deck] !== meta) return;
+      meta.analysis = analysis;
+      this.changed();
+    });
   }
 
   /** Sets a deck's volume matching gain: 1 when off or not measured yet. */
@@ -514,18 +546,26 @@ export class Player {
     if (this.mix || !this.nextReady || this.timers.pause !== null) return;
     const from = this.active;
     const to = this.idle;
-    const timeBased = this.timeBased(from, to);
     const match = this.tempoMatch(from, to);
     const kind = this.transitionFor(from, to, match.matched);
     this.mix = { from, to, match, phase: 'waiting', kind };
     // Channel swap: the incoming deck starts with every channel muted and they come in one by one.
     if (kind === 'swap') this.setAllMuted(to, true);
-    const intro = timeBased ? undefined : this.mixer.meta[to]?.analysis?.intro.start;
+    const intro = this.mixer.meta[to]?.analysis?.intro.start;
     const introStep = intro ? this.mixer.meta[to]?.analysis?.steps[intro.step] : undefined;
     // Skip a silent opening: the incoming deck starts on the beat of its first note.
     if (intro && introStep && intro.ms > 0) this.mixer.send({ type: 'jump', deck: to, order: introStep.order, row: intro.row, quantize: 'now' });
     this.mixer.send({ type: 'tempo', deck: to, factor: match.factor });
-    this.mixer.send({ type: 'play', deck: to, syncTo: from, quantize: timeBased ? 'now' : quantize });
+    if (onGrid(this.mixer.meta[from])) {
+      // The live deck's rows give the boundary (an incoming console deck starts on it too).
+      this.mixer.send({ type: 'play', deck: to, syncTo: from, quantize });
+    } else {
+      // A console deck: start on its next measured bar when the tempos match, else at once.
+      const beat = this.mixer.meta[from]?.analysis?.beat;
+      const grid = match.matched && beat && quantize !== 'now'
+        ? { periodMs: beat.periodMs * (quantize === 'beat' ? 1 : BEATS_PER_BAR), phaseMs: beat.downbeatMs } : undefined;
+      this.mixer.send({ type: 'play', deck: to, syncTo: from, quantize: grid ? 'beat' : 'now', ...(grid ? { grid } : {}) });
+    }
     this.changed();
   }
 
@@ -539,17 +579,27 @@ export class Player {
       matched,
       keyCompatibility: keyCompatibility(a?.analysis?.key?.key, b?.analysis?.key?.key),
       channels: !!a?.channels && !!b?.channels,
-      fadeOnly: this.timeBased(from, to),
+      // Effects and channel swaps need the decks on the same beat; unmatched console decks only crossfade.
+      fadeOnly: this.timeBased(from, to) && !matched,
     });
   }
 
-  /** Beat matching between the live deck (at its current tempo factor) and the incoming one; none for time-based decks. */
+  /**
+   * Beat matching between the live deck (at its current tempo factor) and the incoming one. Decks without rows take
+   * their tempo from the audio analysis; an incoming deck that cannot change speed is never stretched.
+   */
   private tempoMatch(from: DeckId, to: DeckId): TempoMatch {
-    const a = this.mixer.state[from];
-    const b = this.mixer.state[to];
-    const rateA = a.info && !this.timeBased(from, to) ? rowsPerSecond(a.info.bpm, a.info.speed) / a.tempoFactor : 0;
-    const rateB = b.info ? rowsPerSecond(b.info.bpm, b.info.speed) : 0;
-    return matchTempo(rateA, rateB, this.settings.maxDeviation);
+    if (!capabilitiesOf(this.mixer.meta[to]).tempo) return { factor: 1, matched: false, ratio: 1 };
+    return matchTempo(this.beatRate(from), this.beatRate(to, 1), this.settings.maxDeviation);
+  }
+
+  /** Beats per second a deck plays at its tempo factor (or at `factor`), 0 when unknown. */
+  private beatRate(deck: DeckId, factor = this.mixer.state[deck].tempoFactor): number {
+    const info = this.mixer.state[deck].info;
+    const meta = this.mixer.meta[deck];
+    if (onGrid(meta)) return info ? rowsPerSecond(info.bpm, info.speed) / ROWS_PER_BEAT / factor : 0;
+    const bpm = meta?.analysis?.beat?.bpm;
+    return bpm ? bpm / 60 / factor : 0;
   }
 
   private timeBased(from: DeckId, to: DeckId): boolean {
@@ -571,7 +621,15 @@ export class Player {
       ? Math.max(0.15, Math.min(4, (info.totalMs - info.timeMs) / 1000))
       : (info && secondsForRows(rows, info.bpm, info.speed, s.tempoFactor)) || (seek ? 2 : 8);
     const outgoing = this.mixer.meta[this.mix.from]?.analysis;
-    if (!seek && outgoing && info && onGrid(this.mixer.meta[this.mix.from])) {
+    const beat = outgoing?.beat;
+    if (!seek && outgoing && info && !onGrid(this.mixer.meta[this.mix.from])) {
+      // Measured intro/outro: the shorter of the two, from two bars up to 30 s, within what is left of A.
+      const bar = beat ? (beat.periodMs * BEATS_PER_BAR / 1000) * s.tempoFactor : 2;
+      const left = Math.max(0.15, ((info.totalMs - info.timeMs) / 1000) * s.tempoFactor - 0.1);
+      const plan = planTransition(outgoing, this.mixer.meta[this.mix.to]?.analysis, s.tempoFactor, this.mix.match.factor, bar * MIN_MIX_BARS, 30);
+      seconds = Math.min(left, plan.seconds);
+      this.mix.extendOrder = -1;
+    } else if (!seek && outgoing && info && onGrid(this.mixer.meta[this.mix.from])) {
       // Intro/outro mix: the shorter of A's outro and B's intro, between two bars and 4 patterns of A.
       const bar = secondsForRows(ROWS_PER_BAR, info.bpm, info.speed, s.tempoFactor) || 1;
       const plan = planTransition(outgoing, this.mixer.meta[this.mix.to]?.analysis, s.tempoFactor, this.mix.match.factor, bar * MIN_MIX_BARS,
@@ -585,7 +643,8 @@ export class Player {
     }
     const kind: TransitionKind = seek ? 'fade' : this.mix.kind ?? 'fade';
     if (kind === 'cut') seconds = CUT_SECONDS;
-    const beatSeconds = (info && secondsForRows(ROWS_PER_BEAT, info.bpm, info.speed, s.tempoFactor)) || 0.5;
+    const beatSeconds = (beat && !onGrid(this.mixer.meta[this.mix.from]) ? (beat.periodMs / 1000) * s.tempoFactor : 0) ||
+      (info && secondsForRows(ROWS_PER_BEAT, info.bpm, info.speed, s.tempoFactor)) || 0.5;
     this.mix.phase = 'fading';
     this.mix.fadeStart = startTime;
     this.mix.fadeEnd = startTime + seconds;
@@ -790,12 +849,43 @@ export class Player {
         if (ev.deck !== this.active) break;
         if (ev.state.playing) void this.preloadNext();
         const info = ev.state.info;
-        if (this.autoDj && this.timers.pause === null && ev.state.playing && info && !onGrid(this.mixer.meta[this.active]) &&
-          info.totalMs - info.timeMs <= 4000) this.startMix('now');
+        if (this.autoDj && this.timers.pause === null && ev.state.playing && info && !onGrid(this.mixer.meta[this.active])) {
+          // Console decks: mix out at the measured outro (starting on the bar before it), else in the last 4 seconds.
+          const analysis = this.mixer.meta[this.active]?.analysis;
+          const barMs = analysis?.beat ? analysis.beat.periodMs * BEATS_PER_BAR : 0;
+          // A cut has no overlap: it waits for the end of the music instead of the start of the outro.
+          const cut = !!analysis && this.nextReady && this.transitionFor(this.active, this.idle) === 'cut';
+          const exitAt = analysis ? (cut ? analysis.outro.endMs : analysis.outro.start.ms) - barMs : Infinity;
+          const exitMs = Math.min(exitAt, info.totalMs - 4000);
+          if (info.timeMs >= exitMs) this.startMix(analysis?.beat ? 'pattern' : 'now');
+        }
         this.changed();
         break;
       }
     }
+  }
+}
+
+const ANALYSIS_KEY = 'chiptune-dj.audio-analysis';
+/** Oldest analyses are dropped past this many tracks (each is a few kilobytes). */
+const ANALYSIS_MAX = 150;
+
+function loadAudioAnalyses(): Map<string, TrackAnalysis> {
+  try {
+    const raw = JSON.parse(globalThis.localStorage?.getItem(ANALYSIS_KEY) ?? '[]') as unknown;
+    if (!Array.isArray(raw)) return new Map();
+    return new Map(raw.filter((entry): entry is [string, TrackAnalysis] =>
+      Array.isArray(entry) && typeof entry[0] === 'string' && !!entry[1] && Array.isArray(entry[1].steps) && !!entry[1].intro && !!entry[1].outro));
+  } catch {
+    return new Map();
+  }
+}
+
+function saveAudioAnalyses(values: Map<string, TrackAnalysis>) {
+  try {
+    globalThis.localStorage?.setItem(ANALYSIS_KEY, JSON.stringify([...values].slice(-ANALYSIS_MAX)));
+  } catch {
+    // No storage: the analyses are kept for this session only.
   }
 }
 

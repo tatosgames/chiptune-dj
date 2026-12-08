@@ -2,7 +2,7 @@ import { AppError } from '../errors';
 import { LibraryPreview } from '../audio/library-preview';
 import type { Mixer } from '../audio/mixer';
 import type { Player, Track } from '../dj/player';
-import { perceivedBpm } from '../dj/tempo';
+import { deckBpm } from '../dj/tempo';
 import { LibraryView } from '../ui/library-view';
 import { reportError } from '../error-center';
 import {
@@ -36,6 +36,8 @@ export class LibraryController {
   private referenceBpm: number | null = null;
   private referenceKey: number | null = null;
   private keys = loadKeyCache();
+  /** Tempos measured from console tracks' audio, by track id. */
+  private bpms = loadBpmCache();
   private opened = false;
   private message = '';
 
@@ -151,11 +153,15 @@ export class LibraryController {
     for (const track of [...this.catalog, ...imported]) {
       const previous = this.local.get(track.id);
       this.local.set(track.id, previous ? {
-        ...previous, ...track, bpm: track.bpm ?? previous.bpm, key: track.key ?? previous.key ?? this.keys[track.id],
+        ...previous, ...track, bpm: track.bpm ?? previous.bpm ?? this.measuredBpm(track.id), key: track.key ?? previous.key ?? this.keys[track.id],
         platform: track.platform ?? previous.platform,
         game: track.game ?? previous.game, description: track.description ?? previous.description,
         getCompanions: previous.getCompanions ?? track.getCompanions,
-      } : track.key === undefined && this.keys[track.id] !== undefined ? { ...track, key: this.keys[track.id] } : track);
+      } : {
+        ...track,
+        ...(track.key === undefined && this.keys[track.id] !== undefined ? { key: this.keys[track.id] } : {}),
+        ...(!track.bpm && this.bpms[track.id] ? { bpm: this.measuredBpm(track.id), estimated: true } : {}),
+      });
     }
     this.syncQueue();
     this.render();
@@ -170,14 +176,36 @@ export class LibraryController {
 
   private updateReference(): boolean {
     const deck = this.mixer.state[this.player.active];
-    const bpm = deck.info && deck.loaded ? perceivedBpm(deck.info.bpm, deck.info.speed, deck.tempoFactor) : null;
-    const reference = bpm && Number.isFinite(bpm) && bpm > 0 ? Math.round(bpm * 10) / 10 : null;
-    const key = deck.loaded ? this.mixer.meta[this.player.active]?.analysis?.key?.key ?? null : null;
+    const meta = this.mixer.meta?.[this.player.active];
+    const bpm = deck.loaded ? deckBpm(meta, deck.info, deck.tempoFactor) : 0;
+    const reference = bpm > 0 ? Math.round(bpm * 10) / 10 : null;
+    const key = deck.loaded ? meta?.analysis?.key?.key ?? null : null;
     this.rememberKey(key);
+    const measured = deck.loaded ? meta?.analysis?.beat?.bpm : undefined;
+    if (measured) this.rememberBpm(Math.round(measured * 10) / 10);
     if (reference === this.referenceBpm && key === this.referenceKey) return false;
     this.referenceBpm = reference;
     this.referenceKey = key;
     return true;
+  }
+
+  /** A tempo measured from a console track's audio fills in the library entry when the catalog had none. */
+  private rememberBpm(bpm: number): void {
+    const id = this.player.track?.id;
+    const entry = id ? this.local.get(id) : undefined;
+    if (!entry || entry.bpm || this.bpms[entry.id] === bpm) return;
+    this.bpms[entry.id] = bpm;
+    this.local.set(entry.id, { ...entry, bpm: { min: bpm, max: bpm }, estimated: true });
+    try {
+      localStorage.setItem(BPM_CACHE, JSON.stringify(this.bpms));
+    } catch {
+      // Storage full or unavailable: the tempo is only remembered for this session.
+    }
+  }
+
+  private measuredBpm(id: string): { min: number; max: number } | undefined {
+    const bpm = this.bpms[id];
+    return bpm ? { min: bpm, max: bpm } : undefined;
   }
 
   /** Keys found when a track is played are kept, so local and imported files can be matched later too. */
@@ -394,6 +422,17 @@ export class LibraryController {
 }
 
 const KEY_CACHE = 'chiptune-dj.keys';
+const BPM_CACHE = 'chiptune-dj.bpms';
+
+function loadBpmCache(): Record<string, number> {
+  try {
+    const raw = JSON.parse(localStorage.getItem(BPM_CACHE) ?? '{}') as unknown;
+    if (!raw || typeof raw !== 'object') return {};
+    return Object.fromEntries(Object.entries(raw).filter(([, v]) => typeof v === 'number' && v >= 40 && v <= 300)) as Record<string, number>;
+  } catch {
+    return {};
+  }
+}
 
 function loadKeyCache(): Record<string, number> {
   try {

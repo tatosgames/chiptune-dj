@@ -42,7 +42,7 @@ const MEASURE_FROM = [0.35, 0.65];
 const H_POS = 0, H_ROW = 2, H_NUMROWS = 3, H_SPEED = 4, H_BPM = 5, H_LOOP = 8, H_FRAME = 12;
 
 interface PendingJump { order: number; row?: number; quantize: Quantize }
-interface PendingStart { syncTo: DeckId; quantize: Quantize; matchTempo?: boolean }
+interface PendingStart { syncTo: DeckId; quantize: Quantize; matchTempo?: boolean; grid?: { periodMs: number; phaseMs: number } }
 
 let soundBank: BasicSoundBank | null = null;
 
@@ -64,6 +64,8 @@ class Deck {
   lastRow = -1;
   lastLoopCount = 0;
   lastStateAt = -1;
+  /** Time-timeline decks: song position at the previous sub-chunk, for starts on a measured beat grid. */
+  lastGridMs = -1;
   /** Loudness of the loaded track: rendered ahead while the deck is idle, or metered while it plays. */
   meter: LoudnessMeter | null = null;
   /** Frames still to render ahead; 0 when measuring live or not at all. */
@@ -176,6 +178,7 @@ class DjMixerProcessor extends AudioWorkletProcessor {
           d.lastPos = -1;
           d.lastRow = -1;
           d.lastLoopCount = 0;
+          d.lastGridMs = -1;
           d.loadId = cmd.id;
           d.meter = cmd.measure ? new LoudnessMeter(sampleRate) : null;
           d.aheadFrames = 0;
@@ -207,9 +210,9 @@ class DjMixerProcessor extends AudioWorkletProcessor {
         if (engine instanceof ConsoleEngine && engine.ended) {
           engine.setPosition(0);
         }
-        if (cmd.syncTo !== undefined && cmd.quantize && cmd.quantize !== 'now' &&
-          this.decks[cmd.syncTo].playing && this.decks[cmd.syncTo].engine?.capabilities.grid) {
-          d.pendingStart = { syncTo: cmd.syncTo, quantize: cmd.quantize, matchTempo: cmd.matchTempo };
+        if (cmd.syncTo !== undefined && cmd.quantize && cmd.quantize !== 'now' && this.decks[cmd.syncTo].playing &&
+          (this.decks[cmd.syncTo].engine?.capabilities.grid || (cmd.grid && cmd.grid.periodMs > 0))) {
+          d.pendingStart = { syncTo: cmd.syncTo, quantize: cmd.quantize, matchTempo: cmd.matchTempo, grid: cmd.grid };
         } else {
           d.playing = true;
           d.pendingStart = null;
@@ -397,6 +400,27 @@ class DjMixerProcessor extends AudioWorkletProcessor {
     }
   }
 
+  /**
+   * Starts the deck waiting for this time-timeline deck when its song position crosses the next beat of the grid it
+   * was given (src/dj/audio-analysis.ts measured it), within one sub-chunk.
+   */
+  private startOnGrid(id: DeckId, time: number) {
+    const d = this.decks[id];
+    const now = d.engine!.info().timeMs;
+    const before = d.lastGridMs;
+    d.lastGridMs = now;
+    const otherId: DeckId = id === 0 ? 1 : 0;
+    const other = this.decks[otherId];
+    const ps = other.pendingStart;
+    if (!ps?.grid || ps.syncTo !== id || before < 0 || now <= before || now - before > 1000) return;
+    const { periodMs, phaseMs } = ps.grid;
+    const next = phaseMs + Math.ceil((before - phaseMs) / periodMs) * periodMs;
+    if (next <= before || next > now) return;
+    other.pendingStart = null;
+    other.playing = true;
+    this.emit({ type: 'started', deck: otherId, contextTime: time, tempoFactor: other.tempoFactor });
+  }
+
   private emitRow(id: DeckId, time: number, newRow: boolean, notes: number[]) {
     const d = this.decks[id];
     const h = d.engine!.head();
@@ -446,6 +470,7 @@ class DjMixerProcessor extends AudioWorkletProcessor {
             out[0].set(left, offset);
             out[1].set(right, offset);
           }
+          if (!d.engine!.capabilities.grid) this.startOnGrid(id, time + n / sampleRate);
           d.beats?.add(left, right, n);
           if (d.meter) {
             // Live measurement (a track that started without one): report once, after enough playback.

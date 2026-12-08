@@ -69,6 +69,8 @@ export interface TrackAnalysis {
   key?: KeyResult;
   /** What each channel plays (src/dj/roles.ts), null where the file does not say clearly. */
   roles?: (ChannelRole | null)[];
+  /** Beat grid measured from the audio (src/dj/audio-analysis.ts), for tracks without rows: BPM and beat positions. */
+  beat?: import('./audio-analysis').BeatGrid;
 }
 
 /** Read access to a tracker module (see XmpEngine.patternSource). */

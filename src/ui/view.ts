@@ -1,7 +1,7 @@
 import { capabilitiesOf, onGrid } from '../audio/deck-engine';
 import type { Mixer } from '../audio/mixer';
 import type { Player, Track } from '../dj/player';
-import { perceivedBpm } from '../dj/tempo';
+import { deckBpm } from '../dj/tempo';
 import { Visualizer } from './visualizer';
 import { icon, type IconName } from './icons';
 import { onError } from '../error-center';
@@ -351,7 +351,7 @@ export class View {
 
     const track = p.track;
     this.title.textContent = meta?.title || track?.name || '';
-    const liveBpm = meta && info ? perceivedBpm(info.bpm, info.speed, s.tempoFactor) : 0;
+    const liveBpm = deckBpm(meta, info, s.tempoFactor);
     const tempo = Number.isFinite(liveBpm) && liveBpm > 0 ? bpmLabel(liveBpm) : '';
     const trackMeta = meta ? [meta.format, tempo].filter(Boolean).join(' · ') : '';
     if (this.trackMeta.textContent !== trackMeta) this.trackMeta.textContent = trackMeta;

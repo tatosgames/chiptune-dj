@@ -298,6 +298,59 @@ describe('Player with Auto DJ', () => {
     expect(mixer.fades[0].seconds).toBe(3);
   });
 
+  it('beat-matches two console tracks from their audio analysis and mixes at the measured outro', async () => {
+    const mixer = new FakeMixer();
+    const player = new Player(mixer);
+    player.setPlaylist(tracks);
+    player.setAutoDj(true);
+    await player.playIndex(0);
+    await flush();
+    const consoleMeta = (bpm: number): ModuleMeta => {
+      const periodMs = 60000 / bpm;
+      const steps = Array.from({ length: 12 }, (_, i) => ({
+        order: i, pattern: i, startRow: 0, endRow: 10, startMs: i * 10000, durationMs: 10000, notes: 0, activeChannels: 0,
+        energy: 0.5, firstSoundRow: 0, lastSoundRow: 9, rowMs: 1000,
+      }));
+      return {
+        ...META, format: 'SPC', durationMs: 120_000, capabilities: { ...GRID_CAPABILITIES, grid: false },
+        analysis: {
+          steps, loopsTo: -1, durationMs: 120_000, firstSoundMs: 500, lastSoundMs: 118_000,
+          intro: { start: { step: 0, row: 0.5, ms: 500 }, endMs: 15_000 },
+          outro: { start: { step: 10, row: 0, ms: 100_000 }, endMs: 118_000 },
+          introEnergy: 0.3, outroEnergy: 0.3,
+          beat: { bpm, periodMs, firstMs: 500, downbeatMs: 500, confidence: 0.8 },
+        },
+      };
+    };
+    mixer.meta[0] = consoleMeta(132);
+    mixer.meta[1] = consoleMeta(128);
+    const bar = (60000 / 132) * 4;
+    // Before the bar that leads into the outro: nothing happens.
+    mixer.emit({ type: 'state', deck: 0, state: { ...mixer.state[0], info: info({ bpm: 0, timeMs: 100_000 - bar - 50 }) } });
+    expect(player.mix).toBeNull();
+    mixer.emit({ type: 'state', deck: 0, state: { ...mixer.state[0], info: info({ bpm: 0, timeMs: 100_000 - bar + 10 }) } });
+    expect(player.mix?.match.matched).toBe(true);
+    expect(player.mix?.match.factor).toBeCloseTo(128 / 132, 4);
+    expect(mixer.sent).toContainEqual({ type: 'jump', deck: 1, order: 0, row: 0.5, quantize: 'now' });
+    expect(mixer.last('play')).toMatchObject({ deck: 1, syncTo: 0, quantize: 'beat', grid: { periodMs: bar, phaseMs: 500 } });
+    mixer.emit({ type: 'started', deck: 1, contextTime: mixer.ctx.currentTime });
+    // The crossfade lasts B's intro (14.5 s of song at B's sped-up tempo), shorter than A's 18 s outro.
+    expect(mixer.fades[0].seconds).toBeCloseTo(14.5 * (128 / 132), 2);
+  });
+
+  it('only crossfades into a console track that cannot change speed', async () => {
+    const mixer = new FakeMixer();
+    const player = new Player(mixer);
+    player.setPlaylist(tracks);
+    player.setAutoDj(true);
+    await player.playIndex(0);
+    await flush();
+    mixer.meta[1] = { ...META, format: 'MINIUSF', capabilities: { ...GRID_CAPABILITIES, grid: false, tempo: false } };
+    player.startMix('pattern');
+    expect(player.mix?.match).toEqual({ factor: 1, matched: false, ratio: 1 });
+    expect(player.mix?.kind).toBe('fade');
+  });
+
   it('preloads the next track on the idle deck and mixes at the exit pattern with tempo match', async () => {
     const m = new FakeMixer();
     m.bpmByLoad = [125, 131, 125];

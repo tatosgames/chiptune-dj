@@ -24,7 +24,14 @@ export type MixerCommand =
   /** SoundFont (SF2/SF3/DLS) used by every MIDI deck loaded afterwards. */
   | { type: 'soundfont'; deck: DeckId; data: ArrayBuffer }
   /** Starts the deck. With `syncTo`, it starts exactly when that deck crosses the next `quantize` boundary. */
-  | { type: 'play'; deck: DeckId; syncTo?: DeckId; quantize?: Quantize; matchTempo?: boolean }
+  | {
+    type: 'play'; deck: DeckId; syncTo?: DeckId; quantize?: Quantize; matchTempo?: boolean;
+    /**
+     * For a `syncTo` deck without rows (console): its beat grid in song time. The deck starts when that deck's
+     * position crosses `phaseMs + k * periodMs`.
+     */
+    grid?: { periodMs: number; phaseMs: number };
+  }
   | { type: 'pause'; deck: DeckId }
   | { type: 'muteMask'; deck: DeckId; muted: boolean[] }
   | { type: 'jump'; deck: DeckId; order: number; row?: number; quantize: Quantize }
