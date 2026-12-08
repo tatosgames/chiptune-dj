@@ -52,6 +52,7 @@ export interface ArchiveFilters {
 }
 
 const PAGE_SIZE = 48;
+const PLATFORM_SOURCES = new Set(['VGM Rips', 'vgmusic.com MIDI']);
 type ArchiveEntry = ArchiveDirectory | ArchiveFile;
 
 interface ArchiveMatches {
@@ -75,7 +76,7 @@ export class LibraryArchive {
     const current = Math.max(0, Math.min(page, pages - 1));
     const entries = await this.readFolderEntries(folder, manifest, signal, current);
     if (id === 0 && entries.some((entry) => entry.type === 'directory' &&
-      (entry.name === 'VGM Rips' || archivePlatform(entry, false) !== entry.name))) {
+      (PLATFORM_SOURCES.has(entry.name) || archivePlatform(entry, false) !== entry.name))) {
       return this.browseRoot(folder, online, manifest, signal);
     }
     return this.browsePage(folder.path, entries, current, pages, online, manifest);
@@ -122,26 +123,26 @@ export class LibraryArchive {
   private async browseRoot(folder: Folder, online: boolean, manifest: ArchiveManifest, signal: AbortSignal): Promise<ArchivePage> {
     const entries = await this.readFolderEntries(folder, manifest, signal);
     const directories = entries.filter((entry): entry is ArchiveDirectory => entry.type === 'directory');
-    const vgm = directories.find(({ name }) => name === 'VGM Rips');
-    const vgmEntries = vgm ? await this.readFolderEntries(await this.readFolder(vgm.id, manifest, signal), manifest, signal) : [];
+    const sources = directories.filter(({ name }) => PLATFORM_SOURCES.has(name));
+    const sourceEntries = (await Promise.all(sources.map(async ({ id }) =>
+      this.readFolderEntries(await this.readFolder(id, manifest, signal), manifest, signal)))).flat();
     const platforms = new Map<string, ArchiveDirectory[]>();
-    const addPlatform = (directory: ArchiveDirectory, fromVgm: boolean) => {
-      const name = archivePlatform(directory, fromVgm);
+    const addPlatform = (directory: ArchiveDirectory, nested: boolean) => {
+      const name = archivePlatform(directory, nested);
       const sources = platforms.get(name) ?? [];
       sources.push(directory);
       platforms.set(name, sources);
     };
     for (const directory of directories) {
-      if (directory !== vgm) addPlatform(directory, false);
+      if (!PLATFORM_SOURCES.has(directory.name)) addPlatform(directory, false);
     }
-    for (const entry of vgmEntries) {
+    for (const entry of sourceEntries) {
       if (entry.type === 'directory') addPlatform(entry, true);
     }
     const merged = [...platforms].map(([name, sources]) => this.mergeDirectory(name, sources))
       .sort((a, b) => a.name.localeCompare(b.name, 'en'));
-    // Keep an entry point if an updated source lists unsorted files directly under VGM Rips.
-    if (vgm && vgmEntries.some((entry) => entry.type === 'file')) merged.push({ ...vgm, name: 'Unsorted VGM' });
-    return this.browsePage('', [...merged, ...entries.filter((entry) => entry.type === 'file')], 0, 1, online, manifest);
+    const tracks = [...entries, ...sourceEntries].filter((entry) => entry.type === 'file');
+    return this.browsePage('', [...merged, ...tracks], 0, 1, online, manifest);
   }
 
   private mergeDirectory(name: string, sources: ArchiveDirectory[]): ArchiveDirectory {

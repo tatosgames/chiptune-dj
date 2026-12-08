@@ -8,13 +8,17 @@ const ROOT_ALIASES = new Map([
   ['Sharp X68000 MDX', 'Sharp X68000'],
 ]);
 
-const VGM_ALIASES = new Map([
+const PLATFORM_ALIASES = new Map([
+  ['- Medleys -', 'VGMusic Medleys'],
+  ['- Piano Arrangements -', 'VGMusic Piano Arrangements'],
+  ['NEC TurboGrafx-16', 'NEC TurboGrafx 16'],
   ['Nintendo GameBoy', 'Nintendo Game Boy'],
+  ['Nintendo Gameboy', 'Nintendo Game Boy'],
+  ['Nintendo Gameboy Advance', 'Nintendo Game Boy Advance'],
 ]);
 
-// Keep names from VGM Rips unless they are alternate spellings of an existing platform.
-export function archivePlatform(folder: ArchiveDirectory, vgm: boolean): string {
-  return (vgm ? VGM_ALIASES : ROOT_ALIASES).get(folder.name) ?? folder.name;
+export function archivePlatform(folder: ArchiveDirectory, nested: boolean): string {
+  return (nested ? PLATFORM_ALIASES : ROOT_ALIASES).get(folder.name) ?? folder.name;
 }
 
 export function archiveGameKey(name: string): string {

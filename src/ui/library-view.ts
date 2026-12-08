@@ -67,17 +67,21 @@ interface ArchiveGroupAppearance {
 }
 
 const ARCHIVE_GROUPS = [
-  ['Nintendo', ['Famicompo', 'Famitracker Forum Archive (NSF)', 'Nintendo NES', 'Nintendo 64', 'Nintendo Game Boy',
-    'Nintendo Game Boy Advance', 'Nintendo SNES', 'Nintendo Virtual Boy'], { icon: 'folderNintendo', color: '#ff808d' }],
-  ['Sega', ['Sega Game Gear', 'Sega Genesis', 'Sega Master System', 'Sega Pico', 'Sega SG-1000'],
+  ['Nintendo', ['Famicompo', 'Famitracker Forum Archive (NSF)', 'Nintendo 3DS', 'Nintendo 64', 'Nintendo DS',
+    'Nintendo Game Boy', 'Nintendo Game Boy Advance', 'Nintendo GameCube', 'Nintendo NES', 'Nintendo SNES',
+    'Nintendo Switch', 'Nintendo Virtual Boy', 'Nintendo Wii', 'Nintendo Wii U'], { icon: 'folderNintendo', color: '#ff808d' }],
+  ['Sega', ['Sega 32X', 'Sega CD', 'Sega Dreamcast', 'Sega Game Gear', 'Sega Genesis', 'Sega Master System',
+    'Sega Pico', 'Sega Saturn', 'Sega SG-1000'],
     { icon: 'folderSega', color: '#79b5ff' }],
-  ['Home Computers', ['Amstrad CPC', 'Apple II', 'Apple IIgs', 'Atari 8-bit', 'Atari ST', 'Fujitsu FM Towns',
-    'High Voltage SID Collection', 'MSX', 'NEC PC-88', 'NEC PC-98', 'PC DOS', 'Project AY', 'Sharp X1',
-    'Sharp X68000', 'Sinclair ZX Spectrum'],
+  ['Home Computers', ['Amstrad CPC', 'Apple II', 'Apple IIgs', 'Apple Macintosh', 'Atari 8-bit', 'Atari ST',
+    'Commodore 64-128', 'Commodore Amiga', 'Fujitsu FM Towns', 'High Voltage SID Collection', 'MSX',
+    'NEC PC-88', 'NEC PC-98', 'PC DOS', 'PC DOS & Windows', 'Project AY', 'Sharp X1', 'Sharp X68000',
+    'Sinclair ZX Spectrum', 'Tomy Tutor'],
     { icon: 'folderComputer', color: '#74ddb0' }],
   ['MIDI', ['Classical MIDI', 'Contemporary', 'Demo MIDI', 'Game MIDI', 'Jazz MIDI', 'MIDI', 'MIDI Datasets',
     'OnlyMIDIs', 'Piano E-Competition MIDI', 'Roland SMF MIDI Disks', 'Sound Canvas MIDI Collection',
-    'Theme MIDI', 'Tune 1000 SMF MIDI Disks', 'vgmusic.com MIDI'], { icon: 'folderMidi', color: '#d2a7ff' }],
+    'Theme MIDI', 'Tune 1000 SMF MIDI Disks', 'VGMusic Medleys', 'VGMusic Piano Arrangements'],
+    { icon: 'folderMidi', color: '#d2a7ff' }],
   ['Trackers & Demoscene', ['Battle of the Bits', 'Farbrausch V2', 'Modland', 'The Module Collection',
     'Ultimate Mod Collection', 'keygenmusic.org', 'modarchive.org'], { icon: 'folderTracker', color: '#ffd076' }],
   ['Mixed Archives', [], { icon: 'folderMixed', color: '#68d7e8' }],
@@ -96,6 +100,10 @@ function hiddenArchiveCollections(): Set<string> {
       const names = new Set(saved.filter((name): name is string => typeof name === 'string'));
       if (names.delete('Nintendo')) names.add('Nintendo NES');
       if (names.delete('Sharp X68000 MDX')) names.add('Sharp X68000');
+      if (names.delete('vgmusic.com MIDI')) {
+        names.add('VGMusic Medleys');
+        names.add('VGMusic Piano Arrangements');
+      }
       return names;
     }
   } catch {
