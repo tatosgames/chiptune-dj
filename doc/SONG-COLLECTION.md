@@ -16,6 +16,8 @@ A complete scan makes one request per directory and can take hours. The default 
 
 The archive also indexes file names, paths, formats and source eligibility. Searches accept a partial final word and group matching paths by song ID. The Library requests the relevant index files and track metadata on demand. **Playable** selects formats and source URLs eligible for the audio API. The Worker still validates the audio when requested.
 
+The published catalog derives track names and formats from their paths. It stores a marker for source URLs that can be reconstructed byte for byte and keeps exceptional URLs in full. The app can read the previous archive format during the rollout.
+
 ## Musicdisks
 
 The `musicdisks` list describes each release. Track records reference it by ID and one-based soundtrack position. Entries with `status: "linked"` include the original module URLs, source page and credits. The Library lists these entries and opens the source page to obtain the module. [Chipdisk 4 - The Essentials](https://demozoo.org/productions/182071/)

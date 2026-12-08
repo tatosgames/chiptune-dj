@@ -1,6 +1,6 @@
 import { AppError } from '../errors';
 import { chiptunePage, type CollectionTrack } from './collection';
-import { archiveBucket, archivePlayableSource, archiveWords } from './archive-index.mjs';
+import { archiveBucket, archiveFileName, archivePlayableSource, archiveSourceUrl, archiveWords } from './archive-index.mjs';
 
 interface ArchiveManifest {
   schemaVersion: number;
@@ -26,10 +26,10 @@ export interface ArchiveDirectory {
 interface ArchiveFile {
   type: 'file';
   id: string;
-  name: string;
   path: string;
-  ext: string;
-  sourceUrl: string | null;
+  name?: string;
+  ext?: string;
+  sourceUrl: string | null | 1;
 }
 
 export interface ArchivePage {
@@ -210,7 +210,7 @@ export class LibraryArchive {
   private async loadManifest(signal: AbortSignal): Promise<ArchiveManifest> {
     if (this.manifest) return this.manifest;
     const manifest = await this.read<ArchiveManifest>('manifest.json', signal);
-    if (manifest.schemaVersion !== 1 || !/^[a-z0-9-]+$/i.test(manifest.snapshot) || manifest.chunkSize !== 256) {
+    if (![1, 2].includes(manifest.schemaVersion) || !/^[a-z0-9-]+$/i.test(manifest.snapshot) || manifest.chunkSize !== 256) {
       throw new AppError('CORRUPT_FILE', 'The Chiptune.app catalog version is unsupported');
     }
     return this.manifest = manifest;
@@ -232,11 +232,13 @@ export class LibraryArchive {
 }
 
 function toTrack(entry: ArchiveFile, online: boolean): CollectionTrack {
-  const ext = entry.ext.toUpperCase();
+  const file = archiveFileName(entry.path);
+  const ext = (entry.ext ?? file.ext).toUpperCase();
+  const sourceUrl = entry.sourceUrl === 1 ? archiveSourceUrl(entry.path) : entry.sourceUrl;
   return {
-    id: `chiptune:${entry.id}`, name: entry.name, ext, description: entry.path,
+    id: `chiptune:${entry.id}`, name: entry.name ?? file.name, ext, description: entry.path,
     source: 'online', page: chiptunePage(entry.id),
-    playable: online && !!archivePlayableSource(entry.sourceUrl, ext),
+    playable: online && !!archivePlayableSource(sourceUrl, ext),
   };
 }
 

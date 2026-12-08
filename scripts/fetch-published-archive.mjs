@@ -51,18 +51,20 @@ async function get(url, { optional = false, absent = false } = {}) {
   }
 }
 
-/** Downloads `${prefix}-0.json`, `-1`, ... until the first missing chunk, PARALLEL at a time. */
-async function downloadSeries(base, out, prefix, save) {
+/** Older manifests require probing for the last chunk. New snapshots declare their exact length. */
+async function downloadSeries(base, out, prefix, save, length) {
   let count = 0;
-  for (let start = 0; ; start += PARALLEL) {
-    const ids = Array.from({ length: PARALLEL }, (_, i) => start + i);
-    const bodies = await Promise.all(ids.map((id) => get(`${base}${prefix}-${id}.json`, { optional: true })));
+  const legacy = length === undefined;
+  for (let start = 0; legacy || start < length; start += PARALLEL) {
+    const ids = Array.from({ length: legacy ? PARALLEL : Math.min(PARALLEL, length - start) }, (_, i) => start + i);
+    const bodies = await Promise.all(ids.map((id) => get(`${base}${prefix}-${id}.json`, { optional: legacy, absent: legacy })));
     for (let i = 0; i < ids.length; i++) {
       if (!bodies[i]) return count;
       await save(join(out, `${prefix}-${ids[i]}.json`), bodies[i]);
       count++;
     }
   }
+  return count;
 }
 
 export async function fetchPublishedArchive(site, dist) {
@@ -70,7 +72,11 @@ export async function fetchPublishedArchive(site, dist) {
   const manifestBody = await get(`${root}manifest.json`, { optional: true, absent: true });
   if (!manifestBody) return { snapshot: null };
   const manifest = JSON.parse(manifestBody.toString('utf8'));
-  if (manifest.schemaVersion !== 1 || !/^[0-9a-f]{24}$/.test(manifest.snapshot)) throw new Error('Unexpected archive manifest');
+  if (![1, 2].includes(manifest.schemaVersion) || !/^[0-9a-f]{24}$/.test(manifest.snapshot)) throw new Error('Unexpected archive manifest');
+  const chunks = manifest.schemaVersion === 2 ? manifest.chunks : undefined;
+  if (manifest.schemaVersion === 2 && ![chunks?.entries, chunks?.folders].every((n) => Number.isSafeInteger(n) && n > 0)) {
+    throw new Error('Unexpected archive chunk counts');
+  }
   const out = join(dist, 'catalog', 'chiptune-app', manifest.snapshot);
   const base = `${root}${manifest.snapshot}/`;
   let bytes = 0;
@@ -79,8 +85,8 @@ export async function fetchPublishedArchive(site, dist) {
     await writeFile(file, body);
     bytes += body.length;
   };
-  const entries = await downloadSeries(base, out, 'entries', save);
-  const folders = await downloadSeries(base, out, 'folders', save);
+  const entries = await downloadSeries(base, out, 'entries', save, chunks?.entries);
+  const folders = await downloadSeries(base, out, 'folders', save, chunks?.folders);
   const buckets = manifest.search?.buckets ?? [];
   for (let i = 0; i < buckets.length; i += PARALLEL) {
     const ids = buckets.slice(i, i + PARALLEL);

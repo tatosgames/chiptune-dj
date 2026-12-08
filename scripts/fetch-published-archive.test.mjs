@@ -52,6 +52,20 @@ test('copies the whole published archive, byte for byte', async () => {
   }
 });
 
+test('copies compact archives and rejects a missing chunk declared by the manifest', async (t) => {
+  const files = archive(2);
+  const manifestPath = '/catalog/chiptune-app/manifest.json';
+  files[manifestPath] = JSON.stringify({ ...JSON.parse(files[manifestPath]), schemaVersion: 2,
+    chunks: { entries: 2, folders: 2 } });
+  const live = await site(files, { worker: true });
+  const dist = await mkdtemp(join(tmpdir(), 'archive-'));
+  t.after(() => live.close());
+  t.after(() => rm(dist, { recursive: true, force: true }));
+  assert.equal((await fetchPublishedArchive(live.url, dist)).entries, 2);
+  delete files[`/catalog/chiptune-app/${SNAPSHOT}/entries-1.json`];
+  await assert.rejects(fetchPublishedArchive(live.url, dist), /entries-1\.json: HTTP 403/);
+});
+
 test('refuses an incomplete archive so the live site is left as it is', async () => {
   const files = archive(10, 40 * 256); // the manifest counts more tracks than the entries hold
   const s = await site(files);

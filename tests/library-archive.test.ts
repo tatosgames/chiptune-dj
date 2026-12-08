@@ -23,6 +23,27 @@ function setup(assets: Record<string, unknown>) {
 afterEach(() => vi.unstubAllGlobals());
 
 describe('published library archive', () => {
+  it('derives compact titles, formats and canonical sources from paths', async () => {
+    const makeEntry = (path: string, sourceUrl: 1 | string | null) => ({ type: 'file', id: path, path, sourceUrl });
+    const { archive, signal } = setup({
+      'manifest.json': { ...manifest, schemaVersion: 2 },
+      'folders-0.json': [{ path: '', start: 0, count: 4 }],
+      'entries-0.json': [
+        makeEntry('Été/Theme #1?.XM', 1),
+        makeEntry('Été/Alternate.XM', 'https://gifx.co/music/custom.xm'),
+        makeEntry('Été/.hidden', null),
+        makeEntry('Été/Broken.XM', 'https://gifx.co/music/a%2Fb.xm'),
+      ],
+    });
+    const result = await archive.browse(0, 0, true, signal);
+    expect(result.tracks).toMatchObject([
+      { name: 'Theme #1?', ext: 'XM', playable: true },
+      { name: 'Alternate', ext: 'XM', playable: true },
+      { name: '.hidden', ext: '', playable: false },
+      { name: 'Broken', ext: 'XM', playable: false },
+    ]);
+  });
+
   it('matches an unfinished last word, prioritizes titles and groups matching aliases before paging', async () => {
     const indexes: Record<string, Record<string, number[] | string>> = {};
     for (const [key, postings] of Object.entries({

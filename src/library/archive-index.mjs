@@ -1,5 +1,17 @@
 import { ONLINE_AUDIO_EXTENSIONS } from './online-formats.ts';
 
+export function archiveFileName(path) {
+  const filename = path.slice(path.lastIndexOf('/') + 1);
+  const dot = filename.lastIndexOf('.');
+  return dot > 0 && filename !== '..'
+    ? { name: filename.slice(0, dot), ext: filename.slice(dot + 1).toLowerCase() }
+    : { name: filename, ext: '' };
+}
+
+export function archiveSourceUrl(path) {
+  return `https://gifx.co/music/${path.split('/').map(encodeURIComponent).join('/')}`;
+}
+
 export function archiveTerms(text) {
   return [...new Set(archiveWords(text))];
 }

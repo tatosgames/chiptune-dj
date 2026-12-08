@@ -1,12 +1,13 @@
 import { createHash } from 'node:crypto';
 import { mkdir, mkdtemp, open, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
-import { extname, join, resolve } from 'node:path';
+import { join, resolve } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { parseArgs } from 'node:util';
-import { archiveBucket, archivePlayableSource, archivePrefixes, archiveTerms } from '../src/library/archive-index.mjs';
+import { archiveBucket, archiveFileName, archivePlayableSource, archivePrefixes, archiveSourceUrl, archiveTerms } from '../src/library/archive-index.mjs';
 
 const CHUNK_SIZE = 256;
 const SCHEMA_VERSION = 1;
+const ARCHIVE_VERSION = 2;
 const DEFAULT_INPUT = 'work/chiptune-app-catalog';
 const DEFAULT_OUTPUT = 'dist/catalog/chiptune-app';
 
@@ -109,7 +110,7 @@ async function writeChunks(db, proof, staging) {
     SELECT * FROM tracks WHERE path >= ? AND path < ? AND instr(substr(path, ?), '/') = 0 ORDER BY path
   `);
   const digest = createHash('sha256');
-  digest.update(JSON.stringify([SCHEMA_VERSION, CHUNK_SIZE, proof.verifiedAt]));
+  digest.update(JSON.stringify([ARCHIVE_VERSION, CHUNK_SIZE, proof.verifiedAt]));
   async function writeChunk(kind, index, entries) {
     const name = `${kind}-${index}.json`;
     const json = JSON.stringify(entries);
@@ -150,9 +151,7 @@ async function writeChunks(db, proof, staging) {
       [...folder.path].length + 2) : rootFiles.iterate();
     for (const row of files) {
       const filename = row.path.slice(row.path.lastIndexOf('/') + 1);
-      const extension = extname(filename);
-      const name = filename.slice(0, filename.length - extension.length);
-      const ext = extension.slice(1).toLowerCase();
+      const { name, ext } = archiveFileName(row.path);
       if (ext) {
         formats.add(ext);
         index(`f:${ext}`);
@@ -171,8 +170,8 @@ async function writeChunks(db, proof, staging) {
       else aliasPairs.push(entryIndex, firstPosition);
       entries.push({
         type: 'file', id: row.song_id, path: row.path,
-        name, ext,
-        size: row.size, mtime: row.mtime, position: row.position, sourceUrl: row.source_url,
+        size: row.size, mtime: row.mtime, position: row.position,
+        sourceUrl: row.source_url === archiveSourceUrl(row.path) ? 1 : row.source_url,
       });
       entryIndex++;
       if (entries.length === CHUNK_SIZE) await flushEntries();
@@ -203,7 +202,8 @@ async function writeChunks(db, proof, staging) {
   for (const id of buckets) await writeChunk('search', id, shards.get(id));
   if (aliasPairs.length) await writeChunk('aliases', 0, aliasPairs);
   const search = { formats: [...formats].sort(), buckets, ranked: true, aliases: !!aliasPairs.length };
-  return { snapshot: digest.digest('hex').slice(0, 24), search };
+  const chunks = { entries: Math.ceil(entryIndex / CHUNK_SIZE), folders: Math.ceil(folders.length / CHUNK_SIZE) };
+  return { snapshot: digest.digest('hex').slice(0, 24), search, chunks };
 }
 
 export async function exportArchive(input, output) {
@@ -214,7 +214,7 @@ export async function exportArchive(input, output) {
     db.exec('PRAGMA busy_timeout = 5000; BEGIN;');
     await mkdir(output, { recursive: true });
     staging = await mkdtemp(join(output, '.archive-'));
-    const { snapshot, search } = await writeChunks(db, proof, staging);
+    const { snapshot, search, chunks } = await writeChunks(db, proof, staging);
     const destination = join(output, snapshot);
     try {
       await rename(staging, destination);
@@ -222,7 +222,7 @@ export async function exportArchive(input, output) {
       // A repeated export of the same content reuses the already committed snapshot.
       if (!(await stat(destination).catch(() => undefined))?.isDirectory()) throw error;
     }
-    const manifest = { schemaVersion: SCHEMA_VERSION, snapshot, counts: proof.counts, chunkSize: CHUNK_SIZE, search };
+    const manifest = { schemaVersion: ARCHIVE_VERSION, snapshot, counts: proof.counts, chunkSize: CHUNK_SIZE, chunks, search };
     const manifestStaging = await mkdtemp(join(output, '.manifest-'));
     try {
       const temporary = join(manifestStaging, 'manifest.json');

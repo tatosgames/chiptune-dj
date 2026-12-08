@@ -49,7 +49,8 @@ test('exports contiguous folder spans, multiple chunks, all aliases and original
   const manifest = await exportArchive(input, output);
   const { search, ...manifestInfo } = manifest;
   assert.deepEqual(manifestInfo, {
-    schemaVersion: 1, snapshot: manifest.snapshot, chunkSize: 256, counts: { tracks: 272, uniqueSongIds: 271 },
+    schemaVersion: 2, snapshot: manifest.snapshot, chunkSize: 256, counts: { tracks: 272, uniqueSongIds: 271 },
+    chunks: { entries: 3, folders: 2 },
   });
   assert.deepEqual(search.formats, ['vgz', 'xm']);
   assert.match(manifest.snapshot, /^[a-f0-9]{24}$/);
@@ -64,9 +65,9 @@ test('exports contiguous folder spans, multiple chunks, all aliases and original
   const { start, count } = folders[entries[0].id];
   assert.equal(count, 271);
   assert.deepEqual(entries[start], { type: 'directory', id: 2, name: 'sub', count: 1 });
-  assert.equal(entries[start + count - 1].name, '269');
+  assert.equal(entries[start + count - 1].path, `${a}/269.VGZ`);
   assert.deepEqual(entries[start + 1], {
-    type: 'file', id: 'id-0', path: `${a}/000.VGZ`, name: '000', ext: 'vgz',
+    type: 'file', id: 'id-0', path: `${a}/000.VGZ`,
     size: 12, mtime: 1700000000, position: 4, sourceUrl: 'https://example.test/a.vgz',
   });
   assert.deepEqual(entries.filter((entry) => entry.type === 'file').map(({ path }) => path).sort(),
