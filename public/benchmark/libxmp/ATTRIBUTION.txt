@@ -1,0 +1,43 @@
+Audible libxmp 4.7.4 regression fixtures
+https://github.com/libxmp/libxmp/tree/libxmp-4.7.4/test-dev/data
+
+Original upstream paths:
+test-dev/data/TEMPO.MTM
+test-dev/data/st22_tempo.stm
+test-dev/data/f/play_669_low_freq.669
+test-dev/data/far_effect1.far
+test-dev/data/med_hold_ff1_om300.med
+test-dev/data/med_retrig_500.mmd1
+test-dev/data/extsample.mmd2
+test-dev/data/instruments.mmd3
+test-dev/data/ult_effectF.ult
+test-dev/data/pattern_loop_ptm.ptm
+test-dev/data/PERIOD.MDL
+test-dev/data/dbm_smpl_setpan.dbm
+test-dev/data/format_dsmi_pan.amf
+test-dev/data/small.gdm
+test-dev/data/imf_smpl_setpan.imf
+test-dev/data/rtm_misc.rtm
+test-dev/data/fnk_smpl_setpan.fnk
+test-dev/data/liq_smpl_setpan.liq
+
+Extended Module Player
+Copyright (C) 1996-2026 Claudio Matsuoka and Hipolito Carraro Jr
+
+Permission is hereby granted, free of charge, to any person obtaining a
+copy of this software and associated documentation files (the "Software"),
+to deal in the Software without restriction, including without limitation
+the rights to use, copy, modify, merge, publish, distribute, sublicense,
+and/or sell copies of the Software, and to permit persons to whom the
+Software is furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in
+all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN
+THE SOFTWARE.

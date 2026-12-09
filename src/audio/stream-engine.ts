@@ -37,8 +37,7 @@ export class StreamEngine implements DeckEngine {
   /** Something of the current epoch was played. */
   private consumed = false;
   private failure: string | null = null;
-  private module: WebAssembly.Module | null = null;
-  private format = '';
+  private loadId: number | null = null;
   private readonly headData = new Int32Array(HEAD_INTS);
   private channels: ChannelState[] = [];
   private readonly left = new Float32Array(BLOCK);
@@ -53,10 +52,8 @@ export class StreamEngine implements DeckEngine {
     };
   }
 
-  /** The track the next adopt() brings: its decoder, format and what the open reported. */
-  prepare(module: WebAssembly.Module, format: string, meta: ModuleMeta): void {
-    this.module = module;
-    this.format = format;
+  /** Initializes the display from the track's metadata while the worker fills its ring. */
+  prepare(meta: ModuleMeta): void {
     this.capabilities = meta.capabilities ?? this.capabilities;
     this.channels = Array.from({ length: meta.channels }, () => ({ volume: 0, note: -1, instrument: 0, eventNote: 0, eventIns: 0 }));
     this.headData.fill(0);
@@ -67,6 +64,7 @@ export class StreamEngine implements DeckEngine {
 
   /** Plays load `id`, which the mixer had the deck's worker open. Done when stepAdoption says so. */
   begin(id: number): void {
+    this.loadId = id;
     this.send({ type: 'start', epoch: this.next(), id });
     this.pending = true;
   }
@@ -76,8 +74,8 @@ export class StreamEngine implements DeckEngine {
   }
 
   adopt(image: EngineImage, keep = false): void {
-    if (!this.module) throw new AppError('ENGINE_INIT_FAILED', 'No decoder for the streamed deck');
-    this.send({ type: 'adopt', epoch: this.next(), image, module: this.module, format: this.format, keep }, [image.memory]);
+    if (this.loadId === null) throw new AppError('ENGINE_INIT_FAILED', 'No decoder for the streamed deck');
+    this.send({ type: 'adopt', epoch: this.next(), id: this.loadId, image, keep }, [image.memory]);
     this.pending = true;
   }
 
@@ -107,16 +105,17 @@ export class StreamEngine implements DeckEngine {
     let done = 0;
     if (!this.ended && !this.pending) {
       const { control, meta, audio, blocks } = this.ring;
+      const start = Atomics.load(control, C_READ);
+      let read = start;
       let shown = -1;
       while (done < frames) {
-        const available = filled(control);
+        const available = (Atomics.load(control, C_WRITE) - read) | 0;
         if (available <= 0) break;
-        const read = Atomics.load(control, C_READ);
         const slot = slotOf(read, blocks);
         const offset = (read >>> 0) % BLOCK;
         const m = slot * META_INTS;
         if (meta[m + M_EPOCH] < this.epoch) {
-          Atomics.store(control, C_READ, (read + BLOCK - offset) | 0);
+          read = (read + BLOCK - offset) | 0;
           continue;
         }
         const take = Math.min(frames - done, BLOCK - offset, available);
@@ -127,19 +126,21 @@ export class StreamEngine implements DeckEngine {
           right[done + i] = audio[base + BLOCK + i];
         }
         done += take;
-        Atomics.store(control, C_READ, (read + take) | 0);
+        read = (read + take) | 0;
         shown = slot;
-        if (!this.consumed) {
-          this.consumed = true;
-          // Lets the worker drop the epoch's starting point (one message per epoch).
-          if (Atomics.load(control, C_RESTARTABLE) === this.epoch) this.send({ type: 'heard', epoch: this.epoch });
-        }
-        if (meta[m + M_ENDED]) {
+        if (offset + take === BLOCK && meta[m + M_ENDED]) {
           this.ended = true;
           break;
         }
       }
+      // Copy the last played block's metadata while the reader still owns the slot.
       if (shown >= 0) this.show(shown);
+      if (read !== start) Atomics.store(control, C_READ, read);
+      if (done > 0 && !this.consumed) {
+        this.consumed = true;
+        // Lets the worker drop the epoch's starting point (one message per epoch).
+        if (Atomics.load(control, C_RESTARTABLE) === this.epoch) this.send({ type: 'heard', epoch: this.epoch });
+      }
       // Waiting for the worker: silence, and the song stays where it is (like a dropout, never a skip).
       if (done < frames && !this.ended) this.starved += frames - done;
       this.wake();
@@ -176,6 +177,7 @@ export class StreamEngine implements DeckEngine {
   }
 
   setPosition(order: number, row = 0): void {
+    this.pending = true;
     this.send({ type: 'position', epoch: this.next(), order, row });
   }
 
@@ -187,6 +189,7 @@ export class StreamEngine implements DeckEngine {
   dispose(): void {
     this.next();
     this.pending = false;
+    this.loadId = null;
     this.send({ type: 'release' });
   }
 

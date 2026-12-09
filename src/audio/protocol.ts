@@ -115,6 +115,8 @@ export type MixerEvent =
    */
   | {
     type: 'perf'; quanta: number; meanMs: number; maxMs: number; over: number; budgetMs: number; precise: boolean;
+    /** Audio context time in seconds at the start of this measurement window. */
+    windowStart: number;
     /** Milliseconds of silence because a ring rendered ahead ran dry, both decks together; absent when none plays. */
     starvedMs?: number;
   };

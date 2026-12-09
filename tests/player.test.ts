@@ -129,6 +129,24 @@ describe('Player with Auto DJ', () => {
   beforeEach(() => vi.useFakeTimers());
   afterEach(() => vi.useRealTimers());
 
+  it('can stop a pending load and start a fresh track afterwards', async () => {
+    const mixer = new FakeMixer();
+    const player = new Player(mixer);
+    const pending = deferredTrack();
+    player.setPlaylist([{ ...tracks[0], getData: () => pending.promise }, tracks[1]]);
+
+    const first = player.playIndex(0);
+    player.stop();
+    pending.resolve(new ArrayBuffer(8));
+    await first;
+
+    expect(mixer.loads).toHaveLength(0);
+    expect(mixer.sent.filter(({ type }) => type === 'play')).toHaveLength(0);
+    await player.playIndex(1);
+    expect(player.track?.id).toBe('b');
+    expect(player.playing).toBe(true);
+  });
+
   it('reports the duration of single-song files from the decoder without another load', async () => {
     const mixer = new FakeMixer();
     const player = new Player(mixer);

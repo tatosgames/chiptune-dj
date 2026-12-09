@@ -46,7 +46,7 @@ const MEASURE_FROM = [0.35, 0.65];
 const H_POS = 0, H_ROW = 2, H_NUMROWS = 3, H_SPEED = 4, H_BPM = 5, H_TIME = 6, H_LOOP = 8, H_FRAME = 12;
 
 interface PendingJump { order: number; row?: number; quantize: Quantize }
-interface PendingStart { syncTo: DeckId; quantize: Quantize; matchTempo?: boolean; grid?: { periodMs: number; phaseMs: number } }
+interface PendingStart { syncTo?: DeckId; quantize: Quantize; matchTempo?: boolean; grid?: { periodMs: number; phaseMs: number } }
 
 let soundBank: BasicSoundBank | null = null;
 
@@ -65,16 +65,19 @@ class PerfMeter {
   private over = 0;
   private windowStart = -1;
 
-  add(ms: number, budgetMs: number, at: number): { quanta: number; meanMs: number; maxMs: number; over: number } | null {
+  add(ms: number, budgetMs: number, at: number) {
     if (this.windowStart < 0) this.windowStart = at;
     this.quanta++;
     this.total += ms;
     if (ms > this.max) this.max = ms;
     if (ms > budgetMs) this.over++;
     if (at - this.windowStart < 1) return null;
-    const report = { quanta: this.quanta, meanMs: this.total / this.quanta, maxMs: this.max, over: this.over };
+    const report = {
+      quanta: this.quanta, meanMs: this.total / this.quanta, maxMs: this.max, over: this.over,
+      windowStart: this.windowStart,
+    };
     this.quanta = this.total = this.max = this.over = 0;
-    this.windowStart = at;
+    this.windowStart = at + budgetMs / 1000;
     return report;
   }
 }
@@ -227,7 +230,7 @@ class DjMixerProcessor extends AudioWorkletProcessor {
           d.resetEngine();
           if (cmd.stream && cmd.console && d.stream) {
             engine = d.stream;
-            d.stream.prepare(cmd.console.module, cmd.console.format, cmd.stream.meta);
+            d.stream.prepare(cmd.stream.meta);
           } else if (cmd.console) {
             engine = d.consoleEngine(cmd.console.module, cmd.console.format, cmd.name, cmd.companions, cmd.subsong);
           } else if (cmd.opened ? 'midi' in cmd.opened.image.state : isMidi(bytes)) {
@@ -287,6 +290,8 @@ class DjMixerProcessor extends AudioWorkletProcessor {
         if (cmd.syncTo !== undefined && cmd.quantize && cmd.quantize !== 'now' && this.decks[cmd.syncTo].playing &&
           (this.decks[cmd.syncTo].engine?.capabilities.grid || (cmd.grid && cmd.grid.periodMs > 0))) {
           d.pendingStart = { syncTo: cmd.syncTo, quantize: cmd.quantize, matchTempo: cmd.matchTempo, grid: cmd.grid };
+        } else if (engine.adopting) {
+          d.pendingStart = { quantize: 'now' };
         } else {
           d.playing = true;
           d.pendingStart = null;
@@ -307,6 +312,7 @@ class DjMixerProcessor extends AudioWorkletProcessor {
           if (d.loopPattern) d.loopOrder = cmd.order;
           d.pendingJump = null;
           d.beats?.reset();
+          d.lastGridMs = -1;
           // A console loop starts over from the new position, with the same length.
           if (d.timeLoop && !d.timeLoop.done) d.timeLoop = new TimeLoop(d.timeLoop.length);
         } else {
@@ -338,6 +344,10 @@ class DjMixerProcessor extends AudioWorkletProcessor {
       case 'unload':
         d.playing = false;
         d.loaded = false;
+        d.pendingLoad = null;
+        d.pendingStart = null;
+        d.pendingJump = null;
+        d.seeking = false;
         d.meter = null;
         d.timeLoop = null;
         d.loopPattern = false;
@@ -409,12 +419,18 @@ class DjMixerProcessor extends AudioWorkletProcessor {
           d.lastGridMs = -1;
           if (d.timeLoop && !d.timeLoop.done) d.timeLoop = new TimeLoop(d.timeLoop.length);
         }
+        if (d.pendingStart?.quantize === 'now') {
+          d.pendingStart = null;
+          d.playing = true;
+          this.emit({ type: 'started', deck: id, contextTime: currentTime });
+        }
         this.sendState(id, true);
       } catch (err) {
         if (d.pendingLoad) this.failLoad(id, d.pendingLoad.id, err, { fileName: d.pendingLoad.name ?? '(unknown)' });
         else {
           d.playing = false;
           d.seeking = false;
+          d.pendingStart = null;
           this.emit({ type: 'error', deck: id, error: toErrorInfo(err, 'worklet.adopt', { deck: id === 0 ? 'A' : 'B' }) });
         }
       }

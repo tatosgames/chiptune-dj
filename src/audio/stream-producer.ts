@@ -12,6 +12,7 @@ import type { EngineImage } from './engine-image';
 import type { OpenRequest } from './engine-open';
 import type { ModuleMeta } from './xmp-engine';
 import type { ErrorInfo } from '../errors';
+import type { ConsoleEngineId } from '../formats/registry';
 import {
   BLOCK, C_READ, C_RESTARTABLE, C_WAITING, C_WRITE, M_ENDED, M_EPOCH, M_HEAD, M_VOICES, META_INTS, RING_VOICES,
   filled, ringViews, slotOf, type RingViews,
@@ -21,7 +22,7 @@ import {
 export type StreamCommand =
   /** Play the track the mixer had opened for load `id`. */
   | { type: 'start'; epoch: number; id: number }
-  | { type: 'adopt'; epoch: number; image: EngineImage; module: WebAssembly.Module; format: string; keep: boolean }
+  | { type: 'adopt'; epoch: number; id: number; image: EngineImage; keep: boolean }
   | { type: 'position'; epoch: number; order: number; row: number }
   | { type: 'mute'; voice: number; muted: boolean; restart?: number }
   | { type: 'tempo'; factor: number; restart?: number }
@@ -34,7 +35,16 @@ export type StreamCommand =
 export type StreamReport = { type: 'error'; epoch: number; message: string };
 
 /** From the mixer, on the worker's own channel. */
-export type StreamOpen = { type: 'open'; id: number; request: Omit<OpenRequest, 'engine'> };
+export type StreamOpen = {
+  type: 'open';
+  id: number;
+  request: Pick<OpenRequest, 'data' | 'companions' | 'subsong' | 'rate'> & {
+    decoder: ConsoleEngineId;
+    module: WebAssembly.Module;
+    format: string;
+  };
+};
+export type StreamCancelOpen = { type: 'cancel-open'; id: number };
 export type StreamOpened = { id: number; meta?: ModuleMeta; error?: ErrorInfo };
 
 export interface PortLike {
@@ -71,9 +81,11 @@ function yieldTurn(): Promise<void> {
 export class StreamProducer {
   private readonly ring: RingViews;
   private engine: ConsoleEngine | null = null;
-  private module: WebAssembly.Module | null = null;
+  /** Stable across structured clone, unlike the WebAssembly.Module object itself. */
+  private decoder: ConsoleEngineId | null = null;
+  private loadId: number | null = null;
   /** Load opened by open() and not started yet. */
-  private prepared = 0;
+  private prepared = false;
   private epoch = 0;
   /** The epoch's starting point, to play it again with other mutes or tempo before any of it was heard. */
   private startImage: EngineImage | null = null;
@@ -105,52 +117,70 @@ export class StreamProducer {
   open(id: number, request: StreamOpen['request']): ModuleMeta {
     clearTimeout(this.releaseTimer);
     this.idle = true;
-    this.prepared = 0;
-    this.startImage = null;
-    const module = request.module!;
-    let engine = this.module === module ? this.engine : null;
-    if (engine) engine.retarget(request.format!, '', request.companions, request.subsong);
-    else engine = new ConsoleEngine(module, request.format!, '', request.companions, request.subsong);
-    this.engine = engine;
-    this.module = module;
+    this.loadId = null;
+    this.prepared = false;
+    this.restartTo = 0;
+    this.keepStart(null);
     try {
+      if (this.decoder !== request.decoder) this.forgetDecoder();
+      const { decoder, module, format, companions, subsong } = request;
+      let engine = this.engine;
+      if (engine) engine.retarget(format, '', companions, subsong);
+      else engine = new ConsoleEngine(module, format, '', companions, subsong);
+      this.engine = engine;
+      this.decoder = decoder;
       const meta = engine.load(new Uint8Array(request.data), request.rate);
-      this.prepared = id;
+      this.loadId = id;
+      this.prepared = true;
       return meta;
     } catch (err) {
       // A decoder that failed may be inconsistent: the next track gets a new one.
-      this.engine = null;
-      this.module = null;
+      this.forgetDecoder();
       throw err;
     }
   }
 
+  cancelOpen(id: number): void {
+    if (!this.prepared || this.loadId !== id) return;
+    this.prepared = false;
+    this.loadId = null;
+    this.forgetDecoder();
+  }
+
+  private forgetDecoder(): void {
+    this.engine?.dispose();
+    this.engine = null;
+    this.decoder = null;
+  }
+
   private command(cmd: StreamCommand): void {
+    const epoch = 'epoch' in cmd ? cmd.epoch : 'restart' in cmd ? cmd.restart ?? this.epoch : this.epoch;
     try {
       const engine = this.engine;
       switch (cmd.type) {
         case 'start':
-          if (!engine || this.prepared !== cmd.id) break;
-          this.prepared = 0;
+          if (!engine || !this.prepared || this.loadId !== cmd.id) {
+            this.reportFailure(cmd.epoch, 'The requested decoder load is no longer ready');
+            break;
+          }
+          this.prepared = false;
           this.begin(cmd.epoch, this.restartable() && engine.memoryBytes <= START_IMAGE_MAX_BYTES ? engine.image() : null);
           break;
         case 'adopt': {
-          clearTimeout(this.releaseTimer);
-          this.prepared = 0;
-          let target = engine;
-          if (!target || this.module !== cmd.module) {
-            target?.dispose();
-            target = new ConsoleEngine(cmd.module, cmd.format);
-            this.engine = target;
-            this.module = cmd.module;
+          if (!engine || this.prepared || this.loadId !== cmd.id) {
+            this.reportFailure(cmd.epoch, 'This seek belongs to a replaced decoder load');
+            break;
           }
-          target.adopt(cmd.image, cmd.keep);
-          target.stepAdoption(Infinity);
+          engine.adopt(cmd.image, cmd.keep);
+          engine.stepAdoption(Infinity);
           this.begin(cmd.epoch, this.restartable() ? cmd.image : null);
           break;
         }
         case 'position':
-          if (!engine) break;
+          if (!engine || this.prepared || this.loadId === null) {
+            this.reportFailure(cmd.epoch, 'This seek has no active decoder load');
+            break;
+          }
           engine.setPosition(cmd.order, cmd.row);
           engine.ended = false;
           this.begin(cmd.epoch, null);
@@ -170,19 +200,18 @@ export class StreamProducer {
           // The mixer may already have opened the deck's next track here (its channel is not this one): keep that.
           if (this.prepared) break;
           this.idle = true;
+          this.loadId = null;
           this.restartTo = 0;
           this.keepStart(null);
           clearTimeout(this.releaseTimer);
           this.releaseTimer = setTimeout(() => {
             if (!this.idle || this.prepared) return;
-            this.engine?.dispose();
-            this.engine = null;
-            this.module = null;
+            this.forgetDecoder();
           }, KEEP_MS);
           break;
       }
     } catch (err) {
-      this.fail(err);
+      this.fail(err, epoch);
     }
     void this.pump();
   }
@@ -210,7 +239,10 @@ export class StreamProducer {
 
   /** Plays the current epoch again from its start, keeping the mutes and tempo just set (made by the loop). */
   private restart(epoch: number): void {
-    if (!this.engine || !this.startImage) return;
+    if (!this.engine || !this.startImage) {
+      this.reportFailure(epoch, 'The decoder can no longer restart this position');
+      return;
+    }
     this.restartTo = epoch;
     this.idle = false;
   }
@@ -220,17 +252,27 @@ export class StreamProducer {
     this.restartTo = 0;
     const engine = this.engine;
     if (!engine || !this.startImage) return;
-    engine.adopt(this.startImage, true);
-    engine.stepAdoption(Infinity);
-    this.begin(epoch, this.startImage);
+    try {
+      engine.adopt(this.startImage, true);
+      engine.stepAdoption(Infinity);
+      this.begin(epoch, this.startImage);
+    } catch (err) {
+      this.fail(err, epoch);
+    }
   }
 
-  private fail(err: unknown): void {
+  private fail(err: unknown, epoch = this.epoch): void {
     this.idle = true;
-    this.engine = null;
-    this.module = null;
+    this.loadId = null;
+    this.prepared = false;
+    this.restartTo = 0;
+    this.forgetDecoder();
     this.keepStart(null);
-    this.port.postMessage({ type: 'error', epoch: this.epoch, message: err instanceof Error ? err.message : String(err) });
+    this.reportFailure(epoch, err instanceof Error ? err.message : String(err));
+  }
+
+  private reportFailure(epoch: number, message: string): void {
+    this.port.postMessage({ type: 'error', epoch, message });
   }
 
   /** Renders until the lead is reached or there is nothing to render, then waits for the reader. One loop at a time. */

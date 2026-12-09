@@ -11,19 +11,11 @@
  * Tap it to fold it to one line.
  */
 import type { Mixer } from '../audio/mixer';
+import { readOutputStats } from '../audio/output-stats';
 import type { MixerEvent } from '../audio/protocol';
 import type { Visualizer } from './visualizer';
 
 type Perf = Extract<MixerEvent, { type: 'perf' }>;
-
-/** Chrome's AudioPlaybackStats (newer) or the earlier playoutStats; every field is optional here. */
-interface PlaybackStats {
-  underrunEvents?: number;
-  underrunDuration?: number;
-  fallbackFramesEvents?: number;
-  fallbackDuration?: number;
-  averageLatency?: number;
-}
 
 export function mountDebugOverlay(mixer: Mixer, visualizer: Visualizer): void {
   const box = document.createElement('pre');
@@ -71,11 +63,6 @@ export function mountDebugOverlay(mixer: Mixer, visualizer: Visualizer): void {
   let lines: string[] = ['diagnostics: waiting for audio'];
   let lastSample = performance.now();
 
-  const statsOf = (): PlaybackStats | null => {
-    const ctx = mixer.ctx as AudioContext & { playbackStats?: PlaybackStats; playoutStats?: PlaybackStats };
-    return ctx.playbackStats ?? ctx.playoutStats ?? null;
-  };
-
   const sample = () => {
     if (!perfOn) {
       try {
@@ -96,9 +83,9 @@ export function mountDebugOverlay(mixer: Mixer, visualizer: Visualizer): void {
       history.length = 0;
     }
     const average = history.length > CLOCK_WINDOW ? rate(history[0]) : NaN;
-    const stats = statsOf();
-    const underruns = stats?.underrunEvents ?? stats?.fallbackFramesEvents;
-    const underrunMs = ((stats?.underrunDuration ?? stats?.fallbackDuration) ?? 0) * 1000;
+    const stats = readOutputStats(mixer.ctx);
+    const underruns = stats.events;
+    const underrunMs = stats.ms ?? 0;
 
     const out: string[] = [];
     const p = perf as Perf | null;
@@ -113,9 +100,9 @@ export function mountDebugOverlay(mixer: Mixer, visualizer: Visualizer): void {
     const percent = (r: number) => `${(r * 100).toFixed(1)}%`;
     const clockText = Number.isNaN(clock) ? 'stopped'
       : `${percent(clock)} (${CLOCK_WINDOW} s ${Number.isNaN(average) ? 'measuring' : percent(average)})`;
-    const dropText = underruns === undefined ? 'n/a' : `${underruns - last.underruns} (${(underrunMs - last.underrunMs).toFixed(0)} ms)`;
+    const dropText = underruns === null ? 'n/a' : `${underruns - last.underruns} (${(underrunMs - last.underrunMs).toFixed(0)} ms)`;
     out.push(`isolated ${crossOriginIsolated ? 'yes' : 'no'} · shared memory ${typeof SharedArrayBuffer === 'function' ? 'yes' : 'no'}`);
-    out.push(`output ${mixer.ctx.sampleRate} Hz · clock ${clockText} · dropouts/s ${dropText}${stats?.averageLatency !== undefined ? ` · latency ${(stats.averageLatency * 1000).toFixed(0)} ms` : ''}`);
+    out.push(`output ${mixer.ctx.sampleRate} Hz · clock ${clockText} · dropouts/s ${dropText}${stats.latencyMs !== null ? ` · latency ${stats.latencyMs.toFixed(0)} ms` : ''}`);
     const v = visualizer.stats;
     out.push(`main ${Math.round(frames / Math.max(seconds, 0.001))} fps · worst frame ${worstFrame.toFixed(0)} ms · long tasks ${longTasks} (${longMs.toFixed(0)} ms)`);
     out.push(`visualizer ${v.fps} fps · draw ${v.drawMs.toFixed(2)} ms (max ${v.maxDrawMs.toFixed(1)}) · ${v.quality} · ${v.sprites} sprites`);

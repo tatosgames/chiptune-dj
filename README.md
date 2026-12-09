@@ -20,6 +20,18 @@ npm run preview    # serve dist/ (add ?debug to expose window.__dj for automated
 
 AudioWorklet and the service worker need a secure context: `localhost` works; from the phone use `npm run build && npm run preview` behind HTTPS (for example a tunnel) or install the PWA from a deployed HTTPS URL.
 
+## Playback benchmark
+
+`npm run benchmark` builds the app, opens a dedicated Chrome or Edge session, starts audio automatically, and saves the results under `local-demo/benchmarks/`. The browser plays the samples and transitions out loud. Add `-- --headless` for unattended runs or `-- --android` for Chrome on an ADB-authorized Android phone connected by USB. Run `npm run benchmark -- --help` for browser, output directory, and timeout options.
+
+On a phone, open the deployed app with `?benchmark` and tap **Start audio** to unlock Web Audio. The same suite runs on the phone and leaves links to save the results. Chrome and Safari can record in different formats. The report names the format used by the browser.
+
+The suite uses fixed samples to check format coverage, playback, available transport controls, Auto DJ transitions, and whether the visualizer stops drawing offscreen. Each report identifies the actual render-ahead or worklet path, time to first audio, seek times, dry shared buffers, browser dropouts, and canvas draws. **`report.txt`** is for reading, **`report.json`** is for comparisons, and **`playback.*`** is the recorded mixer output. The report lists any missing samples and browser metrics that were unavailable.
+
+The runner exits with code 1 on a failed check or artifact export, and code 2 when the runnable checks pass with incomplete coverage. The JSON still includes the check results if the recording or TXT export failed. Format metrics describe steady playback, with load and seek times listed separately. A functional pass can include performance warnings such as reported dropouts.
+
+To include the network lookup and download check on the deployed app, use `?benchmark&benchmarkOnline=1`. Its timings appear separately from the local format checks.
+
 ## Cloudflare deployment
 
 Cloudflare Workers serves the PWA and the Online library API on the same origin. GitHub Actions only runs tests and checks the build.

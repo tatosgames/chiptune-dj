@@ -91,6 +91,11 @@ export class Visualizer {
   private cssSize = { w: 0, h: 0 };
   /** Updated once a second. */
   stats: VisualizerStats = { fps: 0, drawMs: 0, maxDrawMs: 0, quality: 'full', sprites: 0 };
+  private draws = 0;
+  private drawTime = 0;
+
+  get drawCount(): number { return this.draws; }
+  get drawTimeMs(): number { return this.drawTime; }
 
   constructor(
     private canvas: HTMLCanvasElement,
@@ -208,8 +213,13 @@ export class Visualizer {
     const dt = Math.max(0, Math.min(0.1, (now - this.lastFrame) / 1000));
     this.lastFrame = now;
     const start = performance.now();
+    const previousDraws = this.draws;
     this.draw(dt);
-    this.measure(now, performance.now() - start, idle);
+    if (this.draws !== previousDraws) {
+      const duration = performance.now() - start;
+      this.drawTime += duration;
+      this.measure(now, duration, idle);
+    }
   };
 
   /** Keeps the stats for the overlay and switches quality when drawing gets slow (with hysteresis). */
@@ -281,6 +291,7 @@ export class Visualizer {
     const w = Math.round(this.cssSize.w * dpr);
     const h = Math.round(this.cssSize.h * dpr);
     if (!g || w === 0 || h === 0) return;
+    this.draws++;
     if (c.width !== w || c.height !== h) {
       c.width = w;
       c.height = h;

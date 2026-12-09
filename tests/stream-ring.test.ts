@@ -6,13 +6,17 @@
  */
 import { readFileSync } from 'node:fs';
 import { gunzipSync } from 'node:zlib';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { ConsoleEngine } from '../src/audio/console-engine';
+import { GRID_CAPABILITIES } from '../src/audio/deck-engine';
 import { openTrack, type Opened } from '../src/audio/engine-open';
 import type { EngineImage } from '../src/audio/engine-image';
+import type { MixerCommand, MixerEvent } from '../src/audio/protocol';
 import { StreamEngine } from '../src/audio/stream-engine';
-import { StreamProducer, type PortLike } from '../src/audio/stream-producer';
-import { BLOCK, createRing, filled, ringViews } from '../src/audio/stream-ring';
+import { StreamProducer, type PortLike, type StreamCommand } from '../src/audio/stream-producer';
+import {
+  BLOCK, C_READ, C_RESTARTABLE, C_WRITE, M_ENDED, M_EPOCH, M_HEAD, META_INTS, createRing, filled, ringViews,
+} from '../src/audio/stream-ring';
 import { detectFormat, rendersAhead } from '../src/formats/registry';
 
 const RATE = 48000;
@@ -21,30 +25,40 @@ const read = (path: string) => new Uint8Array(readFileSync(new URL(path, publicD
 const song = (file: string) => read(`song/${file.split('/').map(encodeURIComponent).join('/')}`);
 
 const usf = {
+  decoder: 'usf',
   module: new WebAssembly.Module(read('console/usf.wasm')),
   format: 'MINIUSF',
   data: song('miniusf/N64 - Super Mario 64 - 02 Title Theme - BPM ND.miniusf'),
   companions: { 'NUS-NSME-USA.usflib': song('miniusf/NUS-NSME-USA.usflib').slice().buffer },
-};
+} satisfies Track;
 const vgm = {
+  decoder: 'gme',
   module: new WebAssembly.Module(read('console/gme.wasm')),
   format: 'VGZ',
   data: new Uint8Array(gunzipSync(song('vgz/GEN - Sonic 1 - 02 Green Hill Zone - ~150 BPM.vgz'))),
   companions: undefined,
-};
+} satisfies Track;
 const gsf = {
+  decoder: 'gsf',
   module: new WebAssembly.Module(read('console/gsf.wasm')),
   format: 'MINIGSF',
   data: song('minigsf/GBA - MK Super Circuit - 02 Title - BPM ND.minigsf'),
   companions: { 'AGB-AMKE-USA.gsflib': song('minigsf/AGB-AMKE-USA.gsflib').slice().buffer },
-};
+} satisfies Track;
 const vrc7 = {
+  decoder: 'gme',
   module: new WebAssembly.Module(read('console/gme.wasm')),
   format: 'NSFE',
   data: song('nsfe/NES - The Coffee Zone - BPM ND.nsfe'),
   companions: undefined,
-};
-interface Track { module: WebAssembly.Module; format: string; data: Uint8Array; companions?: Record<string, ArrayBuffer> }
+} satisfies Track;
+interface Track {
+  decoder: 'gme' | 'gsf' | 'usf';
+  module: WebAssembly.Module;
+  format: string;
+  data: Uint8Array;
+  companions?: Record<string, ArrayBuffer>;
+}
 
 function open(track: Track, seekMs?: number): Promise<Opened> {
   return openTrack({
@@ -96,12 +110,12 @@ function streamed(track: Track) {
     async load() {
       const id = ++loads;
       const meta = producer.open(id, {
-        module: track.module, format: track.format, data: track.data.slice().buffer, rate: RATE,
+        decoder: track.decoder, module: track.module, format: track.format, data: track.data.slice().buffer, rate: RATE,
         companions: track.companions && Object.fromEntries(Object.entries(track.companions).map(([k, v]) => [k, v.slice(0)])),
       });
       // The worklet lets the deck's previous track go before it starts the new one, which the worker opened already.
       engine.dispose();
-      engine.prepare(track.module, track.format, meta);
+      engine.prepare(meta);
       engine.begin(id);
       await settle();
       return meta;
@@ -140,6 +154,142 @@ function streamed(track: Track) {
 }
 
 describe('decoders rendered ahead in a worker', () => {
+  it('keeps the heard metadata even if the producer immediately reuses the released slot', () => {
+    const ring = createRing(1000);
+    const { audio, blocks, control, meta } = ringViews(ring);
+    const port = { postMessage(command: StreamCommand) {
+      if (command.type !== 'heard' || Atomics.load(control, C_READ) < BLOCK) return;
+      // Simulate the writer filling slot zero as soon as the reader has returned it.
+      meta[M_HEAD + 6] = 900;
+      meta[M_ENDED] = 1;
+    } } as unknown as MessagePort;
+    const engine = new StreamEngine(ring, port, 1000);
+    engine.begin(1);
+    for (let slot = 0; slot < blocks; slot++) meta[slot * META_INTS + M_EPOCH] = 1;
+    meta[M_HEAD + 6] = 3;
+    audio[0] = 0.5;
+    Atomics.store(control, C_RESTARTABLE, 1);
+    Atomics.store(control, C_WRITE, blocks * BLOCK);
+    expect(engine.stepAdoption()).toBe(true);
+
+    expect(engine.render(BLOCK).left[0]).toBe(0.5);
+    expect(Atomics.load(control, C_READ)).toBe(BLOCK);
+    expect(engine.info().timeMs).toBe(3);
+    expect(engine.ended).toBe(false);
+  });
+
+  it('plays the remainder of an end block on subsequent reads', () => {
+    const ring = createRing(1000);
+    const { audio, control, meta } = ringViews(ring);
+    const engine = new StreamEngine(ring, { postMessage() {} } as unknown as MessagePort, 1000);
+    engine.begin(1);
+    audio.fill(0.5, 0, BLOCK * 2);
+    meta[M_EPOCH] = 1;
+    meta[M_ENDED] = 1;
+    Atomics.store(control, C_WRITE, BLOCK);
+    expect(engine.stepAdoption()).toBe(true);
+
+    expect(Array.from(engine.render(37).left)).toEqual(Array(37).fill(0.5));
+    expect(engine.ended).toBe(false);
+    expect(Array.from(engine.render(91).left)).toEqual(Array(91).fill(0.5));
+    expect(engine.ended).toBe(true);
+    expect(engine.takeStarved()).toBe(0);
+  });
+
+  it('waits for the new epoch even when a jump starts with a full ring', () => {
+    const ring = createRing(1000);
+    const { audio, blocks, control, meta } = ringViews(ring);
+    const engine = new StreamEngine(ring, { postMessage() {} } as unknown as MessagePort, 1000);
+    engine.begin(1);
+    for (let slot = 0; slot < blocks; slot++) meta[slot * META_INTS + M_EPOCH] = 1;
+    audio.fill(0.5);
+    Atomics.store(control, C_WRITE, blocks * BLOCK);
+    expect(engine.stepAdoption()).toBe(true);
+
+    engine.setPosition(1);
+    expect(engine.adopting).toBe(true);
+    expect(engine.stepAdoption()).toBe(false);
+    expect(filled(control)).toBe(0);
+    expect(Array.from(engine.render(BLOCK).left)).toEqual(Array(BLOCK).fill(0));
+    expect(engine.takeStarved()).toBe(0);
+
+    // The writer can now use the freed slots for samples of the new position.
+    audio[0] = 0.25;
+    meta[M_EPOCH] = 2;
+    meta[M_HEAD + 6] = 10_000;
+    Atomics.store(control, C_WRITE, (blocks + 1) * BLOCK);
+    expect(engine.stepAdoption()).toBe(true);
+    expect(engine.render(BLOCK).left[0]).toBe(0.25);
+    expect(engine.info().timeMs).toBe(10_000);
+    expect(engine.takeStarved()).toBe(0);
+  });
+
+  it('reports a worklet restart only after the new epoch is playable', async () => {
+    type TestWorklet = { process(inputs: Float32Array[][], outputs: Float32Array[][]): boolean };
+    type Options = { processorOptions: { module: WebAssembly.Module } };
+    const messages: MixerEvent[] = [];
+    let send!: (command: MixerCommand) => void;
+    let createWorklet!: (options: Options) => TestWorklet;
+    const ready = new Promise<void>((done) => {
+      vi.stubGlobal('AudioWorkletProcessor', class {
+        port = {
+          set onmessage(handler: (event: { data: MixerCommand }) => void) {
+            send = (data) => handler({ data });
+          },
+          postMessage(event: MixerEvent) {
+            messages.push(event);
+            if (event.type === 'ready') done();
+          },
+        };
+      });
+    });
+    vi.stubGlobal('sampleRate', RATE);
+    vi.stubGlobal('currentTime', 0);
+    vi.stubGlobal('registerProcessor', (_name: string, Constructor: new (options: Options) => TestWorklet) => {
+      createWorklet = (options) => new Constructor(options);
+    });
+    try {
+      await import('../src/audio/dj-worklet');
+      const worklet = createWorklet({ processorOptions: { module: new WebAssembly.Module(read('xmp.wasm')) } });
+      await ready;
+      const ring = createRing(RATE);
+      const { control, meta, audio } = ringViews(ring);
+      const publishEnd = (epoch: number) => {
+        const slot = epoch - 1;
+        meta[slot * META_INTS + M_EPOCH] = epoch;
+        meta[slot * META_INTS + M_ENDED] = 1;
+        audio.fill(0.5, slot * BLOCK * 2, (slot + 1) * BLOCK * 2);
+        Atomics.store(control, C_WRITE, epoch * BLOCK);
+      };
+      send({ type: 'stream', deck: 0, ring, port: { postMessage() {} } as unknown as MessagePort });
+      send({ type: 'load', deck: 0, id: 1, data: new ArrayBuffer(0), console: { module: vgm.module, format: vgm.format },
+        stream: { meta: {
+          title: 'Ring fixture', format: 'VGZ', channels: 1, length: 1, instruments: [], orderRows: [],
+          durationMs: 1000, capabilities: { ...GRID_CAPABILITIES, grid: false },
+        } } });
+      const output = Array.from({ length: 2 }, () => [new Float32Array(BLOCK), new Float32Array(BLOCK)]);
+      publishEnd(1);
+      worklet.process([], output);
+      send({ type: 'play', deck: 0 });
+      worklet.process([], output);
+      expect(messages.some(({ type }) => type === 'ended')).toBe(true);
+
+      messages.length = 0;
+      send({ type: 'play', deck: 0 });
+      worklet.process([], output);
+      expect(messages.some(({ type }) => type === 'started')).toBe(false);
+      expect(output[0][0][0]).toBe(0);
+
+      publishEnd(2);
+      Object.assign(globalThis, { currentTime: 0.1 });
+      worklet.process([], output);
+      expect(messages).toContainEqual({ type: 'started', deck: 0, contextTime: 0.1 });
+      expect(output[0][0][0]).toBe(0.5);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   for (const track of [usf, vgm, gsf, vrc7] as Track[]) {
     it(`${track.format}: the ring plays the decoder's own samples, through a load and a jump`, async () => {
       const frames = RATE * 2;
@@ -173,6 +323,7 @@ describe('decoders rendered ahead in a worker', () => {
       const duration = start.meta.durationMs!;
       // A jump the deck makes itself (play after the end goes back to 0 this way).
       deck.engine.setPosition(Math.floor((duration - 1500) / 10_000), ((duration - 1500) % 10_000) / 1000);
+      await deck.settle();
       let heard = 0;
       for (let i = 0; !deck.engine.ended; i++) {
         if (i > 20000) throw new Error('The track never ended');
@@ -181,7 +332,9 @@ describe('decoders rendered ahead in a worker', () => {
       }
       expect(heard * BLOCK / RATE).toBeLessThan(2);
       expect(Array.from(deck.engine.render(BLOCK).left).every((v) => v === 0)).toBe(true);
+      expect(deck.engine.takeStarved()).toBe(0);
       deck.engine.setPosition(0);
+      await deck.settle();
       const frames = RATE / 2;
       expect(Buffer.from((await deck.play(frames)).buffer).equals(Buffer.from(direct(vgm, start.image, frames).buffer))).toBe(true);
     } finally {

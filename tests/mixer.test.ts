@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { GRID_CAPABILITIES } from '../src/audio/deck-engine';
+import type { Opened } from '../src/audio/engine-open';
 import { Mixer } from '../src/audio/mixer';
 import type { MixerCommand, MixerEvent } from '../src/audio/protocol';
 import type { ModuleMeta } from '../src/audio/xmp-engine';
@@ -10,7 +11,7 @@ vi.mock('../src/error-center', () => ({ reportError: vi.fn() }));
 
 type LoadCommand = Extract<MixerCommand, { type: 'load' }>;
 
-async function setupMixer() {
+async function setupMixer(streaming = false) {
   const param = () => ({ value: 0, cancelScheduledValues() {}, setValueAtTime() {} });
   const audioNode = () => ({
     connect: <T>(target: T) => target,
@@ -28,9 +29,13 @@ async function setupMixer() {
     createDelay = audioNode;
   });
   const loads: LoadCommand[] = [];
+  const commands: MixerCommand[] = [];
   const port = {
     onmessage: undefined as ((event: { data: MixerEvent }) => void) | undefined,
-    postMessage: (cmd: MixerCommand) => { if (cmd.type === 'load') loads.push(cmd); },
+    postMessage: (cmd: MixerCommand) => {
+      commands.push(cmd);
+      if (cmd.type === 'load') loads.push(cmd);
+    },
   };
   let processorError: ((event: Event) => void) | undefined;
   const emit = (data: MixerEvent) => port.onmessage?.({ data });
@@ -40,24 +45,56 @@ async function setupMixer() {
     set onprocessorerror(handler: (event: Event) => void) { processorError = handler; }
     constructor() { queueMicrotask(() => emit({ type: 'ready' })); }
   });
-  vi.stubGlobal('Worker', undefined);
+  const workers: TestWorker[] = [];
+  class TestWorker {
+    readonly requests: { id: number; companionSizes: number[] }[] = [];
+    readonly cancelledOpens: number[] = [];
+    onmessage?: (event: { data: { id: number; meta?: ModuleMeta; opened?: Opened } }) => void;
+    onerror?: (event: { message: string; preventDefault(): void }) => void;
+    constructor() { workers.push(this); }
+    postMessage(request: {
+      type?: string; id?: number; companions?: Record<string, ArrayBuffer>; request?: { companions?: Record<string, ArrayBuffer> };
+    }, transfer: Transferable[] = []) {
+      if (request.type === 'cancel-open' && request.id !== undefined) {
+        this.cancelledOpens.push(request.id);
+        return;
+      }
+      if (request.id !== undefined) {
+        const companions = request.request?.companions ?? request.companions ?? {};
+        this.requests.push({ id: request.id, companionSizes: Object.values(companions).map((bytes) => bytes.byteLength) });
+      }
+      structuredClone(null, { transfer: transfer.filter((item) => item instanceof ArrayBuffer) });
+      for (const item of transfer) if (item instanceof MessagePort) item.close();
+    }
+    terminate() {}
+    crash() { this.onerror?.({ message: 'Worker died', preventDefault() {} }); }
+    open(id: number, meta: ModuleMeta) { this.onmessage?.({ data: { id, meta } }); }
+    openImage(id: number, meta: ModuleMeta) {
+      this.onmessage?.({ data: { id, opened: { meta, image: { memory: new ArrayBuffer(8), state: {} } } } });
+    }
+  }
+  vi.stubGlobal('Worker', streaming ? TestWorker : undefined);
+  vi.stubGlobal('crossOriginIsolated', streaming);
   vi.stubGlobal('fetch', async () => new Response(Uint8Array.of(0, 97, 115, 109, 1, 0, 0, 0), {
     headers: { 'Content-Type': 'application/wasm' },
   }));
   const mixer = new Mixer();
   await mixer.init();
-  const load = (deck: 0 | 1) => mixer.load(deck, new Uint8Array(readFileSync(new URL(
-    '../public/song/spc/SNS - Madden NFL 96 - BPM ND.spc', import.meta.url,
-  ))).buffer, 'fixture.spc');
+  const load = (deck: 0 | 1, companions?: Record<string, ArrayBuffer>) => mixer.load(deck, new Uint8Array(readFileSync(new URL(
+    streaming ? '../public/song/miniusf/N64 - Super Mario 64 - 02 Title Theme - BPM ND.miniusf'
+      : '../public/song/spc/SNS - Madden NFL 96 - BPM ND.spc', import.meta.url,
+  ))).buffer, 'fixture', { companions });
+  const metadata = (): ModuleMeta => ({
+    title: 'Decoder title', format: streaming ? 'MINIUSF' : 'SPC', channels: 8, length: 1, instruments: [],
+    orderRows: [16], durationMs: 2000, capabilities: GRID_CAPABILITIES,
+  });
   const loaded = ({ id, deck }: LoadCommand) => {
-    const meta: ModuleMeta = {
-      title: 'Decoder title', format: 'SPC', channels: 8, length: 1, instruments: [],
-      orderRows: [16], durationMs: 2000, capabilities: GRID_CAPABILITIES,
-    };
+    const meta = metadata();
     emit({ type: 'loaded', deck, id, meta });
     return meta;
   };
-  return { mixer, loads, port, emit, load, loaded, crash: () => processorError?.(new Event('processorerror')) };
+  return { mixer, loads, commands, workers, port, emit, load, loaded, metadata,
+    crash: () => processorError?.(new Event('processorerror')) };
 }
 
 afterEach(() => {
@@ -112,5 +149,102 @@ describe('Mixer load lifecycle', () => {
     crash();
     await Promise.all([first, second]);
     for (const command of loads) expect(loaded(command).tags).toBeUndefined();
+  });
+
+  it('only falls back on the deck whose worker crashes during opening', async () => {
+    const { mixer, loads, workers, load, loaded, metadata } = await setupMixer(true);
+    const companion = new ArrayBuffer(16);
+    const first = load(0, { 'fixture.usflib': companion });
+    await vi.waitFor(() => expect(workers[0]?.requests).toHaveLength(1));
+    const second = load(1);
+    await vi.waitFor(() => expect(workers[1]?.requests).toHaveLength(1));
+
+    workers[0].crash();
+    workers[1].open(workers[1].requests[0].id, metadata());
+    await vi.waitFor(() => expect(loads.find((cmd) => cmd.deck === 1)?.stream).toBeDefined());
+
+    // The failed deck goes through the normal open worker, then hands off to the worklet.
+    await vi.waitFor(() => expect(workers[2]?.requests).toHaveLength(1));
+    expect(workers[2].requests[0].companionSizes).toEqual([16]);
+    expect(companion.byteLength).toBe(16);
+    workers[2].openImage(workers[2].requests[0].id, metadata());
+    await vi.waitFor(() => expect(loads).toHaveLength(2));
+    expect(loads.find((cmd) => cmd.deck === 0)?.stream).toBeUndefined();
+    for (const command of loads) loaded(command);
+    await Promise.all([first, second]);
+    expect(mixer.playbackPath(0)).toBe('worklet');
+    expect(mixer.playbackPath(1)).toBe('render-ahead');
+  });
+
+  it('rejects only the failed deck awaiting prefill and ignores late replies after recovery', async () => {
+    const { mixer, loads, commands, workers, load, loaded, metadata } = await setupMixer(true);
+    const first = load(0);
+    const rejected = expect(first).rejects.toMatchObject({ code: 'AUDIO_PROCESSOR_CRASHED' });
+    await vi.waitFor(() => expect(workers[0]?.requests).toHaveLength(1));
+    workers[0].open(workers[0].requests[0].id, metadata());
+    await vi.waitFor(() => expect(loads).toHaveLength(1));
+
+    const second = load(1);
+    await vi.waitFor(() => expect(workers[1]?.requests).toHaveLength(1));
+    workers[1].open(workers[1].requests[0].id, metadata());
+    await vi.waitFor(() => expect(loads).toHaveLength(2));
+    workers[0].crash();
+    await rejected;
+    expect(commands.filter((cmd) => cmd.type === 'unload')).toEqual([{ type: 'unload', deck: 0 }]);
+    loaded(loads[1]);
+    await second;
+
+    const recovery = load(0);
+    await vi.waitFor(() => expect(workers[2]?.requests).toHaveLength(1));
+    // Deliberately send IDs that the retired worker no longer owns.
+    workers[0].open(workers[2].requests[0].id, metadata());
+    workers[0].crash();
+    loaded(loads[0]);
+    expect(mixer.meta[0]).toBeNull();
+    expect(loads).toHaveLength(2);
+    workers[2].open(workers[2].requests[0].id, metadata());
+    await vi.waitFor(() => expect(loads).toHaveLength(3));
+    const recovered = loaded(loads[2]);
+    expect(await recovery).toBe(recovered);
+    expect(mixer.playbackPath(1)).toBe('render-ahead');
+  });
+
+  it('lets a replacement finish through the fallback when the previous track shared its failed worker', async () => {
+    const { mixer, loads, commands, workers, load, loaded, metadata } = await setupMixer(true);
+    const first = load(0);
+    await vi.waitFor(() => expect(workers[0]?.requests).toHaveLength(1));
+    workers[0].open(workers[0].requests[0].id, metadata());
+    await vi.waitFor(() => expect(loads).toHaveLength(1));
+    loaded(loads[0]);
+    await first;
+
+    const replacement = load(0);
+    await vi.waitFor(() => expect(workers[0]?.requests).toHaveLength(2));
+    workers[0].crash();
+    expect(commands.filter((cmd) => cmd.type === 'unload')).toEqual([{ type: 'unload', deck: 0 }]);
+    await vi.waitFor(() => expect(workers[1]?.requests).toHaveLength(1));
+    workers[1].openImage(workers[1].requests[0].id, metadata());
+    await vi.waitFor(() => expect(loads).toHaveLength(2));
+    const meta = loaded(loads[1]);
+    expect(await replacement).toBe(meta);
+    expect(mixer.playbackPath(0)).toBe('worklet');
+  });
+
+  it('cancels the superseded open in its worker and still completes the new one', async () => {
+    const { loads, workers, load, loaded, metadata } = await setupMixer(true);
+    const first = load(0);
+    const rejected = expect(first).rejects.toThrow('This load was replaced by a newer request');
+    await vi.waitFor(() => expect(workers[0]?.requests).toHaveLength(1));
+    const old = workers[0].requests[0].id;
+
+    const replacement = load(0);
+    await rejected;
+    await vi.waitFor(() => expect(workers[0].requests).toHaveLength(2));
+    expect(workers[0].cancelledOpens).toEqual([old]);
+    workers[0].open(old, metadata());
+    workers[0].open(workers[0].requests[1].id, metadata());
+    await vi.waitFor(() => expect(loads).toHaveLength(1));
+    const meta = loaded(loads[0]);
+    expect(await replacement).toBe(meta);
   });
 });

@@ -15,9 +15,11 @@ import type { WorkerRequest, WorkerResponse } from './engine-worker';
 import { isMidi } from '../formats/registry';
 import { reportError } from '../error-center';
 import { createRing, streamingAvailable } from './stream-ring';
-import type { StreamOpen, StreamOpened } from './stream-producer';
+import type { StreamCancelOpen, StreamOpen, StreamOpened } from './stream-producer';
 
 type Listener = (ev: MixerEvent) => void;
+type StreamLoad = { id: number; worker: Worker };
+type PendingStreamOpen = StreamLoad & { resolve: (response: StreamOpened | null) => void };
 const consoleModules = new Map<ConsoleEngineId, Promise<WebAssembly.Module>>();
 const MAX_VGM_BYTES = 16 * 1024 * 1024;
 
@@ -156,7 +158,7 @@ export class Mixer {
   readonly meta: [ModuleMeta | null, ModuleMeta | null] = [null, null];
   private loadSeq = 0;
   private latestLoad: [number, number] = [0, 0];
-  private readonly pendingLoads = new Map<number, { resolve: (m: ModuleMeta) => void; reject: (e: Error) => void; tags?: TrackTags }>();
+  private readonly pendingLoads = new Map<number, { deck: DeckId; resolve: (m: ModuleMeta) => void; reject: (e: Error) => void; tags?: TrackTags }>();
   private previewPause: { ready: Promise<void>; resume: boolean; revision: number } | null = null;
   private previewResumePending = false;
 
@@ -283,8 +285,9 @@ export class Mixer {
   send(cmd: MixerCommand): void {
     if (!this.node) throw new Error('Mixer not initialised');
     if (cmd.type === 'unload') {
-      this.latestLoad[cmd.deck] = ++this.loadSeq;
-      this.dropSource(cmd.deck);
+      this.beginLoad(cmd.deck);
+      this.streamed[cmd.deck] = null;
+      this.meta[cmd.deck] = null;
     }
     if (cmd.type === 'jump') {
       const source = this.sources[cmd.deck];
@@ -365,9 +368,7 @@ export class Mixer {
    * is left with a copy, in steps, instead of the decoding.
    */
   async load(deck: DeckId, data: ArrayBuffer, name?: string, options: TrackLoadOptions = {}): Promise<ModuleMeta> {
-    const id = ++this.loadSeq;
-    this.latestLoad[deck] = id;
-    this.dropSource(deck);
+    const id = this.beginLoad(deck);
     if (tooLargeToPlay(new Uint8Array(data), detectFormat(new Uint8Array(data), options.ext))) {
       throw new AppError('UNSUPPORTED_FORMAT', 'This file is too large to play here', { details: { bytes: data.byteLength } });
     }
@@ -377,43 +378,45 @@ export class Mixer {
     const vgm = format === 'VGZ' ? await expandVgz(data) : null;
     const decoder = format && consoleDecoder(format, vgm ?? new Uint8Array(data));
     if (format && !decoder) throw new AppError('UNSUPPORTED_FORMAT', 'This VGM uses a chip combination the app cannot decode');
-    const consoleTrack = format && decoder ? { module: await getConsoleModule(decoder), format } : undefined;
+    const consoleTrack = format && decoder ? { module: await getConsoleModule(decoder), format, decoder } : undefined;
+    this.assertLatestLoad(deck, id);
     // Titles, artist and game written in console files.
     const tags = consoleTrack ? readTags(vgm ?? new Uint8Array(data)) : undefined;
     const bytes = vgm?.buffer ?? data;
     let opened: Opened | undefined;
-    let streamMeta: ModuleMeta | undefined;
+    let stream: { meta: ModuleMeta; worker: Worker } | undefined;
     if (EngineWorker.available) {
-      const copy = bytes.slice(0);
       if (consoleTrack) {
         const source: ConsoleSource = {
           id, ...consoleTrack, data: bytes.slice(0), companions: options.companions && cloneCompanions(options.companions), subsong: options.subsong,
         };
         const request = {
-          ...consoleTrack, companions: options.companions && cloneCompanions(options.companions), subsong: options.subsong, rate: this.ctx.sampleRate,
+          ...consoleTrack, companions: options.companions, subsong: options.subsong, rate: this.ctx.sampleRate,
         };
         // Heavy decoders open in the deck's render-ahead worker, which then plays them: no memory image to copy.
         if (rendersAhead(formatById(consoleTrack.format), new Uint8Array(bytes)) && this.streamFor(deck)) {
-          streamMeta = await this.openInStream(deck, id, { ...request, data: bytes.slice(0) });
+          stream = await this.openInStream(deck, id, { ...request, data: bytes.slice(0),
+            companions: request.companions && cloneCompanions(request.companions) });
+          this.assertLatestLoad(deck, id);
         }
-        if (!streamMeta) opened = await this.open({ engine: 'console', ...request, data: copy });
-        if ((opened || streamMeta) && this.latestLoad[deck] === id) this.sources[deck] = source;
+        if (!stream) opened = await this.open({ engine: 'console', ...request, data: bytes.slice(0) });
+        if ((opened || stream) && this.latestLoad[deck] === id) this.sources[deck] = source;
       } else if (isMidi(new Uint8Array(bytes))) {
-        opened = await this.open({ engine: 'midi', data: copy, rate: this.ctx.sampleRate });
+        opened = await this.open({ engine: 'midi', data: bytes.slice(0), rate: this.ctx.sampleRate });
       } else if (this.xmpModule) {
-        opened = await this.open({ engine: 'tracker', module: this.xmpModule, data: copy, rate: this.ctx.sampleRate });
+        opened = await this.open({ engine: 'tracker', module: this.xmpModule, data: bytes.slice(0), rate: this.ctx.sampleRate });
       }
     }
-    if (this.latestLoad[deck] !== id) throw new AppError('ENGINE_INIT_FAILED', 'This load was replaced by a newer request');
-    this.streamed[deck] = !!streamMeta;
-    const stream = streamMeta ? { meta: streamMeta } : undefined;
+    this.assertLatestLoad(deck, id);
     return new Promise((resolve, reject) => {
-      this.pendingLoads.set(id, { resolve, reject, tags });
+      this.pendingLoads.set(id, { deck, resolve, reject, tags });
       try {
         this.send({
-          type: 'load', deck, id, data: opened ? new ArrayBuffer(0) : bytes.slice(0), name, console: consoleTrack, measure: options.measure,
-          subsong: options.subsong, opened, companions: opened ? undefined : options.companions, stream,
+          type: 'load', deck, id, data: opened || stream ? new ArrayBuffer(0) : bytes.slice(0),
+          name, console: consoleTrack, measure: options.measure, subsong: options.subsong,
+          opened, companions: opened || stream ? undefined : options.companions, stream: stream && { meta: stream.meta },
         });
+        this.streamed[deck] = stream ? { id, worker: stream.worker } : null;
       } catch (error) {
         this.pendingLoads.delete(id);
         reject(error);
@@ -424,26 +427,34 @@ export class Mixer {
   /** Per deck: the Web Worker that renders heavy decoders ahead, started on first use (src/audio/stream-ring.ts). */
   private readonly streams: [Worker | null, Worker | null] = [null, null];
   /** The deck's track plays from its render-ahead worker. */
-  private readonly streamed: [boolean, boolean] = [false, false];
-  private readonly streamOpens = new Map<number, { resolve: (r: StreamOpened | null) => void }>();
+  private readonly streamed: [StreamLoad | null, StreamLoad | null] = [null, null];
+  playbackPath(deck: DeckId): 'render-ahead' | 'worklet' {
+    return this.streamed[deck] ? 'render-ahead' : 'worklet';
+  }
+  private readonly streamOpens: [PendingStreamOpen | null, PendingStreamOpen | null] = [null, null];
 
   /**
    * Opens a track in the deck's render-ahead worker. Its meta; undefined when the worker itself failed (the deck then
    * takes the usual path). A file the decoder refuses is an error.
    */
-  private async openInStream(deck: DeckId, id: number, request: StreamOpen['request']): Promise<ModuleMeta | undefined> {
+  private async openInStream(deck: DeckId, id: number, request: StreamOpen['request']): Promise<{ meta: ModuleMeta; worker: Worker } | undefined> {
     const worker = this.streams[deck];
     if (!worker) return undefined;
-    const response = await new Promise<StreamOpened | null>((resolve) => {
-      this.streamOpens.set(id, { resolve });
+    const response = await new Promise<StreamOpened | null>((resolve, reject) => {
+      this.streamOpens[deck] = { id, worker, resolve };
       const transfer = [request.data, ...Object.values(request.companions ?? {})];
-      worker.postMessage({ type: 'open', id, request } satisfies StreamOpen, transfer);
+      try {
+        worker.postMessage({ type: 'open', id, request } satisfies StreamOpen, transfer);
+      } catch (error) {
+        this.streamOpens[deck] = null;
+        reject(error);
+      }
     });
-    if (!response) return undefined;
+    if (!response || this.streams[deck] !== worker) return undefined;
     if (response.error || !response.meta) {
       throw response.error ? AppError.fromInfo(response.error) : new AppError('ENGINE_INIT_FAILED', 'The track could not be opened');
     }
-    return response.meta;
+    return { meta: response.meta, worker };
   }
 
   /**
@@ -459,8 +470,10 @@ export class Mixer {
       const channel = new MessageChannel();
       worker.postMessage({ ring, port: channel.port2, sampleRate: this.ctx.sampleRate }, [channel.port2]);
       worker.onmessage = (ev: MessageEvent<StreamOpened>) => {
-        this.streamOpens.get(ev.data.id)?.resolve(ev.data);
-        this.streamOpens.delete(ev.data.id);
+        const open = this.streamOpens[deck];
+        if (!open || open.worker !== worker || open.id !== ev.data.id) return;
+        this.streamOpens[deck] = null;
+        open.resolve(ev.data);
       };
       // The worker died (out of memory): the deck would wait for audio that never comes.
       worker.onerror = (ev) => {
@@ -468,14 +481,20 @@ export class Mixer {
         worker.terminate();
         if (this.streams[deck] !== worker) return;
         this.streams[deck] = null;
-        for (const [id, open] of this.streamOpens) {
-          open.resolve(null);
-          this.streamOpens.delete(id);
-        }
-        reportError(new AppError('AUDIO_PROCESSOR_CRASHED', 'Playback stopped because of an engine error', {
+        this.cancelStreamOpen(deck);
+        const error = new AppError('AUDIO_PROCESSOR_CRASHED', 'Playback stopped because of an engine error', {
           details: { deck: deck === 0 ? 'A' : 'B', message: ev.message },
-        }), 'mixer.stream');
-        if (this.streamed[deck]) this.send({ type: 'unload', deck });
+        });
+        reportError(error, 'mixer.stream');
+        const loaded = this.streamed[deck];
+        if (loaded?.worker === worker) {
+          this.rejectPendingLoad(loaded.id, error);
+          this.streamed[deck] = null;
+          this.meta[deck] = null;
+          if (this.sources[deck]?.id === loaded.id) this.dropSource(deck);
+          // A replacement may already be opening on this deck. Only unload the failed worklet track.
+          this.node?.port.postMessage({ type: 'unload', deck } satisfies MixerCommand);
+        }
       };
       this.send({ type: 'stream', deck, ring, port: channel.port1 });
       this.streams[deck] = worker;
@@ -484,6 +503,36 @@ export class Mixer {
       reportError(err, 'mixer.stream');
       return false;
     }
+  }
+
+  private beginLoad(deck: DeckId): number {
+    const previous = this.latestLoad[deck];
+    this.latestLoad[deck] = ++this.loadSeq;
+    this.cancelStreamOpen(deck);
+    this.rejectPendingLoad(previous, new AppError('ENGINE_INIT_FAILED', 'This load was replaced by a newer request'));
+    this.dropSource(deck);
+    return this.latestLoad[deck];
+  }
+
+  private assertLatestLoad(deck: DeckId, id: number): void {
+    if (this.latestLoad[deck] !== id) throw new AppError('ENGINE_INIT_FAILED', 'This load was replaced by a newer request');
+  }
+
+  private cancelStreamOpen(deck: DeckId): void {
+    const open = this.streamOpens[deck];
+    this.streamOpens[deck] = null;
+    if (!open) return;
+    open.resolve(null);
+    if (this.streams[deck] === open.worker) {
+      open.worker.postMessage({ type: 'cancel-open', id: open.id } satisfies StreamCancelOpen);
+    }
+  }
+
+  private rejectPendingLoad(id: number, error: Error): void {
+    const pending = this.pendingLoads.get(id);
+    if (!pending) return;
+    this.pendingLoads.delete(id);
+    pending.reject(error);
   }
 
   /** Forgets what a deck played, and stops a jump still being worked out for it. */
@@ -650,22 +699,24 @@ export class Mixer {
     if (ev.type === 'loudness' && ev.id !== this.latestLoad[ev.deck]) return;
     if (ev.type === 'loaded') {
       const pending = this.pendingLoads.get(ev.id);
-      const tags = pending?.tags;
+      if (!pending || pending.deck !== ev.deck) return;
+      const tags = pending.tags;
       if (tags) {
         ev.meta.tags = tags;
         ev.meta.title = songTitle(tags, ev.meta.subsong) ?? ev.meta.title;
       }
       this.meta[ev.deck] = ev.meta;
-      pending?.resolve(ev.meta);
+      pending.resolve(ev.meta);
       this.pendingLoads.delete(ev.id);
     }
     if (ev.type === 'error') {
-      const pending = ev.id !== undefined ? this.pendingLoads.get(ev.id) : undefined;
-      if (pending) {
+      if (ev.id !== undefined) {
+        if (this.pendingLoads.get(ev.id)?.deck !== ev.deck) return;
         // The caller (Player) reports it with its own context.
         this.meta[ev.deck] = null;
-        pending.reject(AppError.fromInfo(ev.error));
-        this.pendingLoads.delete(ev.id!);
+        if (this.streamed[ev.deck]?.id === ev.id) this.streamed[ev.deck] = null;
+        if (this.sources[ev.deck]?.id === ev.id) this.dropSource(ev.deck);
+        this.rejectPendingLoad(ev.id, AppError.fromInfo(ev.error));
       } else if (ev.error.where !== 'worklet.init') {
         reportError(AppError.fromInfo(ev.error), ev.error.where);
       }

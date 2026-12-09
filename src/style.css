@@ -292,6 +292,11 @@ button:disabled { opacity: 0.35; cursor: default; transform: none; }
 .gate button { font-size: 22px; padding: 0 28px; min-height: 64px; }
 .gate[hidden] { display: none; }
 
+.benchmark-panel { padding: 12px 16px; }
+.benchmark-panel h2, .benchmark-panel p { margin: 0 0 8px; }
+.benchmark-panel .row { flex-wrap: wrap; }
+.benchmark-panel audio { display: block; width: 100%; margin-top: 8px; }
+
 /* Diagnostics overlay (?debug): small, above everything, out of the way of the controls. */
 .debug-overlay {
   position: fixed;

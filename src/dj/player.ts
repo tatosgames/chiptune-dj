@@ -121,11 +121,11 @@ export class Player {
   /** Volume matching between tracks (src/audio/loudness.ts); the header toggle switches it. */
   normalize = true;
   /** Measured loudness in dB by track id, kept across sessions. */
-  private loudness = loadLoudness();
+  private loudness: ReturnType<typeof loadLoudness>;
   /** Track id loaded on each deck, to file its loudness when the worklet reports it. */
   private deckTrack: [string | null, string | null] = [null, null];
   /** Song chosen in multi-song files (NSF, GBS, SID...), by track id, kept across sessions. */
-  private subsongs = loadSubsongs();
+  private subsongs: ReturnType<typeof loadSubsongs>;
   private nextLoadToken = 0;
   private nextPrefetch: { id: string; bytes: Promise<TrackBytes>; preparing: boolean } | null = null;
   private currentLoadToken = 0;
@@ -135,7 +135,9 @@ export class Player {
   private listeners = new Set<() => void>();
   private trackChange = new Set<(index: number) => void>();
 
-  constructor(private mixer: MixerPort) {
+  constructor(private mixer: MixerPort, private persistMeasurements = true) {
+    this.loudness = persistMeasurements ? loadLoudness() : {};
+    this.subsongs = persistMeasurements ? loadSubsongs() : new Map();
     this.clock = new PlayerClock(mixer.ctx);
     mixer.on((ev) => this.onMixerEvent(ev));
   }
@@ -290,6 +292,21 @@ export class Player {
       this.mixer.fadeTransport(1, this.transportFadeSeconds());
       void this.preloadNext();
     }
+  }
+
+  /** Interrupts pending loads and transitions before starting a new playback session. */
+  stop(): void {
+    this.currentLoadToken++;
+    this.loading = false;
+    this.fadeInDeck = null;
+    this.clock.cancel('pause');
+    this.clock.cancel('settle');
+    this.cancelMix();
+    this.invalidateNext();
+    this.mixer.send({ type: 'pause', deck: 0 });
+    this.mixer.send({ type: 'pause', deck: 1 });
+    this.mixer.fadeTransport(0, 0);
+    this.changed();
   }
 
   private transportFadeSeconds(): number {
@@ -496,7 +513,7 @@ export class Player {
     const { count } = this.subsong;
     if (!track || this.loading || !Number.isInteger(index) || index < 0 || index >= count) return;
     this.subsongs.set(track.id, index);
-    saveSubsongs(this.subsongs);
+    if (this.persistMeasurements) saveSubsongs(this.subsongs);
     void this.playIndex(this.index);
   }
 
@@ -507,7 +524,7 @@ export class Player {
   private attachAudioAnalysis(deck: DeckId, key: string, track: Track, data: ArrayBuffer,
     companions: Record<string, ArrayBuffer> | undefined, meta: ModuleMeta, subsong?: number) {
     if (onGrid(meta) || meta.analysis) return;
-    const known = audioAnalysis(key);
+    const known = this.persistMeasurements ? audioAnalysis(key) : undefined;
     if (known) {
       meta.analysis = known;
       return;
@@ -515,7 +532,7 @@ export class Player {
     if (!this.mixer.analyzeAudio) return;
     void this.mixer.analyzeAudio(data, track.ext, companions, subsong).then((analysis) => {
       if (!analysis) return;
-      rememberAudioAnalysis(key, analysis);
+      if (this.persistMeasurements) rememberAudioAnalysis(key, analysis);
       if (this.deckTrack[deck] !== key || this.mixer.meta[deck] !== meta) return;
       meta.analysis = analysis;
       this.cueIntro(deck);
@@ -826,7 +843,7 @@ export class Player {
         const id = this.deckTrack[ev.deck];
         if (!id) break;
         this.loudness[id] = Math.round(ev.db * 10) / 10;
-        saveLoudness(this.loudness);
+        if (this.persistMeasurements) saveLoudness(this.loudness);
         // A track already playing glides to its new level; a waiting one is silent, so it changes at once.
         this.applyTrim(ev.deck, this.mixer.state[ev.deck].playing ? 3 : 0);
         break;

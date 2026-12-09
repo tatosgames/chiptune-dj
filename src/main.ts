@@ -15,6 +15,8 @@ installGlobalErrorHandlers();
 console.info(`[Chiptune DJ] build ${__BUILD_ID__} (${__BUILD_TIME__})`);
 
 const app = document.getElementById('app')!;
+const params = new URLSearchParams(location.search);
+const benchmarkMode = params.has('benchmark');
 const gate = document.createElement('div');
 gate.className = 'gate';
 const startBtn = document.createElement('button');
@@ -26,24 +28,23 @@ gate.append(startBtn);
 document.body.append(gate);
 
 const mixer = new Mixer();
-const player = new Player(mixer);
-const library = new Library();
-const collection = new LibraryController(library, player, mixer);
+const player = new Player(mixer, !benchmarkMode);
+const collection = benchmarkMode ? undefined : new LibraryController(new Library(), player, mixer);
 
 // Test hook: ?debug exposes the audio objects to automated browser tests.
-if (new URLSearchParams(location.search).has('debug')) {
-  Object.assign(window, { __dj: { mixer, player, preview: collection.preview } });
+if (params.has('debug')) {
+  Object.assign(window, { __dj: { mixer, player, preview: collection?.preview } });
 }
 
 const view = new View(app, player, mixer, {
-  onAddFiles: (files) => void collection.addFiles(files),
-  onRemove: (track) => collection.removeFromQueue(track.id),
-  onClearQueue: () => collection.clearQueue(),
-  onOpenLibrary: (opener) => collection.open(opener),
+  onAddFiles: (files) => void collection?.addFiles(files),
+  onRemove: (track) => collection?.removeFromQueue(track.id),
+  onClearQueue: () => collection?.clearQueue(),
+  onOpenLibrary: (opener) => collection?.open(opener),
 });
 
 // ?debug also shows the performance diagnostics overlay (src/ui/debug-overlay.ts).
-if (new URLSearchParams(location.search).has('debug')) mountDebugOverlay(mixer, view.visualizer);
+if (params.has('debug') && !benchmarkMode) mountDebugOverlay(mixer, view.visualizer);
 
 let shownPlaylist = player.playlist;
 player.onChange(() => {
@@ -55,10 +56,10 @@ player.onChange(() => {
 function setupMediaSession() {
   if (!('mediaSession' in navigator)) return;
   const ms = navigator.mediaSession;
-  ms.setActionHandler('play', () => { if (!collection.preview.busy && !player.playing) player.togglePlay(); });
-  ms.setActionHandler('pause', () => { if (!collection.preview.busy && player.playing) player.togglePlay(); });
-  ms.setActionHandler('nexttrack', () => { if (!collection.preview.busy) player.next(); });
-  ms.setActionHandler('previoustrack', () => { if (!collection.preview.busy) player.prev(); });
+  ms.setActionHandler('play', () => { if (!collection?.preview.busy && !player.playing) player.togglePlay(); });
+  ms.setActionHandler('pause', () => { if (!collection?.preview.busy && player.playing) player.togglePlay(); });
+  ms.setActionHandler('nexttrack', () => { if (!collection?.preview.busy) player.next(); });
+  ms.setActionHandler('previoustrack', () => { if (!collection?.preview.busy) player.prev(); });
   player.onTrackChange(() => {
     const meta = mixer.meta[player.active];
     ms.metadata = new MediaMetadata({
@@ -73,7 +74,7 @@ function setupMediaSession() {
 }
 
 // The context can be interrupted by the OS (calls, other apps); resume on the next touch.
-document.addEventListener('pointerdown', () => void mixer.unlock(), { passive: true });
+if (!benchmarkMode) document.addEventListener('pointerdown', () => void mixer.unlock(), { passive: true });
 
 startBtn.onclick = async () => {
   await mixer.unlock();
@@ -84,8 +85,13 @@ startBtn.onclick = async () => {
 (async () => {
   try {
     await mixer.init();
-    await collection.init().catch((err) => reportError(err, 'main.library'));
-    setupMediaSession();
+    if (benchmarkMode) {
+      const { mountBenchmark } = await import('./benchmark/benchmark');
+      mountBenchmark({ app, gate, startBtn, player, mixer, visualizer: view.visualizer, params });
+    } else {
+      await collection?.init().catch((err) => reportError(err, 'main.library'));
+      setupMediaSession();
+    }
     startBtn.disabled = false;
   } catch (err) {
     startBtn.replaceChildren(icon('remove'));
@@ -103,7 +109,7 @@ startBtn.onclick = async () => {
 // PWA updates (src/update/updater.ts): version.json is checked at start, every 15 minutes, when the app
 // returns to the foreground and when back online; the service worker downloads the new version in the
 // background and the top-bar update button applies it and reloads the app.
-if ('serviceWorker' in navigator && !import.meta.env.DEV) {
+if ('serviceWorker' in navigator && !import.meta.env.DEV && !benchmarkMode) {
   void import('virtual:pwa-register').then(({ registerSW }) => {
     let registration: ServiceWorkerRegistration | undefined;
     const updater = new Updater({

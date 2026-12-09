@@ -12,6 +12,7 @@
     "build:auto": "npm run build:cloudflare && node scripts/fetch-published-archive.mjs",
     "deploy": "npm run build:release && npx --yes wrangler@4 deploy",
     "preview": "vite preview --host",
+    "benchmark": "node scripts/run-benchmark.mjs",
     "test": "vitest run",
     "catalog:import": "node scripts/import-chiptune-catalog.mjs",
     "catalog:pack": "node scripts/export-chiptune-archive.mjs",
