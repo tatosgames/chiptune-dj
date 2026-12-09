@@ -10,7 +10,7 @@ import { convertForPlayback } from '../src/formats/convert';
 import { MidiEngine } from '../src/audio/midi-engine';
 import { XmpEngine } from '../src/audio/xmp-engine';
 import { supportedFormat } from '../src/library/library';
-import { localPsfCompanions } from '../src/library/psf-companions';
+import { resolveCompanions } from '../src/library/psf-companions';
 
 const publicDir = new URL('../public/', import.meta.url);
 const catalog = JSON.parse(readFileSync(new URL('song/catalog.json', publicDir), 'utf8')) as {
@@ -69,17 +69,17 @@ describe('bundled console catalog', () => {
     }
   });
 
-  it('resolves an imported MiniUSF companion and reports a missing file', () => {
+  it('resolves an imported MiniUSF companion and reports a missing file', async () => {
     const track = consoleTracks.find(({ file }) => file.endsWith('.miniusf'))!;
     const source = Uint8Array.from(readTrack(track.file)).buffer;
     const files = companionsFor(track);
-    expect(localPsfCompanions(source, new Map(Object.entries(files)))).toEqual(files);
-    expect(() => localPsfCompanions(source, new Map())).toThrow(/NUS-NSME-USA\.usflib/);
+    await expect(resolveCompanions(source, async (path) => files[path])).resolves.toEqual(files);
+    await expect(resolveCompanions(source, async () => undefined)).rejects.toThrow(/NUS-NSME-USA\.usflib/);
     const engine = new ConsoleEngine(moduleFor('usf'), 'MINIUSF');
     expect(() => engine.load(new Uint8Array(source), 48_000)).toThrow(/decode/);
   });
 
-  it('routes Game Boy Advance PSF files and preserves their companion path', () => {
+  it('routes Game Boy Advance PSF files and preserves their companion path', async () => {
     const tag = new TextEncoder().encode('[TAG]_lib=game/Sound.gsflib\n');
     const track = new Uint8Array(16 + tag.length);
     track.set([0x50, 0x53, 0x46, 0x22]);
@@ -87,7 +87,7 @@ describe('bundled console catalog', () => {
     const companion = new ArrayBuffer(16);
     expect(consoleFormat(track, 'MINIGSF')).toBe('MINIGSF');
     expect(consoleDecoder('MINIGSF')).toBe('gsf');
-    expect(localPsfCompanions(track.buffer, new Map([['Sound.gsflib', companion]]))).toEqual({
+    await expect(resolveCompanions(track.buffer, async (path) => path === 'game/Sound.gsflib' ? companion : undefined)).resolves.toEqual({
       'game/Sound.gsflib': companion,
     });
   });

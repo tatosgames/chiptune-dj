@@ -69,18 +69,23 @@ it('preserves bundled set punctuation and retries an HTML rewrite', async () => 
   expect(fetch.mock.calls[1][0]).toMatch(/set\/Title,%20A%20&%20B\.mod$/);
 });
 
-it('reads fresh bytes when a local file is replaced with the same name and size', async () => {
-  const rows = new Map<string, { id: string }>();
+it('lists local metadata without reading audio and picks up replacements with the same name and size', async () => {
+  const rows = new Map<string, Map<string, { id: string }>>();
+  const reads = vi.fn();
   const db = {
     transaction() {
       const request = (result: unknown) => ({ result });
       const tx = {
         oncomplete: () => {},
-        objectStore: () => ({
-          put: (row: { id: string }) => request(rows.set(row.id, row)),
-          get: (id: string) => request(rows.get(id)),
-          getAll: () => request([...rows.values()]),
-        }),
+        objectStore: (name: string) => {
+          const store = rows.get(name) ?? new Map<string, { id: string }>();
+          rows.set(name, store);
+          return {
+            put: (row: { id: string }) => request(store.set(row.id, row)),
+            get: (id: string) => { reads(name, id); return request(store.get(id)); },
+            getAll: () => { reads(name); return request([...store.values()]); },
+          };
+        },
       };
       queueMicrotask(() => tx.oncomplete());
       return tx;
@@ -94,10 +99,30 @@ it('reads fresh bytes when a local file is replaced with the same name and size'
   const library = new Library();
   await library.addFiles([new File([Uint8Array.of(1)], 'same.mod')]);
   const [before] = await library.localTracks();
-  expect(new Uint8Array(await before.getData())).toEqual(Uint8Array.of(1));
+  expect(reads.mock.calls).toEqual([['file-metadata']]);
+  const [first, repeated] = await Promise.all([before.getData(), before.getData()]);
+  expect(new Uint8Array(first)).toEqual(Uint8Array.of(1));
+  expect(repeated).toBe(first);
+  expect(reads.mock.calls).toEqual([['file-metadata'], ['files', before.id]]);
   await library.addFiles([new File([Uint8Array.of(2)], 'same.mod')]);
   const [after] = await library.localTracks();
   expect(new Uint8Array(await after.getData())).toEqual(Uint8Array.of(2));
+});
+
+it('evicts old audio when the in-memory byte budget is reached', async () => {
+  const tracks = Array.from({ length: 5 }, (_, i) => ({ file: `${i}.mod`, title: `Track ${i}` }));
+  const fetch = vi.fn(async (url: string) => url.endsWith('index.json')
+    ? Response.json({ tracks })
+    : new Response(new Uint8Array(4 * 1024 * 1024)));
+  vi.stubGlobal('fetch', fetch);
+  const [first, second, ...rest] = await new Library().setTracks();
+  for (const track of [first, second, ...rest.slice(0, 2)]) await track.getData();
+  await first.getData(); // Keep the first track in the cache ahead of the second.
+  await rest[2].getData();
+  await first.getData();
+  expect(fetch).toHaveBeenCalledTimes(6);
+  await second.getData();
+  expect(fetch).toHaveBeenCalledTimes(7);
 });
 
 describe('bundled PSF companions', () => {

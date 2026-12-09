@@ -7,6 +7,22 @@ import type { Visualizer } from '../ui/visualizer';
 
 type Perf = Extract<MixerEvent, { type: 'perf' }>;
 
+export function readJsHeap() {
+  const { memory } = performance as Performance & { memory?: { usedJSHeapSize: number; totalJSHeapSize: number } };
+  return memory ? { usedBytes: memory.usedJSHeapSize, allocatedBytes: memory.totalJSHeapSize } : null;
+}
+
+interface DiagnosticEvent {
+  offsetMs: number;
+  event: string;
+  detail?: string;
+  durationMs?: number;
+  heap?: ReturnType<typeof readJsHeap>;
+}
+
+const MAX_DIAGNOSTIC_EVENTS = 1024;
+const FRAME_GAP_MS = 50;
+
 function counterDelta(start: number | null, end: number | null): number | null {
   return start !== null && end !== null && end >= start ? end - start : null;
 }
@@ -129,6 +145,11 @@ function startRecording(mixer: Mixer): () => Promise<RecordingResult> {
 export class BenchmarkTelemetry {
   startedAt = new Date().toISOString();
   readonly timeline: { offsetMs: number; label: string; detail?: string }[] = [];
+  readonly diagnostics: DiagnosticEvent[] = [];
+  droppedDiagnosticEvents = 0;
+  private diagnosticsEnabled = false;
+  private lifecycle?: AbortController;
+  private lastOutput?: ReturnType<typeof readOutputStats>;
   private origin = performance.now();
   private readonly perf: Perf[] = [];
   private readonly frames: number[] = [];
@@ -178,7 +199,11 @@ export class BenchmarkTelemetry {
   }
 
   private frame = (timestamp: number) => {
-    this.frames.push(this.lastFrame === undefined ? 0 : timestamp - this.lastFrame);
+    const gap = this.lastFrame === undefined ? 0 : timestamp - this.lastFrame;
+    this.frames.push(gap);
+    if (this.diagnosticsEnabled && gap >= FRAME_GAP_MS && !document.hidden) {
+      this.addDiagnostic({ event: 'frame-gap', offsetMs: Math.round(timestamp - this.origin), durationMs: Math.round(gap) });
+    }
     this.lastFrame = timestamp;
     this.frameRequest = requestAnimationFrame(this.frame);
   };
@@ -200,14 +225,26 @@ export class BenchmarkTelemetry {
     return this.readSignal().peak;
   }
 
-  start({ recording = true }: { recording?: boolean } = {}): void {
+  start({ recording = true, diagnostics = false }: { recording?: boolean; diagnostics?: boolean } = {}): void {
     if (this.running) return;
     this.running = true;
     this.recordingEnabled = recording;
     this.captureOutputLatencies();
     this.startedAt = new Date().toISOString();
     this.origin = performance.now();
-    this.stopWorklet = this.mixer.on((event) => { if (event.type === 'perf') this.perf.push(event); });
+    this.diagnosticsEnabled = diagnostics;
+    if (diagnostics) this.observeLifecycle();
+    this.stopWorklet = this.mixer.on((event) => {
+      if (event.type === 'perf') {
+        this.perf.push(event);
+        if (this.diagnosticsEnabled && event.starvedMs) {
+          this.diagnostic('render-ahead-dry', `${event.starvedMs.toFixed(1)} ms across decks in the last worklet window`);
+        }
+      }
+      else if (event.type === 'loaded') this.diagnostic('deck-loaded', `Deck ${event.deck + 1} · ${event.meta.format}`);
+      else if (event.type === 'ended') this.diagnostic('deck-ended', `Deck ${event.deck + 1}`);
+      else if (event.type === 'error') this.diagnostic('deck-error', `Deck ${event.deck + 1} · ${event.error.code}`);
+    });
     this.mixer.send({ type: 'perf', deck: 0, on: true });
     this.frameRequest = requestAnimationFrame(this.frame);
     if (typeof PerformanceObserver !== 'undefined' && PerformanceObserver.supportedEntryTypes?.includes('longtask')) {
@@ -225,7 +262,10 @@ export class BenchmarkTelemetry {
       splitter.connect(analyser, channel);
       return { analyser, samples: new Float32Array(analyser.fftSize) };
     });
-    this.signalTimer = setInterval(() => this.signal.push(this.readSignal()), 50);
+    this.signalTimer = setInterval(() => {
+      this.signal.push(this.readSignal());
+      if (this.diagnosticsEnabled && this.signal.length % 5 === 0) this.captureDropouts();
+    }, 50);
     if (!recording) return;
     try {
       this.stopRecording = startRecording(this.mixer);
@@ -284,11 +324,53 @@ export class BenchmarkTelemetry {
     this.timeline.push({ offsetMs: Math.round(performance.now() - this.origin), label, detail });
   }
 
+  diagnostic(event: string, detail?: string, snapshotHeap = false): void {
+    if (!this.diagnosticsEnabled) return;
+    this.addDiagnostic({ event, detail, offsetMs: Math.round(performance.now() - this.origin),
+      ...(snapshotHeap ? { heap: readJsHeap() } : {}) });
+  }
+
+  private addDiagnostic(event: DiagnosticEvent): void {
+    if (this.diagnostics.length < MAX_DIAGNOSTIC_EVENTS) this.diagnostics.push(event);
+    else this.droppedDiagnosticEvents++;
+  }
+
+  private observeLifecycle(): void {
+    this.lifecycle = new AbortController();
+    const { signal } = this.lifecycle;
+    this.diagnostic('benchmark-start', this.mixer.ctx.state, true);
+    this.lastOutput = readOutputStats(this.mixer.ctx);
+    document.addEventListener('visibilitychange', () => {
+      this.lastFrame = undefined;
+      this.diagnostic('visibility', document.visibilityState, true);
+    }, { signal });
+    for (const type of ['pagehide', 'pageshow'] as const) {
+      window.addEventListener(type, (event) => {
+        this.diagnostic(type, `persisted=${event.persisted}`, true);
+      }, { signal });
+    }
+    this.mixer.ctx.addEventListener('statechange', () => this.diagnostic('audio-context', this.mixer.ctx.state), { signal });
+  }
+
+  private captureDropouts(): void {
+    const output = readOutputStats(this.mixer.ctx);
+    const previous = this.lastOutput;
+    this.lastOutput = output;
+    if (!previous || previous.source !== output.source) return;
+    const events = counterDelta(previous.events, output.events);
+    const duration = counterDelta(previous.ms, output.ms);
+    if (events || duration) {
+      this.diagnostic('browser-dropout', `${events ?? 'n/a'} events · ${metric(duration)} ms since the previous sample`);
+    }
+  }
+
   async stop(): Promise<RecordingResult> {
     this.captureOutputLatencies();
     const missingRecording = this.recordingEnabled ? { error: 'Mix recording did not start.' } : {};
     if (!this.running) return missingRecording;
     this.running = false;
+    if (this.diagnosticsEnabled) this.captureDropouts();
+    this.lifecycle?.abort();
     if (this.frameRequest !== undefined) cancelAnimationFrame(this.frameRequest);
     clearInterval(this.signalTimer);
     if (this.splitter) {
@@ -328,12 +410,14 @@ export function makeBenchmarkReport(telemetry: BenchmarkTelemetry, result: {
     failureCount, skipCount, passCount: cases.length - failureCount - skipCount,
     startedAt: telemetry.startedAt, endedAt: new Date().toISOString(),
     environment: telemetry.environment, cases, coverage, timeline: telemetry.timeline,
+    diagnostics: telemetry.diagnostics, droppedDiagnosticEvents: telemetry.droppedDiagnosticEvents,
     recording: { requested: recording !== undefined, mimeType: recording?.mimeType ?? null,
       bytes: recording?.blob?.size ?? 0, error: recording?.error ?? null },
     notes: [
       'Pass means functional checks passed. Dropouts, dry buffers and budget overruns are reported separately.',
       'Worklet windows that start before a measurement are excluded using the audio clock.',
       'Render-ahead starvation and browser output dropouts are independent measurements.',
+      'Heap snapshots, where available, are browser estimates of JavaScript memory. They cannot establish process RAM, worker/WASM memory or a leak.',
       ...(recording ? ['The recording taps the mixer before the browser and the output device.'] : []),
       ...notes,
     ],
@@ -406,6 +490,15 @@ function reportText(report: BenchmarkReport): string {
   if (recording.error) lines.push(recording.error);
   if (timeline.length) lines.push('', 'Playback timeline', ...timeline.map((item) =>
     `${clock(item.offsetMs)} ${item.label}${item.detail ? ` · ${item.detail}` : ''}`));
+  if (report.diagnostics.length) {
+    lines.push('', 'Diagnostics (milliseconds since benchmark start)');
+    for (const { offsetMs, event, detail, durationMs, heap } of report.diagnostics) {
+      const duration = durationMs === undefined ? '' : ` · ${durationMs} ms`;
+      const memory = heap === undefined ? '' : ` · JS heap ${heap ? `${(heap.usedBytes / 1048576).toFixed(1)} MiB used` : 'unavailable'}`;
+      lines.push(`${offsetMs} ${event}${detail ? ` · ${detail}` : ''}${duration}${memory}`);
+    }
+    if (report.droppedDiagnosticEvents) lines.push(`${report.droppedDiagnosticEvents} additional events omitted`);
+  }
   lines.push('', ...report.notes);
   return lines.join('\n') + '\n';
 }

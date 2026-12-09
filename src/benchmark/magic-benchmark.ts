@@ -13,9 +13,10 @@ interface MagicBenchmark {
   signal: AbortSignal;
   data: Record<string, unknown>;
   status(text: string): void;
+  progress(fraction: number): void;
 }
 
-export async function runMagicBenchmark({ player, fixtures, start, signal, data, status }: MagicBenchmark): Promise<void> {
+export async function runMagicBenchmark({ player, fixtures, start, signal, data, status, progress }: MagicBenchmark): Promise<void> {
   const xm = fixtures.find(({ format }) => format === 'XM')?.track;
   const gsf = fixtures.find(({ format }) => format === 'MINIGSF')?.track;
   if (!xm || !gsf) throw new Error('Missing Magic Mix audio fixtures');
@@ -104,6 +105,7 @@ export async function runMagicBenchmark({ player, fixtures, start, signal, data,
   });
   const showProgress = setInterval(() => {
     if (saved.size === tracks.length) downloadFinished ??= performance.now();
+    progress(saved.size / tracks.length);
     status(`${saved.size}/${tracks.length} saved · ${completedAt ? 'Crossfade complete' : 'Auto DJ playback'}`);
   }, 100);
   try {

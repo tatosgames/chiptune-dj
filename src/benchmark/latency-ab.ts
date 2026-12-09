@@ -2,8 +2,9 @@ import { Mixer } from '../audio/mixer';
 import { resetOutputLatency } from '../audio/output-stats';
 import { DEFAULT_AUTODJ, Player, type Track } from '../dj/player';
 import { loadBenchmarkFixtures } from './fixtures';
+import { benchmarkProgress } from './progress';
 import { benchmarkArtifacts, BenchmarkTelemetry, makeBenchmarkReport, uploadBenchmarkArtifacts,
-  type BenchmarkCase } from './report';
+  readJsHeap, type BenchmarkCase } from './report';
 
 type Hint = 'playback' | 'interactive';
 type Phase = 'Steady playback' | 'Crossfade';
@@ -64,6 +65,7 @@ export function mountLatencyAB(app: HTMLElement, params: URLSearchParams): void 
   const status = document.createElement('p');
   status.setAttribute('role', 'status');
   const actions = document.createElement('div');
+  const progress = benchmarkProgress();
   actions.className = 'row';
   const start = document.createElement('button');
   start.textContent = 'Start audio';
@@ -72,7 +74,7 @@ export function mountLatencyAB(app: HTMLElement, params: URLSearchParams): void 
   stop.textContent = 'Stop';
   stop.hidden = true;
   actions.append(start, stop);
-  section.append(title, status, actions);
+  section.append(title, status, progress.element, actions);
   app.append(section);
 
   const pairs = pairsFrom(params);
@@ -87,6 +89,11 @@ export function mountLatencyAB(app: HTMLElement, params: URLSearchParams): void 
     const suiteStart = performance.now();
     const order: Hint[][] = Array.from({ length: pairs }, (_, i) =>
       i % 2 ? ['interactive', 'playback'] : ['playback', 'interactive']);
+    const memoryCycles: {
+      pair: number; hint: Hint; offsetMs: number; state: AudioContextState;
+      beforeOpen: ReturnType<typeof readJsHeap>; beforeClose: ReturnType<typeof readJsHeap>; afterClose: ReturnType<typeof readJsHeap>;
+    }[] = [];
+    progress.start(pairs * 2);
     let reportTelemetry: BenchmarkTelemetry | undefined;
     let tracks: [Track, Track] | undefined;
     let fixturePreparationMs: number | undefined;
@@ -107,6 +114,7 @@ export function mountLatencyAB(app: HTMLElement, params: URLSearchParams): void 
           signal.throwIfAborted();
           const label = `Pair ${index + 1} of ${pairs} · ${hint}`;
           status.textContent = label;
+          const beforeOpen = readJsHeap();
           const mixer = new Mixer(hint);
           const telemetry = new BenchmarkTelemetry(mixer);
           reportTelemetry ??= telemetry;
@@ -175,15 +183,20 @@ export function mountLatencyAB(app: HTMLElement, params: URLSearchParams): void 
               if (initialized) player.stop();
               await telemetry.stop();
             } finally {
+              const beforeClose = readJsHeap();
               await mixer.close();
+              memoryCycles.push({ pair: index + 1, hint, offsetMs: msSince(suiteStart), state: mixer.ctx.state,
+                beforeOpen, beforeClose, afterClose: readJsHeap() });
             }
           }
+          progress.complete();
         }
       }
     } catch (error) {
       cases.push({ name: 'A/B stopped', status: 'fail', detail: error instanceof Error ? error.message : String(error) });
     } finally {
       finished = true;
+      progress.stop();
       document.removeEventListener('visibilitychange', stopWhenHidden);
       void lock?.release().catch(() => {});
       stop.hidden = true;
@@ -228,11 +241,12 @@ export function mountLatencyAB(app: HTMLElement, params: URLSearchParams): void 
       };
     });
     const report = makeBenchmarkReport(reportTelemetry, {
-      cases, coverage: { suite: 'latency-ab', pairs, order, fixturePreparationMs, comparison },
+      cases, coverage: { suite: 'latency-ab', pairs, order, fixturePreparationMs, comparison, memoryCycles },
       notes: [
         'Each trial starts a fresh audio context. The same prefetched bytes are used throughout.',
         'Latency hints are requested browser settings. Output statistics and first mixer signal do not measure physical tap-to-sound latency.',
         'A/B runs without recording to keep recorder overhead out of the comparison.',
+        'Each memory sample after closing is immediate. The browser may reclaim JavaScript memory later.',
       ],
     });
     if (report.status === 'pass' && comparison.some(({ comparablePairs }) => comparablePairs < pairs)) {

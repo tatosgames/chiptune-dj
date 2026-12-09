@@ -331,7 +331,9 @@ export class StreamProducer {
   private async waitForSpace(): Promise<void> {
     const { control } = this.ring;
     const read = Atomics.load(control, C_READ);
-    Atomics.store(control, C_WAITING, 1);
+    // Let the reader consume about a quarter of the active lead before requesting another batch.
+    // The full ring can hold much more than the lead used for mute and tempo changes.
+    Atomics.store(control, C_WAITING, Math.floor(this.lead * 3 / 4));
     const waitAsync = (Atomics as { waitAsync?: (a: Int32Array, i: number, v: number, t: number) => { async: boolean; value: Promise<string> | string } }).waitAsync;
     if (waitAsync) {
       const result = waitAsync(control, C_READ, read, WAIT_MS);

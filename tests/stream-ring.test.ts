@@ -15,7 +15,7 @@ import type { MixerCommand, MixerEvent } from '../src/audio/protocol';
 import { StreamEngine } from '../src/audio/stream-engine';
 import { StreamProducer, type PortLike, type StreamCommand } from '../src/audio/stream-producer';
 import {
-  BLOCK, C_READ, C_RESTARTABLE, C_WRITE, M_ENDED, M_EPOCH, M_HEAD, META_INTS, createRing, filled, ringViews,
+  BLOCK, C_READ, C_RESTARTABLE, C_WAITING, C_WRITE, M_ENDED, M_EPOCH, M_HEAD, META_INTS, createRing, filled, ringViews,
 } from '../src/audio/stream-ring';
 import { detectFormat, rendersAhead } from '../src/formats/registry';
 
@@ -154,6 +154,29 @@ function streamed(track: Track) {
 }
 
 describe('decoders rendered ahead in a worker', () => {
+  it('lets the reader use the buffered lead before waking a short-lead decoder', () => {
+    const ring = createRing(RATE);
+    const { control, meta } = ringViews(ring);
+    const engine = new StreamEngine(ring, { postMessage() {} } as unknown as MessagePort, RATE);
+    const buffered = 56;
+    const refill = 42;
+    engine.begin(1);
+    for (let slot = 0; slot < buffered; slot++) meta[slot * META_INTS + M_EPOCH] = 1;
+    Atomics.store(control, C_WRITE, buffered * BLOCK);
+    Atomics.store(control, C_WAITING, refill * BLOCK);
+    expect(engine.stepAdoption()).toBe(true);
+
+    for (let block = refill; block < buffered - 1; block++) {
+      engine.render(BLOCK);
+      expect(Atomics.load(control, C_WAITING)).toBe(refill * BLOCK);
+    }
+
+    engine.render(BLOCK);
+    expect(filled(control)).toBe(refill * BLOCK);
+    expect(Atomics.load(control, C_WAITING)).toBe(0);
+    expect(engine.takeStarved()).toBe(0);
+  });
+
   it('keeps the heard metadata even if the producer immediately reuses the released slot', () => {
     const ring = createRing(1000);
     const { audio, blocks, control, meta } = ringViews(ring);

@@ -2,11 +2,11 @@ import { AppError } from '../errors';
 import { reportError } from '../error-center';
 import type { Track } from '../dj/player';
 import { detectFormat, isCompanionExtension, playableExtension } from '../formats/registry';
-import { readTags, type TrackTags } from '../formats/tags';
+import { readTags } from '../formats/tags';
 import { archiveAudioSizeAllowed } from './archive-index.mjs';
 import { chiptunePage, EMPTY_COLLECTION_STATE, type CollectionState, type CollectionTrack } from './collection';
 import { readMidiTempo } from './midi-tempo';
-import { companionReferences, localPsfCompanions, psfLibraryNames, resolveCompanions } from './psf-companions';
+import { companionReferences, resolveCompanions } from './psf-companions';
 
 interface StoredFile {
   id: string;
@@ -25,11 +25,24 @@ export interface MagicAudio {
   companions?: Record<string, ArrayBuffer>;
 }
 
+type LocalTrackMetadata = CollectionTrack & { fileRevision?: string };
+
+interface FileMetadata {
+  id: string;
+  filename: string;
+  addedAt: number;
+  track?: LocalTrackMetadata;
+  companions?: 'stored' | 'psf' | 'pdx';
+}
+
 const DB_NAME = 'chiptune-dj';
 const STORE = 'files';
+const METADATA_STORE = 'file-metadata';
 const STATE_STORE = 'collection';
 const MAGIC_DB_NAME = 'chiptune-dj-magic-mix';
 const MAGIC_AUDIO_STORE = 'audio';
+const MAX_CACHED_FILES = 24;
+const MAX_CACHED_BYTES = 16 * 1024 * 1024;
 
 export interface LibraryTrack extends CollectionTrack {
   getData: Track['getData'];
@@ -42,10 +55,10 @@ export function supportedFormat(ext: string): boolean {
   return playableExtension(ext);
 }
 
-function openDb(name: string, version: number, upgrade: (db: IDBDatabase) => void): Promise<IDBDatabase> {
+function openDb(name: string, version: number, upgrade: (db: IDBDatabase, transaction: IDBTransaction) => void): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
     const req = indexedDB.open(name, version);
-    req.onupgradeneeded = () => upgrade(req.result);
+    req.onupgradeneeded = () => upgrade(req.result, req.transaction!);
     req.onsuccess = () => {
       req.result.onversionchange = () => req.result.close();
       resolve(req.result);
@@ -75,12 +88,6 @@ function catalogFileUrl(base: string, file: string): string {
   return `${base}${parts.map((part) => encodeURI(part).replace(/[?#]/g, encodeURIComponent)).join('/')}`;
 }
 
-/** Tags written in a local console file (src/formats/tags.ts); VGZ stays compressed here, so it shows its file name. */
-function fileTags(file: StoredFile): TrackTags | undefined {
-  const bytes = new Uint8Array(file.data);
-  return detectFormat(bytes, extOf(file.name))?.family === 'console' ? readTags(bytes) : undefined;
-}
-
 function extOf(name: string): string {
   const m = /\.([^.]+)$/.exec(name);
   return m ? m[1].toUpperCase() : '';
@@ -90,16 +97,68 @@ export function titleFromFile(name: string): string {
   return name.replace(/\.[^.]+$/, '').replace(/^(mod|xm|s3m|it)\./i, '');
 }
 
+function fileMetadata(file: StoredFile): FileMetadata {
+  const { id, name: filename, addedAt, fileRevision, data, track, companions } = file;
+  const metadata: FileMetadata = { id, filename, addedAt };
+  const ext = track?.ext ?? extOf(filename);
+  if (isCompanionExtension(extOf(filename))) return metadata;
+
+  const bytes = new Uint8Array(data);
+  const format = detectFormat(bytes, ext);
+  const tags = !track && format?.family === 'console' ? readTags(bytes) : undefined;
+  metadata.track = {
+    id, fileRevision, name: track?.name ?? tags?.title ?? titleFromFile(filename), source: 'local', ext,
+    platform: track?.platform ?? /^([A-Z0-9]{3}) - /.exec(filename)?.[1],
+    game: track?.game ?? tags?.game, artist: track?.artist ?? tags?.artist,
+    page: track?.page, description: track?.description, durationMs: track?.durationMs,
+    bpm: readMidiTempo(data) ?? track?.bpm, playable: supportedFormat(ext) || !!format,
+  };
+  if (companions && Object.keys(companions).length) metadata.companions = 'stored';
+  else {
+    const references = companionReferences(data);
+    if (references.names.length) metadata.companions = references.required ? 'psf' : 'pdx';
+  }
+  return metadata;
+}
+
+function writeFile(db: IDBDatabase, file: StoredFile): Promise<void> {
+  const metadata = fileMetadata(file);
+  return new Promise((resolve, reject) => {
+    const transaction = db.transaction([STORE, METADATA_STORE], 'readwrite');
+    transaction.oncomplete = () => resolve();
+    transaction.onabort = () => reject(transaction.error);
+    try {
+      transaction.objectStore(STORE).put(file);
+      transaction.objectStore(METADATA_STORE).put(metadata);
+    } catch (error) {
+      transaction.abort();
+      reject(error);
+    }
+  });
+}
+
 /** Tracks from the bundled set (public/set) plus files the user added, kept in IndexedDB. */
 export class Library {
   private db: Promise<IDBDatabase> | null = null;
   private magicDb: Promise<IDBDatabase> | null = null;
-  private cache = new Map<string, Promise<ArrayBuffer>>();
+  private readonly cache = new Map<string, { audio: MagicAudio; bytes: number }>();
+  private readonly pending = new Map<string, Promise<MagicAudio>>();
+  private cacheBytes = 0;
 
   private database(): Promise<IDBDatabase> {
-    this.db ??= openDb(DB_NAME, 2, (db) => {
+    this.db ??= openDb(DB_NAME, 3, (db, transaction) => {
       if (!db.objectStoreNames.contains(STORE)) db.createObjectStore(STORE, { keyPath: 'id' });
       if (!db.objectStoreNames.contains(STATE_STORE)) db.createObjectStore(STATE_STORE);
+      if (db.objectStoreNames.contains(METADATA_STORE)) return;
+      const metadata = db.createObjectStore(METADATA_STORE, { keyPath: 'id' });
+      // Upgrade existing libraries one file at a time. Later opens read only the metadata store.
+      const request = transaction.objectStore(STORE).openCursor();
+      request.onsuccess = () => {
+        const cursor = request.result;
+        if (!cursor) return;
+        metadata.put(fileMetadata(cursor.value as StoredFile));
+        cursor.continue();
+      };
     });
     return this.db;
   }
@@ -208,44 +267,42 @@ export class Library {
 
   async localTracks(): Promise<LibraryTrack[]> {
     const db = await this.database();
-    const all = await tx<StoredFile[]>(db, 'readonly', (s) => s.getAll() as IDBRequest<StoredFile[]>);
-    const libraries = new Map<string, ArrayBuffer>();
-    for (const file of all.sort((a, b) => a.addedAt - b.addedAt)) {
-      if (isCompanionExtension(extOf(file.name))) libraries.set(file.name, file.data);
+    const files = await tx<FileMetadata[]>(db, 'readonly', (s) => s.getAll(), METADATA_STORE);
+    files.sort((a, b) => a.addedAt - b.addedAt);
+    const libraries = new Map<string, string>();
+    const librariesByLowercase = new Map<string, string>();
+    for (const { id, filename, track } of files) {
+      if (!track) libraries.set(filename, id);
     }
-    return all
-      .filter((file) => !isCompanionExtension(extOf(file.name)))
-      .map((f) => ({ f, tags: f.track ? undefined : fileTags(f) }))
-      .map(({ f, tags }) => ({
-        id: f.id,
-        ...(f.fileRevision === undefined ? {} : { fileRevision: f.fileRevision }),
-        name: f.track?.name ?? tags?.title ?? titleFromFile(f.name),
-        source: 'local' as const,
-        ext: f.track?.ext ?? extOf(f.name),
-        platform: f.track?.platform ?? /^([A-Z0-9]{3}) - /.exec(f.name)?.[1],
-        game: f.track?.game ?? tags?.game,
-        artist: f.track?.artist ?? tags?.artist,
-        page: f.track?.page,
-        description: f.track?.description,
-        bpm: readMidiTempo(f.data) ?? f.track?.bpm,
-        ...(f.track?.durationMs === undefined ? {} : { durationMs: f.track.durationMs }),
-        playable: supportedFormat(f.track?.ext ?? extOf(f.name)) || !!detectFormat(new Uint8Array(f.data)),
-        getData: () =>
-          this.cached(f.id, async () => {
-            const row = await tx<StoredFile>(db, 'readonly', (s) => s.get(f.id) as IDBRequest<StoredFile>);
-            if (!row) throw new AppError('STORAGE_FAILED', 'This file is no longer in the app storage');
-            return row.data;
-          }),
-        getCompanions: f.companions && Object.keys(f.companions).length
-          ? async () => Object.fromEntries(Object.entries(f.companions!).map(([path, bytes]) => [path, bytes.slice(0)]))
-          : psfLibraryNames(f.data).length ? async () => localPsfCompanions(f.data, libraries)
-          : companionReferences(f.data).names.length ? async () => resolveCompanions(f.data, async (path) => {
-            // An MDX song names its PDX bank in any case; match an added .pdx file by name.
-            const wanted = path.split('/').pop()!.toLowerCase();
-            for (const [name, bytes] of libraries) if (name.toLowerCase() === wanted) return bytes.slice(0);
-            return undefined;
-          }) : undefined,
-      }));
+    for (const [filename, id] of libraries) {
+      const lower = filename.toLowerCase();
+      if (!librariesByLowercase.has(lower)) librariesByLowercase.set(lower, id);
+    }
+    return files.flatMap(({ id, track, companions }) => track ? [{
+      ...track,
+      getData: async () => (await this.storedAudio(db, id)).data,
+      getCompanions: companions ? async () => {
+        const audio = await this.storedAudio(db, id);
+        if (companions === 'stored') return audio.companions ?? {};
+        return resolveCompanions(audio.data, async (path) => {
+          const name = path.slice(path.lastIndexOf('/') + 1);
+          const key = companions === 'psf' ? libraries.get(name)
+            : librariesByLowercase.get(name.toLowerCase());
+          if (key === undefined && companions === 'psf') {
+            throw new AppError('CORRUPT_FILE', `Add the companion file ${name} to play this track`, { details: { path } });
+          }
+          return key === undefined ? undefined : (await this.storedAudio(db, key)).data;
+        });
+      } : undefined,
+    }] : []);
+  }
+
+  private storedAudio(db: IDBDatabase, id: string): Promise<MagicAudio> {
+    return this.cached(`stored:${id}`, async () => {
+      const row = await tx<StoredFile | undefined>(db, 'readonly', (s) => s.get(id));
+      if (!row) throw new AppError('STORAGE_FAILED', 'This file is no longer in the app storage');
+      return { data: row.data, companions: row.companions };
+    });
   }
 
   async importOnline(track: CollectionTrack, data: ArrayBuffer, companions?: Record<string, ArrayBuffer>): Promise<void> {
@@ -255,8 +312,8 @@ export class Library {
       bpm: readMidiTempo(data) ?? track.bpm,
     };
     const file = { id: track.id, name: track.name, size: data.byteLength, addedAt: Date.now(), data, track: record, companions };
-    await tx(db, 'readwrite', (s) => s.put(file));
-    this.cache.delete(track.id);
+    await writeFile(db, file);
+    this.invalidateAudio(`stored:${track.id}`);
   }
 
   async collectionState(): Promise<CollectionState> {
@@ -295,8 +352,8 @@ export class Library {
           id: `local:${file.name}:${file.size}`, name: file.name, size: file.size, addedAt: Date.now() + added, data,
           fileRevision: crypto.getRandomValues(new Uint32Array(2)).join('-'),
         };
-        await tx(db, 'readwrite', (s) => s.put(row));
-        this.cache.delete(row.id);
+        await writeFile(db, row);
+        this.invalidateAudio(`stored:${row.id}`);
       } catch (err) {
         reportError(new AppError('STORAGE_FAILED', `${file.name} could not be saved in the app`, { cause: err, details: { fileName: file.name, sizeBytes: file.size } }), 'library.addFiles');
         continue;
@@ -306,27 +363,56 @@ export class Library {
     return added;
   }
 
-  private fetchAudio(id: string, url: string, message: string, priority: RequestPriority = 'high'): Promise<ArrayBuffer> {
-    return this.cached(id, async () => {
+  private async fetchAudio(id: string, url: string, message: string, priority: RequestPriority = 'high'): Promise<ArrayBuffer> {
+    const audio = await this.cached(id, async () => {
       const response = await fetch(url, { priority });
       if (!response.ok || response.headers.get('Content-Type')?.startsWith('text/html')) {
         throw new AppError('NETWORK_FAILED', message, { details: { url, status: response.status } });
       }
-      return response.arrayBuffer();
+      return { data: await response.arrayBuffer() };
     });
+    return audio.data;
   }
 
-  private async cached(id: string, fetcher: () => Promise<ArrayBuffer>): Promise<ArrayBuffer> {
-    let data = this.cache.get(id);
-    if (!data) {
-      data = fetcher();
-      this.cache.set(id, data);
+  private invalidateAudio(id: string): void {
+    const entry = this.cache.get(id);
+    if (entry) {
+      this.cacheBytes -= entry.bytes;
+      this.cache.delete(id);
     }
+    this.pending.delete(id);
+  }
+
+  private async cached(id: string, load: () => Promise<MagicAudio>): Promise<MagicAudio> {
+    const entry = this.cache.get(id);
+    if (entry) {
+      this.cache.delete(id);
+      this.cache.set(id, entry);
+      return entry.audio;
+    }
+    const pending = this.pending.get(id);
+    if (pending) return pending;
+
+    const request = load();
+    this.pending.set(id, request);
     try {
-      return await data;
-    } catch (error) {
-      if (this.cache.get(id) === data) this.cache.delete(id);
-      throw error;
+      const audio = await request;
+      if (this.pending.get(id) === request) this.rememberAudio(id, audio);
+      return audio;
+    } finally {
+      if (this.pending.get(id) === request) this.pending.delete(id);
+    }
+  }
+
+  private rememberAudio(id: string, audio: MagicAudio): void {
+    const bytes = Object.values(audio.companions ?? {}).reduce((total, file) => total + file.byteLength, audio.data.byteLength);
+    if (bytes > MAX_CACHED_BYTES) return;
+    this.cache.set(id, { audio, bytes });
+    this.cacheBytes += bytes;
+    for (const [oldest, entry] of this.cache) {
+      if (this.cache.size <= MAX_CACHED_FILES && this.cacheBytes <= MAX_CACHED_BYTES) break;
+      this.cache.delete(oldest);
+      this.cacheBytes -= entry.bytes;
     }
   }
 }

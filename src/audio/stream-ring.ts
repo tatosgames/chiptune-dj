@@ -24,7 +24,7 @@ export const HEAD_INTS = 13;
 /** Control words. */
 export const C_WRITE = 0;
 export const C_READ = 1;
-/** The writer waits for space: the reader wakes it once enough was read. */
+/** Zero if the writer is running, otherwise the buffered frame count at which the reader wakes it. */
 export const C_WAITING = 2;
 export const C_BLOCKS = 3;
 /**

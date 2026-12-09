@@ -239,12 +239,13 @@ export class StreamEngine implements DeckEngine {
     if (skipped) this.wake();
   }
 
-  /** Wakes the worker once a quarter of the ring is free. */
+  /** Wakes the worker at its refill threshold, which depends on the active lead. */
   private wake(): void {
-    const { control, blocks } = this.ring;
-    if (Atomics.load(control, C_WAITING) && filled(control) <= blocks * BLOCK * 3 / 4) {
-      Atomics.store(control, C_WAITING, 0);
-      Atomics.notify(control, C_READ);
+    const { control } = this.ring;
+    const threshold = Atomics.load(control, C_WAITING);
+    if (threshold > 0 && filled(control) <= threshold &&
+      Atomics.compareExchange(control, C_WAITING, threshold, 0) === threshold) {
+      Atomics.notify(control, C_READ, 1);
     }
   }
 

@@ -2,8 +2,10 @@ import { capabilitiesOf } from '../audio/deck-engine';
 import type { Mixer } from '../audio/mixer';
 import { streamingAvailable } from '../audio/stream-ring';
 import { DEFAULT_AUTODJ, type Player, type Track } from '../dj/player';
+import { Library } from '../library/library';
 import type { Visualizer } from '../ui/visualizer';
 import { loadBenchmarkFixtures, observeArcadeFixture, type BenchmarkFixture } from './fixtures';
+import { benchmarkProgress } from './progress';
 import {
   benchmarkArtifacts, BenchmarkTelemetry, makeBenchmarkReport, uploadBenchmarkArtifacts,
   type BenchmarkCase, type PhaseMetrics,
@@ -64,6 +66,7 @@ function controls(app: HTMLElement, titleText: string) {
   const status = document.createElement('p');
   status.setAttribute('role', 'status');
   status.textContent = 'Waiting for audio';
+  const progress = benchmarkProgress();
   const actions = document.createElement('div');
   actions.className = 'row';
   const stop = document.createElement('button');
@@ -79,9 +82,9 @@ function controls(app: HTMLElement, titleText: string) {
       actions.append(link);
     }
   }
-  panel.append(title, status, actions);
+  panel.append(title, status, progress.element, actions);
   app.prepend(panel);
-  return { panel, status, actions, stop };
+  return { panel, status, actions, stop, progress };
 }
 
 export function mountBenchmark(view: BenchmarkView): void {
@@ -89,6 +92,7 @@ export function mountBenchmark(view: BenchmarkView): void {
   const mode = params.get('benchmark') === 'runner' ? params.get('suite') : params.get('benchmark');
   const arcadeOnly = mode === 'arcade';
   const magicOnly = mode === 'magic';
+  const recordAudio = params.get('benchmarkRecord') !== '0';
   const ui = controls(app, magicOnly ? 'Magic Mix with Auto DJ' : arcadeOnly ? 'Arcade load benchmark' : 'Benchmark');
   const controller = new AbortController();
   const { signal } = controller;
@@ -114,12 +118,14 @@ export function mountBenchmark(view: BenchmarkView): void {
     signal.throwIfAborted();
     player.setPlaylist(playlist);
     const startTime = performance.now();
+    telemetry.diagnostic('track-load-start', track.name);
     await bounded(player.playIndex(player.playlist.findIndex(({ id }) => id === track.id)),
       signal, 'Track loading timed out');
     assert(!player.error, player.error ?? '');
     assert(player.track?.id === track.id, 'Player did not load the requested track');
     const loadMs = elapsed(startTime);
     await audible();
+    telemetry.diagnostic('first-mixer-signal', track.name);
     return { loadMs, firstAudioMs: elapsed(startTime) };
   };
 
@@ -144,6 +150,7 @@ export function mountBenchmark(view: BenchmarkView): void {
       await pause();
       cursor = telemetry.begin();
       telemetry.mark(name);
+      telemetry.diagnostic('case-start', name, true);
       const playback = await work(data);
       cases.push({ name, status: 'pass', data, metrics: playback ?? telemetry.measure(cursor),
         measurement: playback ? 'steady playback' : 'scenario' });
@@ -154,6 +161,8 @@ export function mountBenchmark(view: BenchmarkView): void {
       player.setAutoDj(false);
       player.stop();
     }
+    telemetry.diagnostic('case-end', name, true);
+    ui.progress.complete();
   };
 
   const seek = async (data: Record<string, unknown>, crossfade: boolean) => {
@@ -182,6 +191,7 @@ export function mountBenchmark(view: BenchmarkView): void {
       if (event.state.info.pos === order && jumped) landedMs ??= wallMs;
     });
     try {
+      telemetry.diagnostic('seek-start', crossfade ? 'crossfade' : 'order');
       await bounded(player.seek(order, 0), signal, 'Seek command timed out');
       if (!crossfade && capabilities.grid) player.togglePlay();
       await until(() => landedMs !== undefined, signal, 'Seek did not reach the requested position', 8000);
@@ -217,6 +227,10 @@ export function mountBenchmark(view: BenchmarkView): void {
     const metrics = telemetry.measure(playback);
     if (ended || !player.playing) {
       data.endedDuringMeasurement = true;
+      if (meta.durationMs > 0 && meta.durationMs <= 2100) {
+        data.transportChecks = 'Fixture ended during the playback window';
+        return metrics;
+      }
       await pause();
       await start(fixture.track);
     }
@@ -254,6 +268,7 @@ export function mountBenchmark(view: BenchmarkView): void {
       data.fromPath = mixer.playbackPath(player.active);
       data.toPath = mixer.playbackPath(player.idle);
       const requested = performance.now();
+      telemetry.diagnostic('mix-requested', to.track.name);
       if (!player.mix) player.startMix('beat');
       await until(() => fadingAt !== undefined, signal, 'Crossfade did not start', 15_000);
       data.startMixMs = Math.max(0, Math.round(fadingAt! - requested));
@@ -304,9 +319,24 @@ export function mountBenchmark(view: BenchmarkView): void {
   };
 
   const runSuite = async (coverage: Awaited<ReturnType<typeof loadBenchmarkFixtures>>) => {
+    const probeOnline = params.get('benchmarkOnline') === '1';
+    const probeLibrary = params.get('benchmarkLibrary') === '1';
+    const skip = (name: string, detail: string) => {
+      cases.push({ name, status: 'skip', detail });
+      ui.progress.complete();
+    };
+    ui.progress.start(coverage.missingFormats.length + coverage.samples.length + 5 + Number(probeOnline) + Number(probeLibrary));
+    if (probeLibrary) {
+      await runCase('Library · read imported files', async (data) => {
+        const started = performance.now();
+        const files = await bounded(new Library().localTracks(), signal, 'Local library read timed out');
+        data.importedTracks = files.length;
+        data.readMs = elapsed(started);
+      });
+    }
     for (const format of coverage.missingFormats) {
       const detail = format === 'DSM' ? 'The bundled libxmp has no DSIK DSMF decoder' : 'No verified fixture';
-      cases.push({ name: `${format} coverage`, status: 'skip', detail });
+      skip(`${format} coverage`, detail);
     }
     for (const fixture of coverage.samples) {
       await runCase(`${fixture.format} · ${fixture.track.name}`, (data) => sample(fixture, data),
@@ -320,17 +350,20 @@ export function mountBenchmark(view: BenchmarkView): void {
       Object.assign(data, await start(tracker.track));
       await seek(data, true);
     });
-    else cases.push({ name: 'Player · live seek crossfade', status: 'skip', detail: 'Tracker fixture missing' });
+    else skip('Player · live seek crossfade', 'Tracker fixture missing');
     if (tracker && midi && heavy) {
       await runCase('Auto DJ · tracker to MIDI', (data) => transition(tracker, midi, data));
       await runCase('Auto DJ · MIDI to Mega Drive', (data) => transition(midi, heavy, data));
-    } else cases.push({ name: 'Auto DJ · mixed formats', status: 'skip', detail: 'Transition fixtures missing' });
+    } else {
+      skip('Auto DJ · tracker to MIDI', 'Transition fixtures missing');
+      skip('Auto DJ · MIDI to Mega Drive', 'Transition fixtures missing');
+    }
     if (heavy && secondHeavy) {
       await runCase('Auto DJ · two Mega Drive decks', (data) => transition(heavy, secondHeavy, data));
-    } else cases.push({ name: 'Auto DJ · two render-ahead decks', status: 'skip', detail: 'Transition fixtures missing' });
+    } else skip('Auto DJ · two render-ahead decks', 'Transition fixtures missing');
     if (tracker) await runCase('Visualizer · scroll and resume', (data) => visual(tracker, data));
-    else cases.push({ name: 'Visualizer', status: 'skip', detail: 'Tracker fixture missing' });
-    if (params.get('benchmarkOnline') === '1') {
+    else skip('Visualizer', 'Tracker fixture missing');
+    if (probeOnline) {
       await runCase('Online · Chiptune.app lookup, download and playback', (data) => onlineProbe(start, signal, data));
     }
   };
@@ -359,19 +392,22 @@ export function mountBenchmark(view: BenchmarkView): void {
       ui.status.textContent = 'Preparing samples';
       document.addEventListener('visibilitychange', keepScreenOn);
       void keepScreenOn();
-      telemetry.start();
+      telemetry.start({ recording: recordAudio, diagnostics: true });
       player.settings = { ...DEFAULT_AUTODJ, transition: 'fade', fadePatterns: 1 };
       player.setNormalize(true);
       coverage = await bounded(loadBenchmarkFixtures(), signal, 'Sample manifest timed out');
       assert(coverage.samples.length, 'No benchmark samples are available');
       if (magicOnly) {
+        ui.progress.start(1);
         const { runMagicBenchmark } = await import('./magic-benchmark');
         notes.push('Magic Mix uses repeatable HTTP fixtures and a simulated 429. Playback and crossfades run on the device.');
         const fixtures = coverage.samples;
         coverage = undefined;
         await runCase('Magic Mix · 64 offline tracks while Auto DJ plays', (data) =>
-          runMagicBenchmark({ player, fixtures, start, signal, data, status: (text) => { ui.status.textContent = text; } }));
+          runMagicBenchmark({ player, fixtures, start, signal, data, status: (text) => { ui.status.textContent = text; },
+            progress: ui.progress.partial }));
       } else if (arcadeOnly) {
+        ui.progress.start(2);
         const fixture = coverage.samples.find(({ profile }) => profile === 'arcade');
         assert(fixture, 'Arcade sample missing');
         coverage = { samples: [fixture], missingFormats: [] };
@@ -391,17 +427,26 @@ export function mountBenchmark(view: BenchmarkView): void {
       cases.push({ name: 'Benchmark completion', status: 'fail', detail });
     } finally {
       ui.stop.disabled = true;
+      ui.progress.stop();
       finished = true;
       document.removeEventListener('visibilitychange', keepScreenOn);
       void wakeLock?.release().catch(() => {});
       player.setAutoDj(false);
       player.stop();
     }
-    const recording = await telemetry.stop();
-    if (recording.error) {
+    ui.status.textContent = 'Preparing report';
+    const captured = await telemetry.stop();
+    const recording = recordAudio ? captured : undefined;
+    if (recording?.error) {
       notes.push(recording.error);
       cases.push({ name: 'Mix recording', status: 'fail', detail: recording.error });
-    } else cases.push({ name: 'Mix recording', status: 'pass' });
+    } else if (recording) cases.push({ name: 'Mix recording', status: 'pass' });
+    try {
+      await mixer.close();
+      telemetry.diagnostic('mixer-closed', mixer.ctx.state, true);
+    } catch (error) {
+      telemetry.diagnostic('mixer-close-error', String(error), true);
+    }
     const report = makeBenchmarkReport(telemetry, { cases, recording, notes, coverage: magicOnly ? { suite: 'magic-mix' } : coverage && {
       ...(arcadeOnly ? { suite: 'arcade-load' } : {}),
       fixtureFormats: [...new Set(coverage.samples.map(({ format }) => format))],
@@ -409,7 +454,6 @@ export function mountBenchmark(view: BenchmarkView): void {
         .map(({ data }) => data!.format))],
       missingFormats: coverage.missingFormats,
     } });
-    void mixer.close().catch(() => {});
     const artifacts = benchmarkArtifacts(report, recording);
     ui.status.textContent = `Functional checks · ${report.passCount} passed · ${report.failureCount} failed · ${report.skipCount} skipped`;
     for (const { name, blob } of artifacts) {
