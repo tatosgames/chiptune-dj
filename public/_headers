@@ -1,2 +1,8 @@
+# Cross-origin isolation: lets the audio thread share memory with a worker (SharedArrayBuffer). Every resource the
+# app loads is same-origin (online audio comes through /api), so nothing is blocked.
+/*
+  Cross-Origin-Opener-Policy: same-origin
+  Cross-Origin-Embedder-Policy: require-corp
+
 /catalog/chiptune-app/:snapshot/*
   Cache-Control: public, max-age=31536000, immutable

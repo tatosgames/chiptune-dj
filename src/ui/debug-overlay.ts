@@ -5,6 +5,7 @@
  * - Audio output: dropouts counted by the browser (AudioContext.playbackStats, where Chrome offers it) and how fast
  *   the audio clock runs against the wall clock (below 100% the output is falling behind). On Android the audio clock
  *   moves in large steps, so the one-second value swings around 100%; the 10 s average is the one to read.
+ * - Cross-origin isolation: whether the page may share memory between threads (SharedArrayBuffer).
  * - Main thread: display frame rate, long tasks, and the visualizer's own drawing cost and quality mode.
  * Tap it to fold it to one line.
  */
@@ -110,6 +111,7 @@ export function mountDebugOverlay(mixer: Mixer, visualizer: Visualizer): void {
     const clockText = Number.isNaN(clock) ? 'stopped'
       : `${percent(clock)} (${CLOCK_WINDOW} s ${Number.isNaN(average) ? 'measuring' : percent(average)})`;
     const dropText = underruns === undefined ? 'n/a' : `${underruns - last.underruns} (${(underrunMs - last.underrunMs).toFixed(0)} ms)`;
+    out.push(`isolated ${crossOriginIsolated ? 'yes' : 'no'} · shared memory ${typeof SharedArrayBuffer === 'function' ? 'yes' : 'no'}`);
     out.push(`output ${mixer.ctx.sampleRate} Hz · clock ${clockText} · dropouts/s ${dropText}${stats?.averageLatency !== undefined ? ` · latency ${(stats.averageLatency * 1000).toFixed(0)} ms` : ''}`);
     const v = visualizer.stats;
     out.push(`main ${Math.round(frames / Math.max(seconds, 0.001))} fps · worst frame ${worstFrame.toFixed(0)} ms · long tasks ${longTasks} (${longMs.toFixed(0)} ms)`);

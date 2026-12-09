@@ -6,6 +6,12 @@ import { VitePWA } from 'vite-plugin-pwa';
 
 const BUILD_TIME = new Date().toISOString();
 
+/** Same cross-origin isolation headers as public/_headers, for the dev server and preview. */
+const ISOLATION_HEADERS = {
+  'Cross-Origin-Opener-Policy': 'same-origin',
+  'Cross-Origin-Embedder-Policy': 'require-corp',
+};
+
 function commitSubject(): string {
   try {
     return execSync('git log -1 --format=%s', { encoding: 'utf8' }).trim();
@@ -37,6 +43,8 @@ export default defineConfig(({ mode }) => {
       __BUILD_TIME__: JSON.stringify(BUILD_TIME),
     },
     worker: { format: 'es' },
+    server: { headers: ISOLATION_HEADERS },
+    preview: { headers: ISOLATION_HEADERS },
     build: { target: 'es2022' },
     plugins: [
       versionManifest(buildId),
@@ -45,6 +53,9 @@ export default defineConfig(({ mode }) => {
         registerType: 'prompt',
         injectRegister: false,
         workbox: {
+          // Named after the isolation headers: files cached before them lack the headers (a worker script without
+          // them is refused in an isolated page), so a new name downloads everything again once.
+          cacheId: 'chiptune-dj-isolated',
           globPatterns: ['**/*.{js,css,html,wasm,json}', 'icons/*.png', 'icon.svg', 'set/**/*', 'soundfont/*.sf2'],
           maximumFileSizeToCacheInBytes: 4 * 1024 * 1024,
           // The song collection (about 16 MB) is not precached: a new version would wait for it before activating.
