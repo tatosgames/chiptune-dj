@@ -23,6 +23,22 @@ function setup(assets: Record<string, unknown>) {
 afterEach(() => vi.unstubAllGlobals());
 
 describe('published library archive', () => {
+  it('samples from visible Browse collections even when the archive uses their original names', async () => {
+    const entries = [
+      { ...track, id: 'hidden-midi', path: 'Demo MIDI/Game/Song.mid', ext: 'mid', sourceUrl: 1 },
+      { ...track, id: 'hidden-nes', path: 'Nintendo (NSFE)/Game/Song.nsfe', ext: 'nsfe', sourceUrl: 1 },
+      { ...track, id: 'hidden-rip', path: 'VGM Rips/Nintendo NES/Game/Song.vgz', ext: 'vgz', sourceUrl: 1 },
+      { ...track, id: 'hidden-medley', path: 'vgmusic.com MIDI/- Medleys -/Song.mid', ext: 'mid', sourceUrl: 1 },
+      { ...track, id: 'hidden-nes', path: 'Tracker/Demo/Visible.xm', sourceUrl: 1 },
+    ];
+    const { archive, signal } = setup({
+      'manifest.json': { ...manifest, chunks: { entries: 1, folders: 1 } },
+      'entries-0.json': entries,
+    });
+    const candidates = await archive.sampleMagicMix(signal, new Set(['Demo MIDI', 'Nintendo NES', 'VGMusic Medleys']));
+    expect(candidates.map(({ description }) => description)).toEqual(['Tracker/Demo/Visible.xm']);
+  });
+
   it('keeps tracks of unknown length and excludes tracks strictly below 20 seconds', async () => {
     const bucket = archiveBucket('t:demo');
     const entries = [

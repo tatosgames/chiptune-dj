@@ -1,8 +1,8 @@
 import { AppError } from '../errors';
 import { chiptunePage, isShortTrack, type CollectionTrack } from './collection';
 import { archiveAudioSizeAllowed, archiveBucket, archiveFileName, archivePlayableSource, archiveSourceUrl, archiveTitlePrefix, archiveTrackTitle, archiveWords } from './archive-index.mjs';
-import { archiveGameKey, archivePlatform } from './archive-platforms';
-import { archiveCollection } from './archive-visibility';
+import { archiveGameKey, archivePlatform, PLATFORM_SOURCES } from './archive-platforms';
+import { isHiddenArchivePath } from './archive-visibility';
 
 interface ArchiveManifest {
   schemaVersion: number;
@@ -57,7 +57,6 @@ export interface ArchiveFilters {
 
 const PAGE_SIZE = 48;
 const MAGIC_MIX_SAMPLE_CHUNKS = 16;
-const PLATFORM_SOURCES = new Set(['VGM Rips', 'vgmusic.com MIDI']);
 type ArchiveEntry = ArchiveDirectory | ArchiveFile;
 
 function archiveFileAllowed(file: ArchiveFile): boolean {
@@ -103,7 +102,7 @@ export class LibraryArchive {
       for (const { id, entries } of batch) {
         for (const [offset, entry] of entries.entries()) {
           if (entry.type !== 'file' || sampled.has(entry.id) || !archiveFileAllowed(entry) ||
-            hiddenCollections.has(archiveCollection(entry.path))) continue;
+            isHiddenArchivePath(entry.path, hiddenCollections)) continue;
           const track = toTrack(entry, true, bitIsSet(prefixes, id * chunkSize + offset));
           if (track.playable) sampled.set(entry.id, track);
         }
@@ -139,7 +138,7 @@ export class LibraryArchive {
     const current = Math.max(0, Math.min(page, pages - 1));
     const entries = await this.readFolderEntries(folder, manifest, signal, current);
     if (id === 0 && entries.some((entry) => entry.type === 'directory' &&
-      (PLATFORM_SOURCES.has(entry.name) || archivePlatform(entry, false) !== entry.name))) {
+      (PLATFORM_SOURCES.has(entry.name) || archivePlatform(entry.name, false) !== entry.name))) {
       return this.browseRoot(folder, online, manifest, signal);
     }
     return this.browsePage(folder.path, entries, current, pages, online, manifest);
@@ -194,7 +193,7 @@ export class LibraryArchive {
       this.readFolderEntries(await this.readFolder(id, manifest, signal), manifest, signal)))).flat();
     const platforms = new Map<string, ArchiveDirectory[]>();
     const addPlatform = (directory: ArchiveDirectory, nested: boolean) => {
-      const name = archivePlatform(directory, nested);
+      const name = archivePlatform(directory.name, nested);
       const sources = platforms.get(name) ?? [];
       sources.push(directory);
       platforms.set(name, sources);

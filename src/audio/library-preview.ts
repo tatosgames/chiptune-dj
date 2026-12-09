@@ -6,8 +6,8 @@ import type { ModuleMeta } from './xmp-engine';
 import { AppError } from '../errors';
 import { Mixer } from './mixer';
 
-type PreviewMixer = Pick<Mixer, 'init' | 'unlock' | 'on' | 'send' | 'load'> & {
-  ctx: Pick<AudioContext, 'state' | 'suspend' | 'close'>;
+type PreviewMixer = Pick<Mixer, 'init' | 'unlock' | 'on' | 'send' | 'load' | 'close'> & {
+  ctx: Pick<AudioContext, 'state' | 'suspend'>;
 };
 
 interface PreviewEngine {
@@ -26,7 +26,7 @@ export class LibraryPreview {
   private stopping: Promise<void> | null = null;
 
   constructor(
-    private main: Pick<Mixer, 'suspendForPreview' | 'resumeFromPreview'> & Partial<Pick<Mixer, 'analyzeAudio'>>,
+    private main: Pick<Mixer, 'suspendForPreview' | 'resumeFromPreview'> & Partial<Pick<Mixer, 'analyzeAudio' | 'cancelAudioAnalysis'>>,
     private onChange: () => void,
     private onError: (error: unknown) => void,
     private createMixer: () => PreviewMixer = () => new Mixer(),
@@ -39,6 +39,7 @@ export class LibraryPreview {
 
   async play(track: Track): Promise<void> {
     const revision = ++this.revision;
+    this.main.cancelAudioAnalysis?.('preview');
     this.busy = true;
     this.loading = true;
     this.id = track.id;
@@ -90,6 +91,7 @@ export class LibraryPreview {
   stop(): Promise<void> {
     if (!this.busy) return Promise.resolve();
     if (this.id === null && this.stopping) return this.stopping;
+    this.main.cancelAudioAnalysis?.('preview');
     const revision = ++this.revision;
     this.id = null;
     this.loading = false;
@@ -159,6 +161,7 @@ export class LibraryPreview {
   private async discard(engine: PreviewEngine): Promise<void> {
     if (this.engine !== engine) return;
     this.engine = null;
-    await engine.mixer.ctx.close().catch(this.onError);
+    this.pendingTempo = null;
+    await engine.mixer.close().catch(this.onError);
   }
 }

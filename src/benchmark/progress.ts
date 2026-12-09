@@ -36,7 +36,9 @@ export function benchmarkProgress() {
       timer = setInterval(() => render(true), 1000);
     },
     partial(value: number) {
-      fraction = Math.min(0.99, value);
+      const next = Math.min(0.99, value);
+      if (next === fraction) return;
+      fraction = next;
       render(true);
     },
     complete() {

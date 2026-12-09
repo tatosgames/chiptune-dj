@@ -118,7 +118,7 @@ export class MagicMix {
     this.message = '';
     this.host.changed();
     try {
-      const sampled = await this.archive.sampleMagicMix(new AbortController().signal, this.host.hiddenCollections?.() ?? new Set());
+      const sampled = await this.archive.sampleMagicMix(new AbortController().signal, new Set(this.host.hiddenCollections?.()));
       const candidates = sampled.map((track) => this.host.measured(track)).filter((track) => !isShortTrack(track.durationMs));
       const anchor = this.host.reference();
       const previous = this.tracks.map(({ id }) => id);

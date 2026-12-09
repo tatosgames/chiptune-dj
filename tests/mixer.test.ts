@@ -99,7 +99,7 @@ async function setupMixer(streaming = false, hint?: AudioContextLatencyCategory)
     emit({ type: 'loaded', deck, id, meta });
     return meta;
   };
-  return { mixer, loads, commands, workers, port, emit, load, loaded, metadata, contextOptions, closeContext,
+  return { mixer, loads, commands, workers, TestWorker, port, emit, load, loaded, metadata, contextOptions, closeContext,
     crash: () => processorError?.(new Event('processorerror')) };
 }
 
@@ -220,6 +220,51 @@ describe('Mixer load lifecycle', () => {
     await Promise.all([first, second]);
     expect(mixer.playbackPath(0)).toBe('worklet');
     expect(mixer.playbackPath(1)).toBe('render-ahead');
+  });
+
+  it.each(['worker', 'worklet'])('cleans up failed stream setup in the %s before retrying', async (failure) => {
+    const { mixer, loads, workers, TestWorker, port, load, loaded, metadata } = await setupMixer(true);
+    const channels: MessageChannel[] = [];
+    const NativeMessageChannel = MessageChannel;
+    vi.stubGlobal('MessageChannel', class extends NativeMessageChannel {
+      constructor() {
+        super();
+        vi.spyOn(this.port1, 'close');
+        vi.spyOn(this.port2, 'close');
+        channels.push(this);
+      }
+    });
+    const workerSend = TestWorker.prototype.postMessage;
+    const workletSend = port.postMessage;
+    if (failure === 'worker') {
+      vi.spyOn(TestWorker.prototype, 'postMessage').mockImplementation(function (this: InstanceType<typeof TestWorker>, request, transfer) {
+        if ('port' in request) throw new Error('Stream worker rejected the port');
+        workerSend.call(this, request, transfer);
+      });
+    } else {
+      port.postMessage = (command) => {
+        if (command.type === 'stream') throw new Error('Audio worklet rejected the port');
+        workletSend(command);
+      };
+    }
+
+    for (const attempt of [0, 1]) {
+      const pending = load(0);
+      await vi.waitFor(() => expect(workers[1]?.requests).toHaveLength(attempt + 1));
+      const abandonedWorker = workers[attempt === 0 ? 0 : 2];
+      expect(abandonedWorker.terminate).toHaveBeenCalledOnce();
+      expect(channels[attempt].port1.close).toHaveBeenCalledOnce();
+      expect(channels[attempt].port2.close).toHaveBeenCalled();
+
+      const opener = workers[1];
+      opener.openImage(opener.requests[attempt].id, metadata());
+      await vi.waitFor(() => expect(loads).toHaveLength(attempt + 1));
+      const meta = loaded(loads[attempt]);
+      expect(await pending).toBe(meta);
+      expect(mixer.playbackPath(0)).toBe('worklet');
+    }
+    expect(workers).toHaveLength(3);
+    await mixer.close();
   });
 
   it('rejects only the failed deck awaiting prefill and ignores late replies after recovery', async () => {

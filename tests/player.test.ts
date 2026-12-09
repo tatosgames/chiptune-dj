@@ -66,6 +66,11 @@ class FakeMixer implements MixerPort {
     const s = this.state[cmd.deck];
     if (cmd.type === 'play' && cmd.syncTo === undefined) s.playing = true;
     if (cmd.type === 'pause') s.playing = false;
+    if (cmd.type === 'unload') {
+      this.state[cmd.deck] = this.empty();
+      this.meta[cmd.deck] = null;
+    }
+    if (cmd.type === 'loopPattern') s.loopPattern = cmd.enabled;
     if (cmd.type === 'tempo') s.tempoFactor = cmd.factor;
   }
   async load(deck: DeckId, _data: ArrayBuffer, _name?: string, options?: { measure?: boolean; subsong?: number }) {
@@ -334,11 +339,15 @@ describe('Player with Auto DJ', () => {
     expect(m.last('muteMask')).toMatchObject({ deck: 1, muted: [false, false, true, false] });
     m.emit({ type: 'started', deck: 1, contextTime: m.ctx.currentTime });
     expect(m.fades[0].seconds).toBeCloseTo(1.92);
-    vi.advanceTimersByTime(2300);
+    vi.advanceTimersByTime(1930);
+    expect(m.last('unload')).toBeUndefined();
+    vi.advanceTimersByTime(370);
     expect(p.mix).toBeNull();
     expect(p.active).toBe(1);
     expect(p.track?.id).toBe('a');
     expect(p.muted[2]).toBe(true);
+    expect(m.last('unload')).toEqual({ type: 'unload', deck: 0 });
+    expect(m.state[1].playing).toBe(true);
   });
 
   it('seeks a paused song without starting either deck', async () => {
@@ -507,12 +516,13 @@ describe('Player with Auto DJ', () => {
     expect(m.fades[0]).toMatchObject({ from: 0, to: 1, start: 37.68 });
     expect(m.fades[0].seconds).toBeCloseTo(15.36, 2);
 
-    // After the fade the decks swap and the old one stops.
+    // After the fade the decks swap and the old one's decoder unloads.
     vi.advanceTimersByTime((37.68 - 10 + 15.36) * 1000 + 200);
     expect(p.active).toBe(1);
     expect(p.index).toBe(1);
     expect(p.mix).toBeNull();
-    expect(m.sent.some((c) => c.type === 'pause' && c.deck === 0)).toBe(true);
+    expect(m.last('unload')).toEqual({ type: 'unload', deck: 0 });
+    expect(m.state[0].loaded).toBe(false);
 
     // Tempo glides back to 1 over the settle time.
     vi.advanceTimersByTime(p.settings.settleSeconds * 1000 + 100);
@@ -520,6 +530,37 @@ describe('Player with Auto DJ', () => {
     await flush();
     expect(p.nextReady).toBe(true);
     expect(m.state[0].loaded).toBe(true);
+  });
+
+  it('unloads the outgoing decoder after the last echo transition and keeps the active deck resumable', async () => {
+    const m = new FakeMixer();
+    const p = new Player(m);
+    p.setPlaylist(tracks.slice(0, 2));
+    p.setAutoDj(true);
+    p.setTransition('echo');
+    await p.playIndex(0);
+    await flush();
+    p.startMix();
+    m.emit({ type: 'started', deck: 1, contextTime: m.ctx.currentTime });
+    expect(m.fades[0]).toMatchObject({ kind: 'echo' });
+    const fadeMs = Math.round(m.fades[0].seconds * 1000);
+    const gains = vi.spyOn(m, 'setDeckGain');
+    vi.advanceTimersByTime(fadeMs);
+    expect(m.state[0].playing).toBe(true);
+    expect(m.last('unload')).toBeUndefined();
+    vi.advanceTimersByTime(200);
+    expect(m.last('unload')).toEqual({ type: 'unload', deck: 0 });
+    expect(gains).not.toHaveBeenCalledWith(0, expect.any(Number));
+    expect(m.state[0].loaded).toBe(false);
+    expect(p.track?.id).toBe('b');
+
+    p.togglePlay();
+    vi.advanceTimersByTime(1000);
+    expect(p.playing).toBe(false);
+    expect(m.state[1].loaded).toBe(true);
+    p.togglePlay();
+    expect(p.playing).toBe(true);
+    expect(m.loads).toHaveLength(2);
   });
 
   it('mixes on the analysed outro, starts the next song at its intro and loops a short outro', async () => {
@@ -553,7 +594,8 @@ describe('Player with Auto DJ', () => {
 
     vi.advanceTimersByTime((37.68 - 10 + 15.36) * 1000 + 200);
     expect(p.active).toBe(1);
-    expect(m.last('loopPattern')).toMatchObject({ deck: 0, enabled: false });
+    expect(m.last('unload')).toEqual({ type: 'unload', deck: 0 });
+    expect(m.state[0].loopPattern).toBe(false);
   });
 
   it('a cut waits for the end of the music and switches on the beat without overlap', async () => {
@@ -597,7 +639,7 @@ describe('Player with Auto DJ', () => {
     expect(m.last('play')).toMatchObject({ deck: 1, syncTo: 0, quantize: 'beat' });
   });
 
-  it('a channel swap brings the incoming channels in one by one and leaves both decks unmuted', async () => {
+  it('a channel swap brings the incoming channels in one by one and unloads the outgoing deck', async () => {
     const m = new FakeMixer();
     m.analysisByLoad = [analysisOf([...Array(17).fill(4), 1, 0, 0]), analysisOf([0, 1, 1, ...Array(17).fill(4)])];
     const p = new Player(m);
@@ -618,11 +660,8 @@ describe('Player with Auto DJ', () => {
     expect(midway.muted.filter(Boolean).length).toBeLessThan(4);
     vi.advanceTimersByTime(m.fades[0].seconds * 1000);
     expect(p.active).toBe(1);
-    const last = masks().slice(-2);
-    expect(last).toEqual([
-      { type: 'muteMask', deck: 0, muted: [false, false, false, false] },
-      { type: 'muteMask', deck: 1, muted: [false, false, false, false] },
-    ]);
+    expect(masks().at(-1)).toEqual({ type: 'muteMask', deck: 1, muted: [false, false, false, false] });
+    expect(m.last('unload')).toEqual({ type: 'unload', deck: 0 });
   });
 
   it('matches volume: measures unknown tracks, applies and remembers the loudness, and can be switched off', async () => {
@@ -768,10 +807,12 @@ describe('Player with Auto DJ', () => {
     vi.advanceTimersByTime(30_000);
     expect(p.mix?.phase).toBe('fading');
     expect(p.active).toBe(0);
+    expect(m.last('unload')).toBeUndefined();
 
     m.resumeClock();
     vi.advanceTimersByTime(10_000);
     expect(p.track?.id).toBe('b');
+    expect(m.last('unload')).toEqual({ type: 'unload', deck: 0 });
     m.freezeClock();
     const duringSettle = m.last('tempo');
     vi.advanceTimersByTime(30_000);

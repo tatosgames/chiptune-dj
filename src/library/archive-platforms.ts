@@ -1,4 +1,4 @@
-import type { ArchiveDirectory } from './archive';
+export const PLATFORM_SOURCES = new Set(['VGM Rips', 'vgmusic.com MIDI']);
 
 const ROOT_ALIASES = new Map([
   ['Famicompo (NSFE)', 'Famicompo'],
@@ -17,8 +17,8 @@ const PLATFORM_ALIASES = new Map([
   ['Nintendo Gameboy Advance', 'Nintendo Game Boy Advance'],
 ]);
 
-export function archivePlatform(folder: ArchiveDirectory, nested: boolean): string {
-  return (nested ? PLATFORM_ALIASES : ROOT_ALIASES).get(folder.name) ?? folder.name;
+export function archivePlatform(name: string, nested: boolean): string {
+  return (nested ? PLATFORM_ALIASES : ROOT_ALIASES).get(name) ?? name;
 }
 
 export function archiveGameKey(name: string): string {

@@ -51,6 +51,7 @@ export class LibraryController {
   constructor(
     private readonly library: Library, private readonly player: Player, private readonly mixer: Mixer,
   ) {
+    const hiddenCollections = hiddenArchiveCollections();
     this.downloads = new MagicDownloads(library, this.online, (id) => this.local.get(id), () => this.render(),
       () => player.playing);
     this.magic = new MagicMix(this.archive, this.downloads, {
@@ -61,7 +62,7 @@ export class LibraryController {
         this.persist();
       },
       queuedIds: () => this.player.playlist.map(({ id }) => id),
-      hiddenCollections: hiddenArchiveCollections,
+      hiddenCollections: () => hiddenCollections,
       measured: (track) => {
         const local = this.local.get(track.id);
         return this.withMeasured({ ...track, bpm: track.bpm ?? local?.bpm, key: track.key ?? local?.key });
@@ -102,7 +103,7 @@ export class LibraryController {
         this.message = '';
         this.magic.action(action, this.magicSelection.size ? this.magicSelection : undefined);
       },
-    });
+    }, hiddenCollections);
     player.onChange(() => {
       this.downloads.playbackChanged();
       if (!this.preview.busy && this.updateReference()) this.render();

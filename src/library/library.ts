@@ -100,8 +100,9 @@ export function titleFromFile(name: string): string {
 function fileMetadata(file: StoredFile): FileMetadata {
   const { id, name: filename, addedAt, fileRevision, data, track, companions } = file;
   const metadata: FileMetadata = { id, filename, addedAt };
-  const ext = track?.ext ?? extOf(filename);
-  if (isCompanionExtension(extOf(filename))) return metadata;
+  const fileExt = extOf(filename);
+  if (isCompanionExtension(fileExt)) return metadata;
+  const ext = track?.ext ?? fileExt;
 
   const bytes = new Uint8Array(data);
   const format = detectFormat(bytes, ext);
@@ -309,7 +310,6 @@ export class Library {
     const db = await this.database();
     const record = {
       ...track, ticket: undefined, source: 'local' as const, playable: true,
-      bpm: readMidiTempo(data) ?? track.bpm,
     };
     const file = { id: track.id, name: track.name, size: data.byteLength, addedAt: Date.now(), data, track: record, companions };
     await writeFile(db, file);

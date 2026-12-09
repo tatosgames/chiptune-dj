@@ -21,6 +21,8 @@ interface BenchmarkView {
   params: URLSearchParams;
 }
 
+type CaseWork = (data: Record<string, unknown>) => Promise<PhaseMetrics | void>;
+
 const AUDIBLE_PEAK = 0.001;
 const PLAYER_TIMEOUT = 30_000;
 const delay = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
@@ -141,7 +143,7 @@ export function mountBenchmark(view: BenchmarkView): void {
   };
 
   const runCase = async (
-    name: string, work: (data: Record<string, unknown>) => Promise<PhaseMetrics | void>, data: Record<string, unknown> = {},
+    name: string, work: CaseWork, data: Record<string, unknown> = {},
   ) => {
     signal.throwIfAborted();
     ui.status.textContent = name;
@@ -321,15 +323,29 @@ export function mountBenchmark(view: BenchmarkView): void {
   const runSuite = async (coverage: Awaited<ReturnType<typeof loadBenchmarkFixtures>>) => {
     const probeOnline = params.get('benchmarkOnline') === '1';
     const probeLibrary = params.get('benchmarkLibrary') === '1';
+    const tracker = coverage.samples.find(({ format }) => format === 'XM');
+    const midi = coverage.samples.find(({ format }) => format === 'MIDI');
+    const heavy = coverage.samples.find(({ profile }) => profile === 'mega-drive');
+    const secondHeavy = coverage.samples.find(({ profile }) => profile === 'mega-drive-second');
+    const scenarios: [name: string, work: CaseWork | undefined, missing: string][] = [
+      ['Player · live seek crossfade', tracker && (async (data) => {
+        Object.assign(data, await start(tracker.track));
+        await seek(data, true);
+      }), 'Tracker fixture missing'],
+      ['Auto DJ · tracker to MIDI', tracker && midi && ((data) => transition(tracker, midi, data)), 'Transition fixtures missing'],
+      ['Auto DJ · MIDI to Mega Drive', midi && heavy && ((data) => transition(midi, heavy, data)), 'Transition fixtures missing'],
+      ['Auto DJ · two Mega Drive decks', heavy && secondHeavy && ((data) => transition(heavy, secondHeavy, data)), 'Transition fixtures missing'],
+      ['Visualizer · scroll and resume', tracker && ((data) => visual(tracker, data)), 'Tracker fixture missing'],
+    ];
     const skip = (name: string, detail: string) => {
       cases.push({ name, status: 'skip', detail });
       ui.progress.complete();
     };
-    ui.progress.start(coverage.missingFormats.length + coverage.samples.length + 5 + Number(probeOnline) + Number(probeLibrary));
+    ui.progress.start(coverage.missingFormats.length + coverage.samples.length + scenarios.length + Number(probeOnline) + Number(probeLibrary));
     if (probeLibrary) {
-      await runCase('Library · read imported files', async (data) => {
+      await runCase('Library · read imported track metadata', async (data) => {
         const started = performance.now();
-        const files = await bounded(new Library().localTracks(), signal, 'Local library read timed out');
+        const files = await bounded(new Library().localTracks(), signal, 'Local library metadata read timed out');
         data.importedTracks = files.length;
         data.readMs = elapsed(started);
       });
@@ -342,27 +358,10 @@ export function mountBenchmark(view: BenchmarkView): void {
       await runCase(`${fixture.format} · ${fixture.track.name}`, (data) => sample(fixture, data),
         { format: fixture.format, profile: fixture.profile, source: fixture.source });
     }
-    const tracker = coverage.samples.find(({ format }) => format === 'XM');
-    const midi = coverage.samples.find(({ format }) => format === 'MIDI');
-    const heavy = coverage.samples.find(({ profile }) => profile === 'mega-drive');
-    const secondHeavy = coverage.samples.find(({ profile }) => profile === 'mega-drive-second');
-    if (tracker) await runCase('Player · live seek crossfade', async (data) => {
-      Object.assign(data, await start(tracker.track));
-      await seek(data, true);
-    });
-    else skip('Player · live seek crossfade', 'Tracker fixture missing');
-    if (tracker && midi && heavy) {
-      await runCase('Auto DJ · tracker to MIDI', (data) => transition(tracker, midi, data));
-      await runCase('Auto DJ · MIDI to Mega Drive', (data) => transition(midi, heavy, data));
-    } else {
-      skip('Auto DJ · tracker to MIDI', 'Transition fixtures missing');
-      skip('Auto DJ · MIDI to Mega Drive', 'Transition fixtures missing');
+    for (const [name, work, missing] of scenarios) {
+      if (work) await runCase(name, work);
+      else skip(name, missing);
     }
-    if (heavy && secondHeavy) {
-      await runCase('Auto DJ · two Mega Drive decks', (data) => transition(heavy, secondHeavy, data));
-    } else skip('Auto DJ · two render-ahead decks', 'Transition fixtures missing');
-    if (tracker) await runCase('Visualizer · scroll and resume', (data) => visual(tracker, data));
-    else skip('Visualizer', 'Tracker fixture missing');
     if (probeOnline) {
       await runCase('Online · Chiptune.app lookup, download and playback', (data) => onlineProbe(start, signal, data));
     }
@@ -404,7 +403,9 @@ export function mountBenchmark(view: BenchmarkView): void {
         const fixtures = coverage.samples;
         coverage = undefined;
         await runCase('Magic Mix · 64 offline tracks while Auto DJ plays', (data) =>
-          runMagicBenchmark({ player, fixtures, start, signal, data, status: (text) => { ui.status.textContent = text; },
+          runMagicBenchmark({ player, fixtures, start, signal, data, status: (text) => {
+            if (ui.status.textContent !== text) ui.status.textContent = text;
+          },
             progress: ui.progress.partial }));
       } else if (arcadeOnly) {
         ui.progress.start(2);

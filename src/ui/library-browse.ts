@@ -40,28 +40,6 @@ const ARCHIVE_GROUPS = [
 ] satisfies [string, string[], ArchiveGroupAppearance][];
 const ARCHIVE_COLLECTION_GROUP = new Map(ARCHIVE_GROUPS.flatMap(([group, names]) =>
   names.map((name): [string, string] => [name, group])));
-const DEFAULT_HIDDEN_ARCHIVE_COLLECTIONS = [
-  'Classical MIDI', 'Demo MIDI', 'Jazz MIDI', 'MIDI', 'MIDI Datasets', 'Sound Canvas MIDI Collection',
-];
-
-function hiddenArchiveCollections(): Set<string> {
-  try {
-    const saved: unknown = JSON.parse(localStorage.getItem(ARCHIVE_HIDDEN_KEY) ?? 'null');
-    if (Array.isArray(saved)) {
-      const names = new Set(saved.filter((name): name is string => typeof name === 'string'));
-      if (names.delete('Nintendo')) names.add('Nintendo NES');
-      if (names.delete('Sharp X68000 MDX')) names.add('Sharp X68000');
-      if (names.delete('vgmusic.com MIDI')) {
-        names.add('VGMusic Medleys');
-        names.add('VGMusic Piano Arrangements');
-      }
-      return names;
-    }
-  } catch {
-    // Browse also works with storage disabled.
-  }
-  return new Set(DEFAULT_HIDDEN_ARCHIVE_COLLECTIONS);
-}
 
 interface LibraryBrowseHandlers {
   onBrowse(folder: number, page: number, filters?: ArchiveFilters): void;
@@ -100,11 +78,11 @@ export class LibraryBrowse {
   private knownFormats: string[] = [];
   private pathKey = '';
   private folderKey = '';
-  private readonly hiddenCollections = hiddenArchiveCollections();
   private readonly expandedGroups = new Set<string>();
   private lastVisibilityChange?: { name: string; hidden: boolean };
 
-  constructor(private readonly scroll: HTMLElement, private readonly handlers: LibraryBrowseHandlers) {
+  constructor(private readonly scroll: HTMLElement, private readonly handlers: LibraryBrowseHandlers,
+    private readonly hiddenCollections: Set<string>) {
     this.up.onclick = () => {
       this.openAncestor(this.trail.length - 2);
     };

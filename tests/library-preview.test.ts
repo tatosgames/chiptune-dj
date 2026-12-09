@@ -12,7 +12,7 @@ function track(id: string, getData: Track['getData'] = async () => new ArrayBuff
   return { id, name: id, ext: 'MOD', source: 'set', getData };
 }
 
-function setup() {
+function previewMixer() {
   let state: AudioContextState = 'suspended';
   let listener: ((event: MixerEvent) => void) | undefined;
   const mixer = {
@@ -21,19 +21,32 @@ function setup() {
       suspend: vi.fn(async () => { state = 'suspended'; }),
       close: vi.fn(async () => { state = 'closed'; }),
     },
+    close: vi.fn(async () => { state = 'closed'; listener = undefined; }),
     unlock: vi.fn(async () => { state = 'running'; }),
     init: vi.fn(async () => {}),
     on: (fn: (event: MixerEvent) => void) => { listener = fn; return () => { listener = undefined; }; },
     send: vi.fn(),
     load: vi.fn(async () => meta),
+    emit: (event: MixerEvent) => listener?.(event),
   };
+  return mixer;
+}
+
+function setup() {
+  const mixer = previewMixer();
+  const mixers = [mixer];
+  const createMixer = vi.fn(() => {
+    const next = previewMixer();
+    mixers.push(next);
+    return next;
+  }).mockReturnValueOnce(mixer);
   const main = { suspendForPreview: vi.fn(async () => {}), resumeFromPreview: vi.fn(async () => {}) };
   const onError = vi.fn();
   const onMeasured = vi.fn();
   return {
-    preview: new LibraryPreview(main, vi.fn(), onError, () => mixer, onMeasured),
-    mixer, main, onError, onMeasured,
-    emit: (event: MixerEvent) => listener?.(event),
+    preview: new LibraryPreview(main, vi.fn(), onError, createMixer, onMeasured),
+    mixer, mixers, main, onError, onMeasured,
+    emit: (event: MixerEvent) => mixers.at(-1)?.emit(event),
   };
 }
 
@@ -121,14 +134,20 @@ describe('isolated library preview', () => {
     expect(preview.id).toBeNull();
   });
 
-  it('discards a failed audio processor and releases the main mix', async () => {
-    const { preview, main, mixer, onError, emit } = setup();
-    await preview.play(track('a'));
+  it('fully closes each failed preview mixer before reusing the main mix', async () => {
+    const { preview, main, mixers, onError, emit } = setup();
     const error = toErrorInfo(new AppError('AUDIO_PROCESSOR_CRASHED', 'Playback stopped'), 'worklet.render');
-    emit({ type: 'error', deck: 0, error });
-    await preview.stop();
-    expect(mixer.ctx.close).toHaveBeenCalledOnce();
-    expect(main.resumeFromPreview).toHaveBeenCalledOnce();
+    for (const id of ['a', 'b']) {
+      await preview.play(track(id));
+      emit({ type: 'error', deck: 0, error });
+      await preview.stop();
+    }
+    expect(mixers).toHaveLength(2);
+    for (const mixer of mixers) {
+      expect(mixer.close).toHaveBeenCalledOnce();
+      expect(mixer.ctx.state).toBe('closed');
+    }
+    expect(main.resumeFromPreview).toHaveBeenCalledTimes(2);
     expect(onError).toHaveBeenCalledWith(expect.objectContaining({ code: 'AUDIO_PROCESSOR_CRASHED' }));
     expect(preview.busy).toBe(false);
   });

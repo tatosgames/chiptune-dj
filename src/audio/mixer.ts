@@ -16,6 +16,7 @@ import { isMidi } from '../formats/registry';
 import { reportError } from '../error-center';
 import { createRing, streamingAvailable } from './stream-ring';
 import type { StreamCancelOpen, StreamOpen, StreamOpened } from './stream-producer';
+import { AudioAnalysisQueue, type AnalysisSlot, type AudioAnalysisInput } from './analysis-queue';
 
 type Listener = (ev: MixerEvent) => void;
 type StreamLoad = { id: number; worker: Worker };
@@ -40,21 +41,30 @@ export interface ArcadeLoadTiming {
   usedOpenWorker?: boolean;
 }
 
-async function expandVgz(data: ArrayBuffer): Promise<Uint8Array<ArrayBuffer>> {
+async function expandVgz(data: ArrayBuffer, signal?: AbortSignal): Promise<Uint8Array<ArrayBuffer>> {
+  signal?.throwIfAborted();
   try {
     const stream = new Blob([data]).stream().pipeThrough(new DecompressionStream('gzip'));
     const reader = stream.getReader();
     const chunks: Uint8Array[] = [];
     let size = 0;
-    for (;;) {
-      const { done, value } = await reader.read();
-      if (done) break;
-      size += value.byteLength;
-      if (size > MAX_VGM_BYTES) {
-        await reader.cancel();
-        throw new Error('Uncompressed data exceeds 16 MiB');
+    const abort = () => { void reader.cancel().catch(() => {}); };
+    signal?.addEventListener('abort', abort, { once: true });
+    try {
+      for (;;) {
+        const { done, value } = await reader.read();
+        signal?.throwIfAborted();
+        if (done) break;
+        size += value.byteLength;
+        if (size > MAX_VGM_BYTES) {
+          await reader.cancel();
+          throw new Error('Uncompressed data exceeds 16 MiB');
+        }
+        chunks.push(value);
       }
-      chunks.push(value);
+    } finally {
+      signal?.removeEventListener('abort', abort);
+      reader.releaseLock();
     }
     const result = new Uint8Array(size);
     let offset = 0;
@@ -67,6 +77,15 @@ async function expandVgz(data: ArrayBuffer): Promise<Uint8Array<ArrayBuffer>> {
   } catch (cause) {
     throw new AppError('CORRUPT_FILE', 'This VGZ file could not be opened', { cause });
   }
+}
+
+function untilAborted<T>(task: Promise<T>, signal: AbortSignal): Promise<T> {
+  return new Promise((resolve, reject) => {
+    const abort = () => reject(signal.reason);
+    task.then(resolve, reject).finally(() => signal.removeEventListener('abort', abort));
+    if (signal.aborted) abort();
+    else signal.addEventListener('abort', abort, { once: true });
+  });
 }
 
 function getConsoleModule(decoder: ConsoleEngineId): Promise<WebAssembly.Module> {
@@ -103,9 +122,13 @@ class EngineWorker {
   private queue: Promise<unknown> = Promise.resolve();
   private readonly pending = new Map<number, { resolve: (r: WorkerResponse) => void; reject: (e: unknown) => void }>();
 
-  run(job: WorkerJob, transfer: Transferable[] = [], timing?: ArcadeLoadTiming): Promise<WorkerResponse> {
+  run(job: WorkerJob, transfer: Transferable[] = [], timing?: ArcadeLoadTiming, signal?: AbortSignal): Promise<WorkerResponse> {
     const queuedAt = timing ? performance.now() : 0;
     const next = this.queue.then(() => new Promise<WorkerResponse>((resolve, reject) => {
+      if (signal?.aborted) {
+        reject(signal.reason);
+        return;
+      }
       if (this.closed) {
         reject(new Error('The audio engine worker is closed'));
         return;
@@ -157,8 +180,9 @@ class EngineWorker {
   private start(): Worker {
     const worker = new Worker(new URL('./engine-worker.ts', import.meta.url), { type: 'module' });
     worker.onmessage = (ev: MessageEvent<WorkerResponse>) => {
+      if (this.worker !== worker) return;
       // Before the next request can reach it (requests run one at a time, so nothing else is in progress).
-      if (ev.data.release && this.worker === worker) {
+      if (ev.data.release) {
         worker.terminate();
         this.worker = null;
       }
@@ -168,10 +192,11 @@ class EngineWorker {
     // The worker died (out of memory, a script error): fail what waits and start a new one next time.
     worker.onerror = (ev) => {
       ev.preventDefault?.();
+      if (this.worker !== worker) return;
       for (const { reject } of this.pending.values()) reject(new AppError('ENGINE_INIT_FAILED', 'The audio engine worker stopped', { details: { message: ev.message } }));
       this.pending.clear();
       worker.terminate();
-      if (this.worker === worker) this.worker = null;
+      this.worker = null;
     };
     return worker;
   }
@@ -362,12 +387,14 @@ export class Mixer {
   private readonly openWorker = new EngineWorker();
   private readonly seekWorkers = [new EngineWorker(), new EngineWorker()] as const;
   private readonly analysisWorker = new EngineWorker();
+  private readonly analysisQueue = new AudioAnalysisQueue((input, signal) => this.runAudioAnalysis(input, signal));
 
   async close(): Promise<void> {
     if (this.closed) return;
     this.closed = true;
     this.rejectInit?.(new Error('The audio mixer is closed'));
     this.arcadeLoadObserver = undefined;
+    this.analysisQueue.close();
     for (const deck of [0, 1] as const) {
       this.streams[deck]?.terminate();
       this.streams[deck] = null;
@@ -398,23 +425,38 @@ export class Mixer {
    * Web Worker (src/audio/engine-worker.ts) so neither the page nor the audio stutters. Undefined for tracks
    * with their own note analysis, and when the measurement fails (the Auto DJ then keeps its fixed rules).
    */
-  async analyzeAudio(data: ArrayBuffer, ext?: string, companions?: Record<string, ArrayBuffer>, subsong?: number): Promise<TrackAnalysis | undefined> {
-    if (this.closed) return undefined;
+  analyzeAudio(data: ArrayBuffer, ext?: string, companions?: Record<string, ArrayBuffer>, subsong?: number,
+    slot: AnalysisSlot = 'preview'): Promise<TrackAnalysis | undefined> {
+    return this.analysisQueue.run(slot, { data, ext, companions, subsong });
+  }
+
+  cancelAudioAnalysis(slot: AnalysisSlot): void {
+    this.analysisQueue.cancel(slot);
+  }
+
+  private async runAudioAnalysis({ data, ext, companions, subsong }: AudioAnalysisInput, signal: AbortSignal): Promise<TrackAnalysis | undefined> {
+    const abort = () => this.analysisWorker.cancel();
+    signal.addEventListener('abort', abort, { once: true });
     try {
+      signal.throwIfAborted();
       const format = consoleFormat(new Uint8Array(data), ext);
       if (!format || !EngineWorker.available) return undefined;
-      const vgm = format === 'VGZ' ? await expandVgz(data) : null;
+      const vgm = format === 'VGZ' ? await expandVgz(data, signal) : null;
       const decoder = consoleDecoder(format, vgm ?? new Uint8Array(data));
       if (!decoder) return undefined;
-      const module = await getConsoleModule(decoder);
+      signal.throwIfAborted();
+      const module = await untilAborted(getConsoleModule(decoder), signal);
+      signal.throwIfAborted();
       const bytes = vgm ? vgm.buffer : data.slice(0);
-      const response = await this.analysisWorker.run(
-        { kind: 'analyze', module, format, data: bytes, companions: companions && cloneCompanions(companions), subsong }, [bytes]);
-      if (response.error) reportError(AppError.fromInfo(response.error), 'mixer.analyzeAudio');
+      const banks = companions && cloneCompanions(companions);
+      const response = await untilAborted(this.analysisWorker.run(
+        { kind: 'analyze', module, format, data: bytes, companions: banks, subsong },
+        [bytes, ...Object.values(banks ?? {})], undefined, signal), signal);
+      signal.throwIfAborted();
+      if (response.error) throw AppError.fromInfo(response.error);
       return response.analysis;
-    } catch (err) {
-      if (!this.closed) reportError(err, 'mixer.analyzeAudio', { ext });
-      return undefined;
+    } finally {
+      signal.removeEventListener('abort', abort);
     }
   }
 
@@ -580,10 +622,12 @@ export class Mixer {
   private streamFor(deck: DeckId): boolean {
     if (this.streams[deck]) return true;
     if (!streamingAvailable() || !this.node) return false;
+    let startupWorker: Worker | undefined;
+    let channel: MessageChannel | undefined;
     try {
-      const worker = new Worker(new URL('./stream-worker.ts', import.meta.url), { type: 'module' });
       const ring = createRing(this.ctx.sampleRate);
-      const channel = new MessageChannel();
+      channel = new MessageChannel();
+      const worker = startupWorker = new Worker(new URL('./stream-worker.ts', import.meta.url), { type: 'module' });
       worker.postMessage({ ring, port: channel.port2, sampleRate: this.ctx.sampleRate }, [channel.port2]);
       worker.onmessage = (ev: MessageEvent<StreamOpened>) => {
         const open = this.streamOpens[deck];
@@ -616,12 +660,16 @@ export class Mixer {
       this.streams[deck] = worker;
       return true;
     } catch (err) {
+      startupWorker?.terminate();
+      channel?.port1.close();
+      channel?.port2.close();
       reportError(err, 'mixer.stream');
       return false;
     }
   }
 
   private beginLoad(deck: DeckId): number {
+    this.cancelAudioAnalysis(deck);
     const previous = this.latestLoad[deck];
     this.latestLoad[deck] = ++this.loadSeq;
     this.cancelStreamOpen(deck);

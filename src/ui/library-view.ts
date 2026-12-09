@@ -101,13 +101,13 @@ export class LibraryView {
   private matching = false;
   private rowKey = '';
   private chipKey = '';
-  constructor(private readonly handlers: LibraryViewHandlers) {
+  constructor(private readonly handlers: LibraryViewHandlers, hiddenCollections: Set<string>) {
     this.browse = new LibraryBrowse(this.scroll, {
       onBrowse: (folder, page, filters) => this.handlers.onArchiveBrowse(folder, page, filters),
       onOnlineSearch: () => this.searchOnline(),
       onRootFocus: () => this.modeButtons.get('archive')?.focus({ preventScroll: true }),
       onRefresh: () => this.refreshResults(),
-    });
+    }, hiddenCollections);
     this.magicControls = new LibraryMagicMixControls((action) => {
       if (action === 'generate') {
         this.magicQuery = '';

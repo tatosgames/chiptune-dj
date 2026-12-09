@@ -29,7 +29,8 @@ export interface MixerPort {
   fadeTransport(target: 0 | 1, seconds: number): number;
   crossfade(from: DeckId, to: DeckId, startTime: number, seconds: number, fx?: { kind: TransitionKind; beatSeconds: number }): number;
   /** Measures a track that has no note analysis from its audio (src/audio/mixer.ts). Optional: tests leave it out. */
-  analyzeAudio?(data: ArrayBuffer, ext?: string, companions?: Record<string, ArrayBuffer>, subsong?: number): Promise<TrackAnalysis | undefined>;
+  analyzeAudio?(data: ArrayBuffer, ext?: string, companions?: Record<string, ArrayBuffer>, subsong?: number,
+    slot?: DeckId): Promise<TrackAnalysis | undefined>;
 }
 
 export interface Track {
@@ -530,7 +531,7 @@ export class Player {
       return;
     }
     if (!this.mixer.analyzeAudio) return;
-    void this.mixer.analyzeAudio(data, track.ext, companions, subsong).then((analysis) => {
+    void this.mixer.analyzeAudio(data, track.ext, companions, subsong, deck).then((analysis) => {
       if (!analysis) return;
       if (this.persistMeasurements) rememberAudioAnalysis(key, analysis);
       if (this.deckTrack[deck] !== key || this.mixer.meta[deck] !== meta) return;
@@ -742,13 +743,10 @@ export class Player {
     const mix = this.mix;
     if (!mix) return;
     this.clock.cancel('swap');
-    if (mix.kind === 'swap') {
-      this.setAllMuted(mix.from, false);
-      this.setAllMuted(mix.to, false);
-    }
+    if (mix.kind === 'swap') this.setAllMuted(mix.to, false);
     const outgoing = this.track;
-    this.mixer.send({ type: 'pause', deck: mix.from });
-    this.mixer.send({ type: 'loopPattern', deck: mix.from, enabled: false });
+    // The fade has finished on the audio clock. Release the decoder without touching the echo tail.
+    this.mixer.send({ type: 'unload', deck: mix.from });
     this.active = mix.to;
     if (!mix.seek) this.index = this.nextIndex() >= 0 ? this.index + 1 : this.index;
     this.mix = null;

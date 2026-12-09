@@ -34,8 +34,9 @@ export function rememberAudioAnalysis(key: string, analysis: TrackAnalysis): voi
   analyses ??= load();
   analyses.delete(key);
   analyses.set(key, analysis);
+  while (analyses.size > MAX) analyses.delete(analyses.keys().next().value!);
   try {
-    globalThis.localStorage?.setItem(KEY, JSON.stringify([...analyses].slice(-MAX)));
+    globalThis.localStorage?.setItem(KEY, JSON.stringify([...analyses]));
   } catch {
     // No storage: the analyses are kept for this session only.
   }
