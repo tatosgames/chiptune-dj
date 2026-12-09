@@ -3,7 +3,8 @@
  * - Audio thread: cost of the worklet's process() per render quantum against its real-time budget, reported by the
  *   worklet once a second (`perf` events, only while this overlay is on).
  * - Audio output: dropouts counted by the browser (AudioContext.playbackStats, where Chrome offers it) and how fast
- *   the audio clock runs against the wall clock (below 100% the output is falling behind).
+ *   the audio clock runs against the wall clock (below 100% the output is falling behind). On Android the audio clock
+ *   moves in large steps, so the one-second value swings around 100%; the 10 s average is the one to read.
  * - Main thread: display frame rate, long tasks, and the visualizer's own drawing cost and quality mode.
  * Tap it to fold it to one line.
  */
@@ -52,8 +53,21 @@ export function mountDebugOverlay(mixer: Mixer, visualizer: Visualizer): void {
   };
   requestAnimationFrame(tick);
 
-  let last = { wall: performance.now(), audio: mixer.ctx.currentTime, underruns: 0, underrunMs: 0 };
+  /**
+   * Audio and wall time read together. getOutputTimestamp pairs the audio position with the moment it was heard,
+   * which removes most of the step jitter of currentTime; it reads zero before the output starts.
+   */
+  const clocks = (): { wall: number; audio: number } => {
+    const ts = mixer.ctx.getOutputTimestamp?.();
+    if (ts?.contextTime && ts.performanceTime) return { wall: ts.performanceTime, audio: ts.contextTime };
+    return { wall: performance.now(), audio: mixer.ctx.currentTime };
+  };
+  const CLOCK_WINDOW = 10;
+  /** Clock readings of the last CLOCK_WINDOW seconds while the context runs; emptied when it stops. */
+  const history: { wall: number; audio: number }[] = [];
+  let last = { ...clocks(), underruns: 0, underrunMs: 0 };
   let lines: string[] = ['diagnostics: waiting for audio'];
+  let lastSample = performance.now();
 
   const statsOf = (): PlaybackStats | null => {
     const ctx = mixer.ctx as AudioContext & { playbackStats?: PlaybackStats; playoutStats?: PlaybackStats };
@@ -67,10 +81,19 @@ export function mountDebugOverlay(mixer: Mixer, visualizer: Visualizer): void {
         perfOn = true;
       } catch { /* the worklet starts with the first tap */ }
     }
-    const wall = performance.now();
-    const audio = mixer.ctx.currentTime;
-    const seconds = (wall - last.wall) / 1000;
-    const clock = mixer.ctx.state === 'running' && seconds > 0 ? (audio - last.audio) / seconds : NaN;
+    const { wall, audio } = clocks();
+    const seconds = (performance.now() - lastSample) / 1000;
+    lastSample = performance.now();
+    const running = mixer.ctx.state === 'running';
+    const rate = (a: { wall: number; audio: number }) => (wall > a.wall ? (audio - a.audio) / ((wall - a.wall) / 1000) : NaN);
+    const clock = running ? rate(last) : NaN;
+    if (running) {
+      history.push({ wall, audio });
+      if (history.length > CLOCK_WINDOW + 1) history.shift();
+    } else {
+      history.length = 0;
+    }
+    const average = history.length > CLOCK_WINDOW ? rate(history[0]) : NaN;
     const stats = statsOf();
     const underruns = stats?.underrunEvents ?? stats?.fallbackFramesEvents;
     const underrunMs = ((stats?.underrunDuration ?? stats?.fallbackDuration) ?? 0) * 1000;
@@ -83,7 +106,9 @@ export function mountDebugOverlay(mixer: Mixer, visualizer: Visualizer): void {
     } else {
       out.push('audio thread: no report yet');
     }
-    const clockText = Number.isNaN(clock) ? 'stopped' : `${(clock * 100).toFixed(1)}%`;
+    const percent = (r: number) => `${(r * 100).toFixed(1)}%`;
+    const clockText = Number.isNaN(clock) ? 'stopped'
+      : `${percent(clock)} (${CLOCK_WINDOW} s ${Number.isNaN(average) ? 'measuring' : percent(average)})`;
     const dropText = underruns === undefined ? 'n/a' : `${underruns - last.underruns} (${(underrunMs - last.underrunMs).toFixed(0)} ms)`;
     out.push(`output ${mixer.ctx.sampleRate} Hz · clock ${clockText} · dropouts/s ${dropText}${stats?.averageLatency !== undefined ? ` · latency ${(stats.averageLatency * 1000).toFixed(0)} ms` : ''}`);
     const v = visualizer.stats;
