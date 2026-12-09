@@ -1,0 +1,228 @@
+/**
+ * Deck engine on the audio thread for decoders that render ahead in a Web Worker (src/audio/stream-producer.ts):
+ * it plays the shared ring (src/audio/stream-ring.ts) and forwards everything else to the worker. To the worklet it
+ * is a console engine like any other: adopt and stepAdoption load or jump, render gives audio, head and info the
+ * position and voice levels heard right now.
+ *
+ * Mutes and tempo reach the decoder at once but are heard after the audio already rendered ahead (a fraction of a
+ * second). Jumps and new tracks are not: they start an epoch, and older audio still in the ring is skipped.
+ */
+import { AppError } from '../errors';
+import type { DeckEngine, EngineCapabilities } from './deck-engine';
+import { GRID_CAPABILITIES } from './deck-engine';
+import type { EngineImage } from './engine-image';
+import type { StreamCommand, StreamReport } from './stream-producer';
+import {
+  BLOCK, C_READ, C_WAITING, C_WRITE, HEAD_INTS, M_ENDED, M_EPOCH, M_HEAD, M_VOICES, META_INTS,
+  filled, ringViews, slotOf, type RingViews,
+} from './stream-ring';
+import type { ChannelState, FrameInfo, ModuleMeta } from './xmp-engine';
+
+/** Audio the worker renders before a load or a jump counts as done, in seconds. */
+const PREFILL_SECONDS = 0.1;
+
+export class StreamEngine implements DeckEngine {
+  readonly kind = 'console' as const;
+  capabilities: EngineCapabilities = { ...GRID_CAPABILITIES, grid: false };
+  readonly jumpBeforeBoundary = false;
+  ended = false;
+  /** Frames the ring could not give since the last call to takeStarved (diagnostics). */
+  private starved = 0;
+  private readonly ring: RingViews;
+  private readonly prefill: number;
+  private epoch = 0;
+  private pending = false;
+  private failure: string | null = null;
+  private module: WebAssembly.Module | null = null;
+  private format = '';
+  private readonly headData = new Int32Array(HEAD_INTS);
+  private channels: ChannelState[] = [];
+  private readonly left = new Float32Array(BLOCK);
+  private readonly right = new Float32Array(BLOCK);
+  private readonly results = new Map<number, { left: Float32Array; right: Float32Array }>();
+
+  constructor(ring: SharedArrayBuffer, private readonly port: MessagePort, sampleRate: number) {
+    this.ring = ringViews(ring);
+    this.prefill = Math.min(this.ring.blocks * BLOCK / 2, Math.round(sampleRate * PREFILL_SECONDS));
+    port.onmessage = (ev: MessageEvent<StreamReport>) => {
+      if (ev.data.type === 'error' && ev.data.epoch === this.epoch) this.failure = ev.data.message;
+    };
+  }
+
+  /** The track the next adopt() brings: its decoder, format and what the open reported. */
+  prepare(module: WebAssembly.Module, format: string, meta: ModuleMeta): void {
+    this.module = module;
+    this.format = format;
+    this.capabilities = meta.capabilities ?? this.capabilities;
+    this.channels = Array.from({ length: meta.channels }, () => ({ volume: 0, note: -1, instrument: 0, eventNote: 0, eventIns: 0 }));
+    this.headData.fill(0);
+    this.headData[7] = meta.durationMs ?? 0;
+    this.headData[9] = meta.channels;
+    this.headData[10] = meta.length;
+  }
+
+  load(): ModuleMeta {
+    throw new AppError('ENGINE_INIT_FAILED', 'A streamed deck loads through adopt');
+  }
+
+  adopt(image: EngineImage, keep = false): void {
+    if (!this.module) throw new AppError('ENGINE_INIT_FAILED', 'No decoder for the streamed deck');
+    this.send({ type: 'adopt', epoch: ++this.epoch, image, module: this.module, format: this.format, keep }, [image.memory]);
+    this.pending = true;
+    this.ended = false;
+    this.failure = null;
+  }
+
+  get adopting(): boolean { return this.pending; }
+
+  /** Done once the worker has rendered PREFILL_SECONDS of the new epoch (or the whole track, if shorter). */
+  stepAdoption(): boolean {
+    this.check();
+    if (!this.pending) return true;
+    this.skipStale();
+    const { control, meta, blocks } = this.ring;
+    const available = filled(control);
+    if (available <= 0) return false;
+    const lastSlot = slotOf((Atomics.load(control, C_WRITE) - BLOCK) | 0, blocks);
+    if (available < this.prefill && !meta[lastSlot * META_INTS + M_ENDED]) return false;
+    this.pending = false;
+    this.show(slotOf(Atomics.load(control, C_READ), blocks));
+    return true;
+  }
+
+  render(frames: number): { left: Float32Array; right: Float32Array } {
+    this.check();
+    frames = Math.min(frames, BLOCK);
+    let result = this.results.get(frames);
+    if (!result) this.results.set(frames, result = { left: this.left.subarray(0, frames), right: this.right.subarray(0, frames) });
+    const { left, right } = result;
+    let done = 0;
+    if (!this.ended && !this.pending) {
+      const { control, meta, audio, blocks } = this.ring;
+      let shown = -1;
+      while (done < frames) {
+        const available = filled(control);
+        if (available <= 0) break;
+        const read = Atomics.load(control, C_READ);
+        const slot = slotOf(read, blocks);
+        const offset = (read >>> 0) % BLOCK;
+        const m = slot * META_INTS;
+        if (meta[m + M_EPOCH] < this.epoch) {
+          Atomics.store(control, C_READ, (read + BLOCK - offset) | 0);
+          continue;
+        }
+        const take = Math.min(frames - done, BLOCK - offset, available);
+        const base = slot * BLOCK * 2 + offset;
+        // Plain loops: subarray views would leave garbage on the audio thread.
+        for (let i = 0; i < take; i++) {
+          left[done + i] = audio[base + i];
+          right[done + i] = audio[base + BLOCK + i];
+        }
+        done += take;
+        Atomics.store(control, C_READ, (read + take) | 0);
+        shown = slot;
+        if (meta[m + M_ENDED]) {
+          this.ended = true;
+          break;
+        }
+      }
+      if (shown >= 0) this.show(shown);
+      // Waiting for the worker: silence, and the song stays where it is (like a dropout, never a skip).
+      if (done < frames && !this.ended) this.starved += frames - done;
+      this.wake();
+    }
+    if (done < frames) {
+      left.fill(0, done);
+      right.fill(0, done);
+    }
+    return result;
+  }
+
+  /** Frames of silence the ring caused since the last call. */
+  takeStarved(): number {
+    const starved = this.starved;
+    this.starved = 0;
+    return starved;
+  }
+
+  head(): Int32Array { return this.headData; }
+
+  info(): FrameInfo {
+    const h = this.headData;
+    return {
+      pos: h[0], pattern: h[1], row: h[2], numRows: h[3], speed: h[4], bpm: 0,
+      timeMs: h[6], totalMs: h[7], loopCount: h[8], channels: h[9], length: h[10], restart: 0,
+      frame: 0, channel: this.channels,
+    };
+  }
+
+  rowNotes(): number[] { return []; }
+
+  setMute(channel: number, muted: boolean): void {
+    this.send({ type: 'mute', voice: channel, muted });
+  }
+
+  setPosition(order: number, row = 0): void {
+    this.send({ type: 'position', epoch: ++this.epoch, order, row });
+    this.ended = false;
+  }
+
+  setTempoRelative(factor: number): void {
+    this.send({ type: 'tempo', factor });
+  }
+
+  /** The deck plays something else: whatever is still in the ring is skipped from now on. */
+  dispose(): void {
+    this.epoch++;
+    this.pending = false;
+    this.ended = false;
+    this.failure = null;
+    this.send({ type: 'release' });
+  }
+
+  private send(cmd: StreamCommand, transfer: Transferable[] = []): void {
+    this.port.postMessage(cmd, transfer);
+  }
+
+  private check(): void {
+    if (this.failure) {
+      const message = this.failure;
+      this.failure = null;
+      this.pending = false;
+      throw new AppError('CORRUPT_FILE', 'The console decoder stopped during playback', { details: { message } });
+    }
+  }
+
+  /** Drops blocks of older epochs at the front of the ring. */
+  private skipStale(): void {
+    const { control, meta, blocks } = this.ring;
+    let skipped = false;
+    while (filled(control) > 0) {
+      const read = Atomics.load(control, C_READ);
+      if (meta[slotOf(read, blocks) * META_INTS + M_EPOCH] >= this.epoch) break;
+      Atomics.store(control, C_READ, (read + BLOCK - ((read >>> 0) % BLOCK)) | 0);
+      skipped = true;
+    }
+    if (skipped) this.wake();
+  }
+
+  /** Wakes the worker once a quarter of the ring is free. */
+  private wake(): void {
+    const { control, blocks } = this.ring;
+    if (Atomics.load(control, C_WAITING) && filled(control) <= blocks * BLOCK * 3 / 4) {
+      Atomics.store(control, C_WAITING, 0);
+      Atomics.notify(control, C_READ);
+    }
+  }
+
+  /** Position and voice levels of the block being heard. */
+  private show(slot: number): void {
+    const { meta } = this.ring;
+    const m = slot * META_INTS;
+    for (let i = 0; i < HEAD_INTS; i++) this.headData[i] = meta[m + M_HEAD + i];
+    for (let v = 0; v < this.channels.length; v++) {
+      this.channels[v].volume = meta[m + M_VOICES + v * 2];
+      this.channels[v].note = meta[m + M_VOICES + v * 2 + 1];
+    }
+  }
+}

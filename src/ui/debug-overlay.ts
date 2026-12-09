@@ -5,6 +5,7 @@
  * - Audio output: dropouts counted by the browser (AudioContext.playbackStats, where Chrome offers it) and how fast
  *   the audio clock runs against the wall clock (below 100% the output is falling behind). On Android the audio clock
  *   moves in large steps, so the one-second value swings around 100%; the 10 s average is the one to read.
+ * - Render ahead: silence caused by a deck whose decoder renders in a worker running dry (shown once such a deck exists).
  * - Cross-origin isolation: whether the page may share memory between threads (SharedArrayBuffer).
  * - Main thread: display frame rate, long tasks, and the visualizer's own drawing cost and quality mode.
  * Tap it to fold it to one line.
@@ -104,6 +105,8 @@ export function mountDebugOverlay(mixer: Mixer, visualizer: Visualizer): void {
     if (p) {
       const load = (p.meanMs / p.budgetMs) * 100;
       out.push(`audio thread ${load.toFixed(1)}% · max ${p.maxMs.toFixed(p.precise ? 2 : 0)} ms / ${p.budgetMs.toFixed(2)} ms · over ${p.over}/${p.quanta}${p.precise ? '' : ' (ms clock)'}`);
+      // Decks rendered ahead in a worker: silence because the ring ran dry over the last second.
+      if (p.starvedMs !== undefined) out.push(`render ahead · dry ${p.starvedMs.toFixed(0)} ms`);
     } else {
       out.push('audio thread: no report yet');
     }

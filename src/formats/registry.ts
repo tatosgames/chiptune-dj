@@ -35,6 +35,11 @@ export interface FormatSpec {
    * target, so their loads and jumps run in a Web Worker (src/audio/engine-open.ts).
    */
   readonly seek?: 'instant';
+  /**
+   * The decoder needs several milliseconds for some blocks: a Web Worker renders it a fraction of a second ahead and the
+   * audio thread only copies the result (src/audio/stream-ring.ts), where the page allows shared memory.
+   */
+  readonly renderAhead?: boolean;
 }
 
 const ascii = (bytes: Uint8Array, offset: number, tag: string) =>
@@ -127,9 +132,9 @@ export const FORMATS: readonly FormatSpec[] = [
   { id: 'GYM', family: 'console', engine: 'gme', extensions: ['GYM'], signature: (b) => ascii(b, 0, 'GYMX'), check: notHtml },
 
   // Nintendo 64 and Game Boy Advance rips (PSF). A mini file names its library with `_lib` tags.
-  { id: 'MINIUSF', family: 'console', engine: 'usf', extensions: ['MINIUSF'], online: true, companions: 'psf',
+  { id: 'MINIUSF', family: 'console', engine: 'usf', extensions: ['MINIUSF'], online: true, companions: 'psf', renderAhead: true,
     signature: (b) => ascii(b, 0, 'PSF\x21') },
-  { id: 'USF', family: 'console', engine: 'usf', extensions: ['USF'], online: true, companions: 'psf',
+  { id: 'USF', family: 'console', engine: 'usf', extensions: ['USF'], online: true, companions: 'psf', renderAhead: true,
     signature: (b) => ascii(b, 0, 'PSF\x21') },
   { id: 'USFLIB', family: 'console', engine: 'usf', extensions: ['USFLIB'], companionFile: true, signature: (b) => ascii(b, 0, 'PSF\x21') },
   { id: 'MINIGSF', family: 'console', engine: 'gsf', extensions: ['MINIGSF'], online: true, companions: 'psf',

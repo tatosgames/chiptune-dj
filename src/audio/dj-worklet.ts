@@ -7,6 +7,7 @@
 import { XmpEngine, type ModuleMeta } from './xmp-engine';
 import { MidiEngine, SynthSlot } from './midi-engine';
 import { ConsoleEngine } from './console-engine';
+import { StreamEngine } from './stream-engine';
 import { BeatTracker, LOOP_MAX_SECONDS, TimeLoop, loopSeconds } from './time-loop';
 import type { DeckEngine } from './deck-engine';
 import { isMidi } from '../formats/registry';
@@ -121,6 +122,8 @@ class Deck {
    * megabytes for the console emulators, and a new one per track left the old ones waiting for garbage collection.
    */
   private console: { module: WebAssembly.Module; engine: ConsoleEngine } | null = null;
+  /** Plays heavy decoders from the ring its Web Worker renders ahead (set by the `stream` command). */
+  stream: StreamEngine | null = null;
 
   resetEngine(): void {
     const previous = this.engine;
@@ -204,6 +207,12 @@ class DjMixerProcessor extends AudioWorkletProcessor {
       this.perf = cmd.on ? new PerfMeter() : null;
       return;
     }
+    if (cmd.type === 'stream') {
+      // A new worker: the old engine, if it is playing, goes with it.
+      if (d.engine === d.stream) d.resetEngine();
+      d.stream = new StreamEngine(cmd.ring, cmd.port, sampleRate);
+      return;
+    }
     // Any command for a deck that is still measuring ahead gets it back at the start first.
     if (cmd.type !== 'load' && d.aheadFrames > 0) this.finishAhead(cmd.deck);
     let engine = d.engine!;
@@ -216,7 +225,10 @@ class DjMixerProcessor extends AudioWorkletProcessor {
           d.pendingLoad = null;
           d.seeking = false;
           d.resetEngine();
-          if (cmd.console) {
+          if (cmd.stream && cmd.console && cmd.opened && d.stream) {
+            engine = d.stream;
+            d.stream.prepare(cmd.console.module, cmd.console.format, cmd.opened.meta);
+          } else if (cmd.console) {
             engine = d.consoleEngine(cmd.console.module, cmd.console.format, cmd.name, cmd.companions, cmd.subsong);
           } else if (cmd.opened ? 'midi' in cmd.opened.image.state : isMidi(bytes)) {
             if (!soundBank) throw new AppError('SOUNDFONT_MISSING', 'MIDI needs a SoundFont, but none is loaded');
@@ -226,7 +238,7 @@ class DjMixerProcessor extends AudioWorkletProcessor {
             engine = d.xmp!;
           }
           // Another kind of track: let the console decoder's memory go.
-          if (!cmd.console) d.dropConsole();
+          if (!cmd.console || engine === d.stream) d.dropConsole();
           d.engine = engine;
           if (cmd.opened && engine.adopt) {
             // Opened in a Web Worker: copy its memory in over the next quanta (process), then report it loaded.
@@ -263,7 +275,7 @@ class DjMixerProcessor extends AudioWorkletProcessor {
         break;
       case 'play':
         if (!d.loaded) break;
-        if (engine instanceof ConsoleEngine && engine.ended) {
+        if (engine.kind === 'console' && engine.ended) {
           engine.setPosition(0);
         }
         if (cmd.syncTo !== undefined && cmd.quantize && cmd.quantize !== 'now' && this.decks[cmd.syncTo].playing &&
@@ -570,7 +582,13 @@ class DjMixerProcessor extends AudioWorkletProcessor {
     const frames = outputs[0][0].length;
     const budgetMs = (frames / sampleRate) * 1000;
     const report = perf.add(now() - start, budgetMs, currentTime);
-    if (report) this.emit({ type: 'perf', ...report, budgetMs, precise: !!perfClock });
+    if (report) {
+      let starved = -1;
+      for (const d of this.decks) {
+        if (d.stream) starved = Math.max(0, starved) + d.stream.takeStarved();
+      }
+      this.emit({ type: 'perf', ...report, budgetMs, precise: !!perfClock, ...(starved >= 0 ? { starvedMs: starved / sampleRate * 1000 } : {}) });
+    }
     return true;
   }
 
@@ -624,8 +642,8 @@ class DjMixerProcessor extends AudioWorkletProcessor {
             }
           }
           const endTime = time + n / sampleRate;
-          if (d.engine instanceof ConsoleEngine) {
-            if (d.engine.ended) {
+          if (d.engine!.kind === 'console') {
+            if (d.engine!.ended) {
               d.playing = false;
               this.emit({ type: 'ended', deck: id, contextTime: endTime });
               this.sendState(id, true);

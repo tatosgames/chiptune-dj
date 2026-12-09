@@ -63,6 +63,8 @@ export interface DeckEngine {
   adopt?(image: import('./engine-image').EngineImage, keep?: boolean, sampleRate?: number): void;
   stepAdoption?(maxBytes: number): boolean;
   readonly adopting?: boolean;
+  /** Console engines: the track reached its end (the deck stops). */
+  readonly ended?: boolean;
   dispose?(): void;
   /**
    * true: quantized jumps are applied on the last tick before the boundary (libxmp finishes the tick, so the

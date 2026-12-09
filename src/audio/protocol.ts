@@ -29,7 +29,14 @@ export type MixerCommand =
      * of opening `data` on the audio thread, and reports `meta` as its own.
      */
     opened?: { image: EngineImage; meta: ModuleMeta };
+    /** Play `opened` from the deck's ring, rendered ahead in its Web Worker (see the `stream` command). */
+    stream?: boolean;
   }
+  /**
+   * The deck's ring and its channel to the Web Worker that renders heavy decoders ahead (src/audio/stream-ring.ts).
+   * Sent once per worker; loads with `stream` use it.
+   */
+  | { type: 'stream'; deck: DeckId; ring: SharedArrayBuffer; port: MessagePort }
   /** A console deck continues from a memory image seeked in a Web Worker; `id` is the load it belongs to. */
   | { type: 'adopt'; deck: DeckId; id: number; image: EngineImage; whileIdle?: boolean }
   /** SoundFont (SF2/SF3/DLS) used by every MIDI deck loaded afterwards. */
@@ -103,4 +110,8 @@ export type MixerEvent =
    * `budgetMs` is one render quantum of audio. `precise` is false when the worklet only has a millisecond clock, so
    * the mean is an estimate and `maxMs` is rounded to whole milliseconds.
    */
-  | { type: 'perf'; quanta: number; meanMs: number; maxMs: number; over: number; budgetMs: number; precise: boolean };
+  | {
+    type: 'perf'; quanta: number; meanMs: number; maxMs: number; over: number; budgetMs: number; precise: boolean;
+    /** Milliseconds of silence because a ring rendered ahead ran dry, both decks together; absent when none plays. */
+    starvedMs?: number;
+  };

@@ -1,5 +1,5 @@
 import workletUrl from './dj-worklet.ts?worker&url';
-import { detectFormat, tooLargeToPlay, type ConsoleEngineId } from '../formats/registry';
+import { detectFormat, formatById, tooLargeToPlay, type ConsoleEngineId } from '../formats/registry';
 import { convertForPlayback } from '../formats/convert';
 import type { DeckId, DeckState, MixerCommand, MixerEvent, TrackLoadOptions } from './protocol';
 import { consoleDecoder, consoleFormat } from './console-format';
@@ -14,6 +14,7 @@ import type { Opened, OpenRequest } from './engine-open';
 import type { WorkerRequest, WorkerResponse } from './engine-worker';
 import { isMidi } from '../formats/registry';
 import { reportError } from '../error-center';
+import { createRing, streamingAvailable } from './stream-ring';
 
 type Listener = (ev: MixerEvent) => void;
 const consoleModules = new Map<ConsoleEngineId, Promise<WebAssembly.Module>>();
@@ -293,7 +294,8 @@ export class Mixer {
         return;
       }
     }
-    const transfer = cmd.type === 'load' ? [cmd.data, ...(cmd.opened ? [cmd.opened.image.memory] : [])] : [];
+    const transfer: Transferable[] = cmd.type === 'load' ? [cmd.data, ...(cmd.opened ? [cmd.opened.image.memory] : [])]
+      : cmd.type === 'stream' ? [cmd.port] : [];
     this.node.port.postMessage(cmd, transfer);
   }
 
@@ -397,18 +399,54 @@ export class Mixer {
       }
     }
     if (this.latestLoad[deck] !== id) throw new AppError('ENGINE_INIT_FAILED', 'This load was replaced by a newer request');
+    const stream = !!(opened && consoleTrack && formatById(consoleTrack.format)?.renderAhead && this.streamFor(deck));
     return new Promise((resolve, reject) => {
       this.pendingLoads.set(id, { resolve, reject, tags });
       try {
         this.send({
           type: 'load', deck, id, data: opened ? new ArrayBuffer(0) : bytes.slice(0), name, console: consoleTrack, measure: options.measure,
-          subsong: options.subsong, opened, companions: opened ? undefined : options.companions,
+          subsong: options.subsong, opened, companions: opened ? undefined : options.companions, stream,
         });
       } catch (error) {
         this.pendingLoads.delete(id);
         reject(error);
       }
     });
+  }
+
+  /** Per deck: the Web Worker that renders heavy decoders ahead, started on first use (src/audio/stream-ring.ts). */
+  private readonly streams: [Worker | null, Worker | null] = [null, null];
+
+  /**
+   * The deck's render-ahead worker, started (with its ring, handed to the worklet) when missing. False where the page
+   * cannot share memory between threads: the deck then renders on the audio thread as before.
+   */
+  private streamFor(deck: DeckId): boolean {
+    if (this.streams[deck]) return true;
+    if (!streamingAvailable() || !this.node) return false;
+    try {
+      const worker = new Worker(new URL('./stream-worker.ts', import.meta.url), { type: 'module' });
+      const ring = createRing(this.ctx.sampleRate);
+      const channel = new MessageChannel();
+      worker.postMessage({ ring, port: channel.port2 }, [channel.port2]);
+      // The worker died (out of memory): the deck would wait for audio that never comes.
+      worker.onerror = (ev) => {
+        ev.preventDefault?.();
+        worker.terminate();
+        if (this.streams[deck] !== worker) return;
+        this.streams[deck] = null;
+        reportError(new AppError('AUDIO_PROCESSOR_CRASHED', 'Playback stopped because of an engine error', {
+          details: { deck: deck === 0 ? 'A' : 'B', message: ev.message },
+        }), 'mixer.stream');
+        if (this.meta[deck] && formatById(this.meta[deck]!.format)?.renderAhead) this.send({ type: 'unload', deck });
+      };
+      this.send({ type: 'stream', deck, ring, port: channel.port1 });
+      this.streams[deck] = worker;
+      return true;
+    } catch (err) {
+      reportError(err, 'mixer.stream');
+      return false;
+    }
   }
 
   /** Forgets what a deck played, and stops a jump still being worked out for it. */
