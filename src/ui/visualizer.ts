@@ -73,13 +73,14 @@ export class Visualizer {
   private laneFlash: number[] = [];
   private last: [RowEvent | null, RowEvent | null] = [null, null];
   private scope = new Float32Array(1024);
-  private running = false;
+  private inViewport = false;
+  private frameRequest: number | null = null;
   private lastFrame = 0;
   private ctx2d: CanvasRenderingContext2D | null;
   private readonly timeline: VisualTimeline;
   private sprites = new Map<string, Sprite>();
   private quality: VisualizerStats['quality'] = 'full';
-  private lastDraw = 0;
+  private lastDraw = -Infinity;
   private window = { start: 0, frames: 0, drawMs: 0, maxDrawMs: 0 };
   /** Recent mean draw time, for switching quality. */
   private drawAvg = 0;
@@ -115,25 +116,37 @@ export class Visualizer {
       };
     }, (order, rowFraction) => void this.player.seek(order, rowFraction));
     mixer.on((ev) => {
-      if (ev.type === 'row' && this.running) this.queue.push(ev);
+      if (ev.type === 'row' && this.frameRequest !== null) this.queue.push(ev);
     });
     player.onTrackChange(() => {
       this.timeline.cancelScrub();
       this.glyphs = this.glyphs.filter((g) => g.deck !== this.player.active);
     });
     player.onChange(() => this.timeline.update());
-    document.addEventListener('visibilitychange', () => this.toggle());
-    this.toggle();
+    new IntersectionObserver(([entry]) => {
+      this.inViewport = entry.isIntersecting;
+      this.updateRendering();
+    }).observe(canvas);
+    document.addEventListener('visibilitychange', () => this.updateRendering());
   }
 
-  private toggle() {
-    const run = document.visibilityState === 'visible';
-    if (run === this.running) return;
-    this.running = run;
-    if (run) {
+  private updateRendering() {
+    if (this.inViewport && document.visibilityState === 'visible') {
+      if (this.frameRequest === null) {
+        this.lastFrame = performance.now();
+        this.lastDraw = -Infinity;
+        this.frameRequest = requestAnimationFrame(this.frame);
+      }
+    } else if (this.frameRequest !== null) {
+      cancelAnimationFrame(this.frameRequest);
+      this.frameRequest = null;
       this.queue.length = 0;
-      this.lastFrame = performance.now();
-      requestAnimationFrame((t) => this.frame(t));
+      this.glyphs.length = 0;
+      this.laneFlash.length = 0;
+      this.pulse = [0, 0];
+      this.last = [null, null];
+      this.window = { start: 0, frames: 0, drawMs: 0, maxDrawMs: 0 };
+      this.stats = { fps: 0, drawMs: 0, maxDrawMs: 0, quality: this.quality, sprites: this.sprites.size };
     }
   }
 
@@ -181,9 +194,9 @@ export class Visualizer {
     if (this.glyphs.length > MAX_GLYPHS) this.glyphs.splice(0, this.glyphs.length - MAX_GLYPHS);
   }
 
-  private frame(now: number) {
-    if (!this.running) return;
-    requestAnimationFrame((t) => this.frame(t));
+  private frame = (now: number) => {
+    if (this.frameRequest === null) return;
+    this.frameRequest = requestAnimationFrame(this.frame);
     const heard = this.heardTime();
     while (this.queue.length && this.queue[0].contextTime <= heard) this.consume(this.queue.shift()!);
     if (this.queue.length > 400) this.queue.splice(0, this.queue.length - 400);
@@ -192,12 +205,12 @@ export class Visualizer {
     const interval = idle ? IDLE_FRAME_MS : this.quality === 'light' ? 1000 / 30 - 4 : 0;
     if (now - this.lastDraw < interval) return;
     this.lastDraw = now;
-    const dt = Math.min(0.1, (now - this.lastFrame) / 1000);
+    const dt = Math.max(0, Math.min(0.1, (now - this.lastFrame) / 1000));
     this.lastFrame = now;
     const start = performance.now();
     this.draw(dt);
     this.measure(now, performance.now() - start, idle);
-  }
+  };
 
   /** Keeps the stats for the overlay and switches quality when drawing gets slow (with hysteresis). */
   private measure(now: number, ms: number, idle: boolean) {
