@@ -25,6 +25,7 @@ Lucatronico Chiptune DJ è un prototipo web mobile-first per riprodurre e mixare
 - Per i controlli touch usa la struttura DOM e gli stili esistenti. Preferisci simboli e stati visivi, con nomi accessibili per i pulsanti a icona. Usa l’inglese per i testi e le etichette accessibili dell’interfaccia.
 
 - Gli errori passano tutti da `reportError` (`src/error-center.ts`) con un `AppError` di `src/errors.ts`: codice stabile, messaggio breve in inglese per l'interfaccia, dettagli tecnici per la console. Nel worklet crea un `ErrorInfo` con `toErrorInfo` e invialo nell'evento `error`. Non usare `console.error` diretto o messaggi in italiano per gli errori.
+- Quando un errore ha un'alternativa ragionevole, l'app deve recuperare da sola: prova le alternative in ordine (un'altra frequenza, un altro percorso, un altro motore), continua con la prima che funziona e avvisa con `reportError`, indicando nei dettagli cosa è fallito e cosa è stato usato. Lascia fallire l'operazione solo quando non resta nessuna alternativa. Esempio: `createContext` in `src/audio/mixer.ts`.
 
 ## Comandi e verifica
 

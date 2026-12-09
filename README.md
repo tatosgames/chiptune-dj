@@ -20,6 +20,18 @@ npm run preview    # serve dist/ (add ?debug to expose window.__dj for automated
 
 AudioWorklet and the service worker need a secure context: `localhost` works; from the phone use `npm run build && npm run preview` behind HTTPS (for example a tunnel) or install the PWA from a deployed HTTPS URL.
 
+### Output sample rate
+
+The app renders audio at **32 kHz** by default. That keeps about 16 kHz of bandwidth, above the output filters of most original consoles, with a third less work than 48 kHz. The browser resamples to the output device. Choose another rate with `?rate=`:
+
+| URL | Rate |
+|---|---|
+| `?rate=48000` or `?rate=48k` | 48 kHz |
+| `?rate=22.05k` | 22.05 kHz, for very slow devices: duller treble and possible aliasing on high tracker notes |
+| `?rate=device` | The output device's own rate |
+
+The rate accepts 8–96 kHz. Invalid values fall back to 32 kHz. If the browser rejects the chosen rate, the app tries 32, 44.1 and 48 kHz in that order, then the device rate. It keeps the first one that works and shows which rate it used. The rate affects the whole session, including the library preview. The tracker and MIDI engines save the most work at lower rates. N64, GBA and Mega Drive VGM spend most of their time emulating the console, so they save less. The benchmark report and the `?debug` overlay show the rate in use.
+
 ## Playback benchmark
 
 `npm run benchmark` builds the app, opens a dedicated Chrome or Edge session, starts audio automatically, and saves the results under `local-demo/benchmarks/`. The browser plays the samples and transitions out loud. Add `-- --headless` for unattended runs or `-- --android` for Chrome on an ADB-authorized Android phone connected by USB. Run `npm run benchmark -- --help` for browser, output directory, and timeout options.

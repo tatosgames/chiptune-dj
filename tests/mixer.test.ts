@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { GRID_CAPABILITIES } from '../src/audio/deck-engine';
 import type { Opened } from '../src/audio/engine-open';
-import { Mixer } from '../src/audio/mixer';
+import { createContext, DEFAULT_SAMPLE_RATE, Mixer, requestedSampleRate } from '../src/audio/mixer';
 import type { MixerCommand, MixerEvent } from '../src/audio/protocol';
 import type { ModuleMeta } from '../src/audio/xmp-engine';
 import { AppError, toErrorInfo } from '../src/errors';
@@ -118,7 +118,7 @@ describe('Mixer load lifecycle', () => {
     await pending;
     await mixer.close();
     await mixer.close();
-    expect(contextOptions).toHaveBeenCalledWith({ latencyHint: 'interactive' });
+    expect(contextOptions).toHaveBeenCalledWith({ latencyHint: 'interactive', sampleRate: 32000 });
     expect(workers[0].terminate).toHaveBeenCalledOnce();
     expect(port.close).toHaveBeenCalledOnce();
     expect(closeContext).toHaveBeenCalledOnce();
@@ -337,5 +337,70 @@ describe('Mixer load lifecycle', () => {
     await vi.waitFor(() => expect(loads).toHaveLength(1));
     const meta = loaded(loads[0]);
     expect(await replacement).toBe(meta);
+  });
+});
+
+describe('requestedSampleRate', () => {
+  it('defaults to 32 kHz', () => {
+    expect(DEFAULT_SAMPLE_RATE).toBe(32000);
+    expect(requestedSampleRate('')).toBe(32000);
+    expect(requestedSampleRate('?debug')).toBe(32000);
+  });
+
+  it('reads Hz, kHz and the device rate', () => {
+    expect(requestedSampleRate('?rate=48000')).toBe(48000);
+    expect(requestedSampleRate('?rate=22.05k')).toBe(22050);
+    expect(requestedSampleRate('?rate=44.1K')).toBe(44100);
+    expect(requestedSampleRate('?rate=device')).toBeUndefined();
+  });
+
+  it('ignores invalid or out-of-range values', () => {
+    expect(requestedSampleRate('?rate=fast')).toBe(32000);
+    expect(requestedSampleRate('?rate=4000')).toBe(32000);
+    expect(requestedSampleRate('?rate=192000')).toBe(32000);
+  });
+});
+
+describe('createContext', () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  function stubRates(accepted: (rate: number | undefined) => boolean) {
+    const tried: (number | undefined)[] = [];
+    vi.stubGlobal('AudioContext', class {
+      sampleRate: number;
+      constructor(options: AudioContextOptions) {
+        tried.push(options.sampleRate);
+        if (!accepted(options.sampleRate)) throw new DOMException('rate', 'NotSupportedError');
+        this.sampleRate = options.sampleRate ?? 48000;
+      }
+    });
+    return tried;
+  }
+
+  it('uses the requested rate without reporting', async () => {
+    const { reportError } = await import('../src/error-center');
+    vi.mocked(reportError).mockClear();
+    const tried = stubRates(() => true);
+    expect(createContext('playback', 22050).sampleRate).toBe(22050);
+    expect(tried).toEqual([22050]);
+    expect(reportError).not.toHaveBeenCalled();
+  });
+
+  it('tries the usual rates in order, then reports the one it used', async () => {
+    const { reportError } = await import('../src/error-center');
+    vi.mocked(reportError).mockClear();
+    const tried = stubRates(rate => rate === 44100);
+    expect(createContext('playback', 22050).sampleRate).toBe(44100);
+    expect(tried).toEqual([22050, 32000, 44100]);
+    expect(reportError).toHaveBeenCalledOnce();
+    const error = vi.mocked(reportError).mock.calls[0][0] as AppError;
+    expect(error.message).toBe('Output rate 22050 Hz not supported, using 44100 Hz');
+    expect(error.details).toMatchObject({ requested: 22050, rejected: [22050, 32000], used: 44100 });
+  });
+
+  it('falls back to the device rate when every explicit rate is rejected', () => {
+    const tried = stubRates(rate => rate === undefined);
+    expect(createContext('playback', 32000).sampleRate).toBe(48000);
+    expect(tried).toEqual([32000, 44100, 48000, undefined]);
   });
 });

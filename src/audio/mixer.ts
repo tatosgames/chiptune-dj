@@ -24,6 +24,55 @@ type PendingStreamOpen = StreamLoad & { resolve: (response: StreamOpened | null)
 const consoleModules = new Map<ConsoleEngineId, Promise<WebAssembly.Module>>();
 const MAX_VGM_BYTES = 16 * 1024 * 1024;
 
+/** Output rate unless `?rate=` picks another: about 16 kHz of bandwidth, above most consoles' own output filters, and a third less rendering than 48 kHz. */
+export const DEFAULT_SAMPLE_RATE = 32000;
+const MIN_SAMPLE_RATE = 8000;
+const MAX_SAMPLE_RATE = 96000;
+
+/**
+ * The output rate chosen by `?rate=`: Hz (`22050`) or kHz (`22.05k`), `device` for the output device's own rate
+ * (undefined). A missing or invalid value gives DEFAULT_SAMPLE_RATE.
+ */
+export function requestedSampleRate(search = typeof location === 'undefined' ? '' : location.search): number | undefined {
+  const value = new URLSearchParams(search).get('rate')?.trim().toLowerCase();
+  if (!value) return DEFAULT_SAMPLE_RATE;
+  if (value === 'device') return undefined;
+  const kilo = value.endsWith('k');
+  const rate = Math.round(Number(kilo ? value.slice(0, -1) : value) * (kilo ? 1000 : 1));
+  return Number.isFinite(rate) && rate >= MIN_SAMPLE_RATE && rate <= MAX_SAMPLE_RATE ? rate : DEFAULT_SAMPLE_RATE;
+}
+
+/** Rates tried, in order, when the browser rejects the requested one; the device rate comes last. */
+const FALLBACK_SAMPLE_RATES = [DEFAULT_SAMPLE_RATE, 44100, 48000];
+
+/**
+ * Opens the AudioContext at the requested rate. If the browser rejects it, tries the other usual rates and then the
+ * device's own rate, and reports the rate it settled on.
+ */
+export function createContext(latencyHint: AudioContextLatencyCategory, sampleRate: number | undefined): AudioContext {
+  if (sampleRate === undefined) return new AudioContext({ latencyHint });
+  const candidates = [...new Set([sampleRate, ...FALLBACK_SAMPLE_RATES]), undefined];
+  const rejected: { sampleRate: number; error: unknown }[] = [];
+  for (const rate of candidates) {
+    let ctx: AudioContext;
+    try {
+      ctx = new AudioContext(rate === undefined ? { latencyHint } : { latencyHint, sampleRate: rate });
+    } catch (err) {
+      if (rate === undefined) throw err;
+      rejected.push({ sampleRate: rate, error: err });
+      continue;
+    }
+    if (rejected.length) {
+      reportError(new AppError('AUDIO_INIT_FAILED', `Output rate ${sampleRate} Hz not supported, using ${ctx.sampleRate} Hz`, {
+        cause: rejected[0].error,
+        details: { requested: sampleRate, rejected: rejected.map(r => r.sampleRate), used: ctx.sampleRate },
+      }), 'mixer.createContext');
+    }
+    return ctx;
+  }
+  throw new Error('unreachable');
+}
+
 /** Timings for the optional arcade benchmark, in wall-clock milliseconds. */
 export interface ArcadeLoadTiming {
   inputBytes: number;
@@ -239,8 +288,8 @@ export class Mixer {
   private rejectInit?: (error: Error) => void;
   private arcadeLoadObserver?: (timing: ArcadeLoadTiming) => void;
 
-  constructor(latencyHint: AudioContextLatencyCategory = 'playback') {
-    this.ctx = new AudioContext({ latencyHint });
+  constructor(latencyHint: AudioContextLatencyCategory = 'playback', sampleRate = requestedSampleRate()) {
+    this.ctx = createContext(latencyHint, sampleRate);
     this.deckGain = [this.ctx.createGain(), this.ctx.createGain()];
     this.transport = this.ctx.createGain();
     this.master = this.ctx.createGain();
