@@ -9,6 +9,52 @@ export interface BenchmarkFixture {
   profile: string;
   source: string;
   expectedRenderAhead: boolean;
+  assetUrl?: string;
+}
+
+export interface ArcadeAssetTiming {
+  readMs: number;
+  bytes?: number;
+  resource: {
+    responseStartMs: number | null;
+    responseBodyMs: number | null;
+    transferBytes: number;
+    encodedBytes: number;
+    serviceWorker: boolean;
+    deliveryType: string | null;
+  } | null;
+}
+
+/** Times the real library read, including an in-memory cache hit when there is no new resource entry. */
+export function observeArcadeFixture(fixture: BenchmarkFixture, observe: (timing: ArcadeAssetTiming) => void): Track {
+  const { track, assetUrl } = fixture;
+  const href = assetUrl && new URL(assetUrl, document.baseURI).href;
+  return {
+    ...track,
+    async getData(priority) {
+      const start = performance.now();
+      let bytes: number | undefined;
+      try {
+        const data = await track.getData(priority);
+        bytes = data.byteLength;
+        return data;
+      } finally {
+        const readMs = performance.now() - start;
+        const latest = href ? performance.getEntriesByName(href, 'resource').at(-1) as
+          (PerformanceResourceTiming & { deliveryType?: string }) | undefined
+          : undefined;
+        const entry = latest && latest.startTime >= start ? latest : undefined;
+        observe({ readMs, bytes, resource: entry ? {
+          responseStartMs: entry.responseStart > 0 ? entry.responseStart - entry.startTime : null,
+          responseBodyMs: entry.responseStart > 0 ? entry.responseEnd - entry.responseStart : null,
+          transferBytes: entry.transferSize,
+          encodedBytes: entry.encodedBodySize,
+          serviceWorker: entry.workerStart > 0,
+          deliveryType: entry.deliveryType || null,
+        } : null });
+      }
+    },
+  };
 }
 
 interface FixtureSpec {
@@ -93,7 +139,9 @@ function fileFixture(
 }
 
 export async function loadBenchmarkFixtures(): Promise<{ samples: BenchmarkFixture[]; missingFormats: string[] }> {
-  const catalog = new Map((await new Library().catalogTracks()).filter((track) => track.playable).map((track) => [track.id, track]));
+  const assets = new Map<string, string>();
+  const catalog = new Map((await new Library().catalogTracks((id, url) => assets.set(id, url)))
+    .filter((track) => track.playable).map((track) => [track.id, track]));
   const samples = bundled.flatMap(({ id, format, profile, renderAhead }): BenchmarkFixture[] => {
     const track = catalog.get(`chiptune:${id}`);
     if (!track) return [];
@@ -103,6 +151,7 @@ export async function loadBenchmarkFixtures(): Promise<{ samples: BenchmarkFixtu
       profile: profile ?? format.toLowerCase(),
       source: `Bundled catalog: ${id}`,
       expectedRenderAhead: renderAhead ?? false,
+      assetUrl: assets.get(track.id),
     }];
   });
   const n64 = catalog.get('chiptune:GJKK5QYE');

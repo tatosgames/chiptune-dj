@@ -140,7 +140,7 @@ export class Library {
     }
   }
 
-  async catalogTracks(): Promise<LibraryTrack[]> {
+  async catalogTracks(onAsset?: (id: string, url: string) => void): Promise<LibraryTrack[]> {
     const base = `${import.meta.env.BASE_URL}song/`;
     try {
       const [res, keys] = await Promise.all([fetch(`${base}catalog.json`), this.catalogKeys(base)]);
@@ -166,6 +166,8 @@ export class Library {
         }
         const ext = extOf(file);
         const id = `chiptune:${track.id}`;
+        const url = catalogFileUrl(base, file);
+        onAsset?.(id, url);
         const estimate = track.tempo?.bpm;
         const companionPaths = track.dependencies;
         return {
@@ -178,7 +180,7 @@ export class Library {
           key: keys[file]?.key,
           ...(typeof track.duration_ms === 'number' && Number.isFinite(track.duration_ms) && track.duration_ms > 0
             ? { durationMs: track.duration_ms } : {}),
-          getData: async (priority) => this.fetchAudio(id, catalogFileUrl(base, file), 'This track could not be downloaded', priority),
+          getData: async (priority) => this.fetchAudio(id, url, 'This track could not be downloaded', priority),
           getCompanions: companionPaths?.length ? async (priority) => {
             const folder = file.slice(0, file.lastIndexOf('/') + 1);
             const files = companionPaths.map((file) => {

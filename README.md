@@ -32,6 +32,12 @@ The runner exits with code 1 on a failed check or artifact export, and code 2 wh
 
 To include the network lookup and download check on the deployed app, use `?benchmark&benchmarkOnline=1`. Its timings appear separately from the local format checks.
 
+Open `?benchmark=ab` on your phone and tap **Start audio** to compare the `playback` and `interactive` latency hints. Keep the same audio output for the run. The suite alternates their order across three pairs, creates a fresh audio context for every trial, and exports TXT and JSON. It reports browser latency, audio deadline misses, and dropouts. The first PCM timing measures the player output before the physical device. Add `&pairs=1` for a quick check.
+
+Open `?benchmark=arcade` to profile **The King of Speed** on its first read and an immediate replay. The report separates asset read, gzip expansion, WASM readiness, worker open, worklet readiness, and time to first audio. A first read may come from the browser or PWA cache. The immediate replay can also use the app audio cache.
+
+Use `npm run benchmark -- --android --ab` or `npm run benchmark -- --android --arcade` to run either suite with automatic export from an ADB-connected Android phone. Omit `--android` for a local Chrome or Edge run.
+
 ## Cloudflare deployment
 
 Cloudflare Workers serves the PWA and the Online library API on the same origin. GitHub Actions only runs tests and checks the build.

@@ -11,12 +11,13 @@ import { toErrorInfo, type ErrorInfo } from '../errors';
 
 export type WorkerRequest =
   | ({ id: number; kind: 'analyze' } & Omit<AnalysisRequest, 'id'>)
-  | ({ id: number; kind: 'open' } & OpenRequest);
+  | ({ id: number; kind: 'open'; measureOpen?: boolean } & OpenRequest);
 
 export interface WorkerResponse {
   id: number;
   analysis?: TrackAnalysis;
   opened?: Opened;
+  openMs?: number;
   /** The worker holds the garbage of a large decoder: close it to free that memory now. */
   release?: boolean;
   error?: ErrorInfo;
@@ -31,8 +32,10 @@ scope.onmessage = async (ev) => {
   const request = ev.data;
   try {
     if (request.kind === 'open') {
+      const start = request.measureOpen ? performance.now() : undefined;
       const opened = await openTrack(request);
-      scope.postMessage({ id: request.id, opened, release: opened.image.memory.byteLength > KEEP_MAX_BYTES }, [opened.image.memory]);
+      const openMs = start === undefined ? undefined : performance.now() - start;
+      scope.postMessage({ id: request.id, opened, openMs, release: opened.image.memory.byteLength > KEEP_MAX_BYTES }, [opened.image.memory]);
     } else {
       const analysis = analyzeConsoleTrack(request);
       scope.postMessage({ id: request.id, analysis, release: analysisWasLarge() });

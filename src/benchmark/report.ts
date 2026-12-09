@@ -1,5 +1,7 @@
 import type { Mixer } from '../audio/mixer';
 import { readOutputStats } from '../audio/output-stats';
+import type { ArcadeLoadTiming } from '../audio/mixer';
+import type { ArcadeAssetTiming } from './fixtures';
 import type { MixerEvent } from '../audio/protocol';
 import type { Visualizer } from '../ui/visualizer';
 
@@ -54,9 +56,12 @@ export interface PhaseMetrics {
   signalPeak: number | null;
   signalRms: number | null;
   worklet: ReturnType<typeof summarizeWorklet>;
-  output: { dropouts: number | null; dropoutMs: number | null; latencyMs: number | null };
+  output: Pick<ReturnType<typeof readOutputStats>, 'source' | 'latencyMs' | 'minLatencyMs' | 'maxLatencyMs'> & {
+    dropouts: number | null;
+    dropoutMs: number | null;
+  };
   main: { frames: number; fps: number; worstFrameMs: number | null; longTasks: number | null; longTaskMs: number | null };
-  visualizer: { draws: number; fps: number; meanDrawMs: number | null; quality: Visualizer['stats']['quality'] };
+  visualizer: { draws: number; fps: number; meanDrawMs: number | null; quality: Visualizer['stats']['quality'] } | null;
 }
 
 export interface RecordingResult {
@@ -123,7 +128,6 @@ function startRecording(mixer: Mixer): () => Promise<RecordingResult> {
 
 export class BenchmarkTelemetry {
   startedAt = new Date().toISOString();
-  readonly environment: ReturnType<BenchmarkTelemetry['readEnvironment']>;
   readonly timeline: { offsetMs: number; label: string; detail?: string }[] = [];
   private origin = performance.now();
   private readonly perf: Perf[] = [];
@@ -139,19 +143,36 @@ export class BenchmarkTelemetry {
   private stopRecording?: () => Promise<RecordingResult>;
   private lastFrame?: number;
   private running = false;
+  private recordingEnabled = true;
+  private outputLatencies = {
+    baseLatencyMs: null as number | null,
+    outputLatencyMs: null as number | null,
+    outputStatsSource: null as ReturnType<typeof readOutputStats>['source'],
+  };
 
-  constructor(private readonly mixer: Mixer, private readonly visualizer: Pick<Visualizer, 'drawCount' | 'drawTimeMs' | 'stats'>) {
-    this.environment = this.readEnvironment();
+  constructor(
+    private readonly mixer: Mixer,
+    private readonly visualizer?: Pick<Visualizer, 'drawCount' | 'drawTimeMs' | 'stats'>,
+  ) {}
+
+  private captureOutputLatencies() {
+    const ctx = this.mixer.ctx;
+    if (ctx.state !== 'running') return;
+    this.outputLatencies = {
+      baseLatencyMs: typeof ctx.baseLatency === 'number' ? ctx.baseLatency * 1000 : null,
+      outputLatencyMs: typeof ctx.outputLatency === 'number' ? ctx.outputLatency * 1000 : null,
+      outputStatsSource: readOutputStats(ctx).source,
+    };
   }
 
-  private readEnvironment() {
+  get environment() {
+    this.captureOutputLatencies();
     return {
       build: __BUILD_ID__, buildTime: __BUILD_TIME__, userAgent: navigator.userAgent,
       platform: navigator.platform, logicalCores: navigator.hardwareConcurrency,
       viewport: { width: innerWidth, height: innerHeight, devicePixelRatio },
       sampleRate: this.mixer.ctx.sampleRate,
-      baseLatencyMs: typeof this.mixer.ctx.baseLatency === 'number' ? this.mixer.ctx.baseLatency * 1000 : null,
-      outputLatencyMs: typeof this.mixer.ctx.outputLatency === 'number' ? this.mixer.ctx.outputLatency * 1000 : null,
+      ...this.outputLatencies,
       crossOriginIsolated, sharedMemory: typeof SharedArrayBuffer === 'function',
     };
   }
@@ -179,9 +200,11 @@ export class BenchmarkTelemetry {
     return this.readSignal().peak;
   }
 
-  start(): void {
+  start({ recording = true }: { recording?: boolean } = {}): void {
     if (this.running) return;
     this.running = true;
+    this.recordingEnabled = recording;
+    this.captureOutputLatencies();
     this.startedAt = new Date().toISOString();
     this.origin = performance.now();
     this.stopWorklet = this.mixer.on((event) => { if (event.type === 'perf') this.perf.push(event); });
@@ -203,6 +226,7 @@ export class BenchmarkTelemetry {
       return { analyser, samples: new Float32Array(analyser.fftSize) };
     });
     this.signalTimer = setInterval(() => this.signal.push(this.readSignal()), 50);
+    if (!recording) return;
     try {
       this.stopRecording = startRecording(this.mixer);
     } catch (error) {
@@ -214,12 +238,13 @@ export class BenchmarkTelemetry {
     const wall = performance.now();
     return {
       wall, offsetMs: Math.round(wall - this.origin), audio: this.mixer.ctx.currentTime,
-      draws: this.visualizer.drawCount, drawTimeMs: this.visualizer.drawTimeMs, frame: this.frames.length, task: this.tasks.length,
+      draws: this.visualizer?.drawCount ?? 0, drawTimeMs: this.visualizer?.drawTimeMs ?? 0, frame: this.frames.length, task: this.tasks.length,
       signal: this.signal.length, perf: this.perf.length, output: readOutputStats(this.mixer.ctx),
     };
   }
 
   measure(cursor: PhaseCursor): PhaseMetrics {
+    this.captureOutputLatencies();
     const end = performance.now();
     const durationMs = Math.max(1, end - cursor.wall);
     const output = readOutputStats(this.mixer.ctx);
@@ -227,7 +252,7 @@ export class BenchmarkTelemetry {
     const tasks = this.tasks.slice(cursor.task)
       .filter(({ startTime, duration }) => startTime >= cursor.wall && startTime + duration <= end);
     const signal = this.signal.slice(cursor.signal);
-    const draws = this.visualizer.drawCount - cursor.draws;
+    const draws = (this.visualizer?.drawCount ?? 0) - cursor.draws;
     return {
       offsetMs: cursor.offsetMs, durationMs: Math.round(durationMs),
       audioClockMs: Math.round((this.mixer.ctx.currentTime - cursor.audio) * 1000),
@@ -235,9 +260,12 @@ export class BenchmarkTelemetry {
       signalRms: signal.length ? peakOf(signal.map((point) => point.rms)) : null,
       worklet: summarizeWorklet(this.perf.slice(cursor.perf).filter(({ windowStart }) => windowStart >= cursor.audio)),
       output: {
-        dropouts: counterDelta(cursor.output.events, output.events),
-        dropoutMs: counterDelta(cursor.output.ms, output.ms),
+        source: output.source,
+        dropouts: cursor.output.source === output.source ? counterDelta(cursor.output.events, output.events) : null,
+        dropoutMs: cursor.output.source === output.source ? counterDelta(cursor.output.ms, output.ms) : null,
         latencyMs: output.latencyMs,
+        minLatencyMs: output.minLatencyMs,
+        maxLatencyMs: output.maxLatencyMs,
       },
       main: {
         frames: frames.length, fps: frames.length * 1000 / durationMs,
@@ -245,10 +273,10 @@ export class BenchmarkTelemetry {
         longTasks: this.taskObserver ? tasks.length : null,
         longTaskMs: this.taskObserver ? tasks.reduce((sum, task) => sum + task.duration, 0) : null,
       },
-      visualizer: {
+      visualizer: this.visualizer ? {
         draws, fps: draws * 1000 / durationMs, quality: this.visualizer.stats.quality,
         meanDrawMs: draws > 0 ? (this.visualizer.drawTimeMs - cursor.drawTimeMs) / draws : null,
-      },
+      } : null,
     };
   }
 
@@ -257,7 +285,9 @@ export class BenchmarkTelemetry {
   }
 
   async stop(): Promise<RecordingResult> {
-    if (!this.running) return { error: 'Mix recording did not start.' };
+    this.captureOutputLatencies();
+    const missingRecording = this.recordingEnabled ? { error: 'Mix recording did not start.' } : {};
+    if (!this.running) return missingRecording;
     this.running = false;
     if (this.frameRequest !== undefined) cancelAnimationFrame(this.frameRequest);
     clearInterval(this.signalTimer);
@@ -270,7 +300,7 @@ export class BenchmarkTelemetry {
     this.taskObserver?.disconnect();
     this.stopWorklet?.();
     this.mixer.send({ type: 'perf', deck: 0, on: false });
-    return await this.stopRecording?.() ?? { error: 'Mix recording did not start.' };
+    return await this.stopRecording?.() ?? missingRecording;
   }
 }
 
@@ -286,7 +316,7 @@ export interface BenchmarkCase {
 export function makeBenchmarkReport(telemetry: BenchmarkTelemetry, result: {
   cases: BenchmarkCase[];
   coverage?: unknown;
-  recording: RecordingResult;
+  recording?: RecordingResult;
   notes?: string[];
 }) {
   const { cases, coverage, recording, notes = [] } = result;
@@ -294,16 +324,17 @@ export function makeBenchmarkReport(telemetry: BenchmarkTelemetry, result: {
   const skipCount = cases.filter(({ status }) => status === 'skip').length;
   return {
     schemaVersion: 1,
-    status: failureCount ? 'fail' : skipCount || !cases.length || !recording.blob || recording.error ? 'incomplete' : 'pass',
+    status: failureCount ? 'fail' : skipCount || !cases.length || (recording && (!recording.blob || recording.error)) ? 'incomplete' : 'pass',
     failureCount, skipCount, passCount: cases.length - failureCount - skipCount,
     startedAt: telemetry.startedAt, endedAt: new Date().toISOString(),
     environment: telemetry.environment, cases, coverage, timeline: telemetry.timeline,
-    recording: { mimeType: recording.mimeType ?? null, bytes: recording.blob?.size ?? 0, error: recording.error ?? null },
+    recording: { requested: recording !== undefined, mimeType: recording?.mimeType ?? null,
+      bytes: recording?.blob?.size ?? 0, error: recording?.error ?? null },
     notes: [
       'Pass means functional checks passed. Dropouts, dry buffers and budget overruns are reported separately.',
       'Worklet windows that start before a measurement are excluded using the audio clock.',
       'Render-ahead starvation and browser output dropouts are independent measurements.',
-      'The recording taps the mixer before the browser and the output device.',
+      ...(recording ? ['The recording taps the mixer before the browser and the output device.'] : []),
       ...notes,
     ],
   };
@@ -330,24 +361,48 @@ function reportText(report: BenchmarkReport): string {
     `Functional checks · ${report.status.toUpperCase()} · ${report.passCount} passed · ${report.failureCount} failed · ${report.skipCount} skipped`,
     `${env.userAgent} · ${env.viewport.width}×${env.viewport.height} · ${env.sampleRate} Hz`,
     `Cross-origin isolated ${env.crossOriginIsolated} · shared memory ${env.sharedMemory}`,
+    `Output stats ${env.outputStatsSource ?? 'n/a'} · base latency ${metric(env.baseLatencyMs)} ms · output latency ${metric(env.outputLatencyMs)} ms`,
     '',
   ];
   for (const item of cases) {
     const m = item.metrics;
     lines.push(`${item.status.toUpperCase()} ${item.name}${m ? ` (${clock(m.offsetMs)})` : ''}`);
     if (item.detail) lines.push(`  ${item.detail}`);
-    if (item.data) lines.push(`  ${JSON.stringify(item.data)}`);
+    if (item.data) {
+      const { arcadeAsset, arcadeDecode, ...data } = item.data;
+      lines.push(`  ${JSON.stringify(data)}`);
+      const asset = arcadeAsset as ArcadeAssetTiming | undefined;
+      const decode = arcadeDecode as ArcadeLoadTiming | undefined;
+      if (asset) {
+        lines.push(`  Asset read ${metric(asset.readMs, 2)} ms · ${asset.bytes ?? 'n/a'} bytes`);
+        if (asset.resource) {
+          const resource = asset.resource;
+          lines.push(`  Resource response ${metric(resource.responseStartMs, 2)} ms · body ${metric(resource.responseBodyMs, 2)} ms · transferred ${resource.transferBytes} bytes · service worker ${resource.serviceWorker ? 'yes' : 'no'}`);
+        }
+      }
+      if (decode) {
+        const wasm = decode.wasmAlreadyRequested ? 'already requested' : 'first request';
+        lines.push(`  Gzip ${metric(decode.gzipMs, 2)} ms · WASM ready ${metric(decode.wasmReadyMs, 2)} ms (${wasm}) · worklet ready ${metric(decode.workletReadyMs, 2)} ms`);
+        if (decode.usedOpenWorker) {
+          lines.push(`  Worker queue ${metric(decode.workerQueueMs, 2)} ms · round trip ${metric(decode.workerRoundTripMs, 2)} ms · decoder open ${metric(decode.workerOpenMs, 2)} ms · startup and transport ${metric(decode.workerStartupAndTransportMs, 2)} ms`);
+        }
+      }
+    }
     if (!m) continue;
     lines.push(
       `  Measurement · ${item.measurement ?? 'scenario'}`,
       `  Duration ${m.durationMs} ms · audio clock ${m.audioClockMs} ms · peak ${metric(m.signalPeak, 4)} · RMS ${metric(m.signalRms, 4)}`,
       `  Worklet ${metric(m.worklet?.cpuPercent)}% · max ${metric(m.worklet?.maxMs, 2)} ms / ${metric(m.worklet?.quantumBudgetMs, 2)} ms budget · over ${metric(m.worklet?.overBudget, 0)}/${metric(m.worklet?.quanta, 0)} · dry ${metric(m.worklet?.starvedMs)} ms`,
-      `  Browser dropouts ${metric(m.output.dropouts, 0)} (${metric(m.output.dropoutMs)} ms) · latency ${metric(m.output.latencyMs)} ms`,
-      `  UI ${metric(m.main.fps)} fps · worst frame ${metric(m.main.worstFrameMs)} ms · long tasks ${metric(m.main.longTasks, 0)} · canvas ${m.visualizer.draws} draws (${metric(m.visualizer.fps)} fps, mean ${metric(m.visualizer.meanDrawMs, 2)} ms)`,
+      `  Browser dropouts ${metric(m.output.dropouts, 0)} (${metric(m.output.dropoutMs)} ms) · average latency ${metric(m.output.latencyMs)} ms · range ${metric(m.output.minLatencyMs)}–${metric(m.output.maxLatencyMs)} ms`,
+      `  UI ${metric(m.main.fps)} fps · worst frame ${metric(m.main.worstFrameMs)} ms · long tasks ${metric(m.main.longTasks, 0)}`,
     );
+    if (m.visualizer) {
+      const { draws, fps, meanDrawMs } = m.visualizer;
+      lines.push(`  Canvas ${draws} draws (${metric(fps)} fps, mean ${metric(meanDrawMs, 2)} ms)`);
+    }
   }
   if (report.coverage !== undefined) lines.push('', 'Coverage', JSON.stringify(report.coverage, null, 2));
-  lines.push('', `Recording: ${recording.mimeType ?? 'unavailable'} (${recording.bytes} bytes)`);
+  if (recording.requested) lines.push('', `Recording: ${recording.mimeType ?? 'unavailable'} (${recording.bytes} bytes)`);
   if (recording.error) lines.push(recording.error);
   if (timeline.length) lines.push('', 'Playback timeline', ...timeline.map((item) =>
     `${clock(item.offsetMs)} ${item.label}${item.detail ? ` · ${item.detail}` : ''}`));
@@ -355,7 +410,7 @@ function reportText(report: BenchmarkReport): string {
   return lines.join('\n') + '\n';
 }
 
-export function benchmarkArtifacts(report: BenchmarkReport, recording: RecordingResult): BenchmarkArtifact[] {
+export function benchmarkArtifacts(report: BenchmarkReport, recording: RecordingResult = {}): BenchmarkArtifact[] {
   const files: BenchmarkArtifact[] = [];
   if (recording.blob && recording.mimeType) {
     const mimeType = recording.mimeType.toLowerCase();

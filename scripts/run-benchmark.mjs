@@ -223,7 +223,11 @@ async function runBenchmark(options) {
     await run(process.execPath, ['node_modules/typescript/bin/tsc', '--noEmit']);
     await run(process.execPath, ['node_modules/vite/bin/vite.js', 'build', '--mode', 'cloudflare', '--outDir', buildDir]);
     const appPort = await listen(server);
-    const appUrl = `http://${host}:${appPort}/?benchmark=runner&token=${token}`;
+    const query = new URLSearchParams({ benchmark: 'runner', token });
+    if (options.ab) query.set('suite', 'ab');
+    if (options.arcade) query.set('suite', 'arcade');
+    if (options.pairs) query.set('pairs', options.pairs);
+    const appUrl = `http://${host}:${appPort}/?${query}`;
     let debugPort;
     if (android) {
       const port = `tcp:${appPort}`;
@@ -315,10 +319,15 @@ try {
   const { values } = parseArgs({ options: {
     android: { type: 'boolean' }, serial: { type: 'string' }, browser: { type: 'string' }, headless: { type: 'boolean' },
     out: { type: 'string' }, timeout: { type: 'string' }, help: { type: 'boolean' },
+    ab: { type: 'boolean' }, arcade: { type: 'boolean' }, pairs: { type: 'string' },
   } });
   if (values.help) {
-    console.log('Usage: npm run benchmark -- [--android [--serial ID] | --browser PATH] [--out DIR] [--timeout SECONDS] [--headless]');
+    console.log('Usage: npm run benchmark -- [--android [--serial ID] | --browser PATH] [--ab [--pairs 1..5] | --arcade] [--out DIR] [--timeout SECONDS] [--headless]');
   } else {
+    if (values.ab && values.arcade) throw new Error('--ab and --arcade select different benchmark suites.');
+    if (values.pairs !== undefined && (!values.ab || !/^[1-5]$/.test(values.pairs))) {
+      throw new Error('--pairs requires --ab and a count from 1 to 5.');
+    }
     await runBenchmark(values);
   }
 } catch (error) {

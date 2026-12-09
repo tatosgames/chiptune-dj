@@ -11,7 +11,9 @@ vi.mock('../src/error-center', () => ({ reportError: vi.fn() }));
 
 type LoadCommand = Extract<MixerCommand, { type: 'load' }>;
 
-async function setupMixer(streaming = false) {
+async function setupMixer(streaming = false, hint?: AudioContextLatencyCategory) {
+  const contextOptions = vi.fn();
+  const closeContext = vi.fn(async () => {});
   const param = () => ({ value: 0, cancelScheduledValues() {}, setValueAtTime() {} });
   const audioNode = () => ({
     connect: <T>(target: T) => target,
@@ -19,6 +21,7 @@ async function setupMixer(streaming = false) {
     threshold: param(), knee: param(), ratio: param(), attack: param(), release: param(),
   });
   vi.stubGlobal('AudioContext', class {
+    constructor(options: AudioContextOptions) { contextOptions(options); }
     sampleRate = 48000;
     audioWorklet = { addModule: async () => {} };
     destination = audioNode();
@@ -27,10 +30,12 @@ async function setupMixer(streaming = false) {
     createAnalyser = audioNode;
     createBiquadFilter = audioNode;
     createDelay = audioNode;
+    close = closeContext;
   });
   const loads: LoadCommand[] = [];
   const commands: MixerCommand[] = [];
   const port = {
+    close: vi.fn(),
     onmessage: undefined as ((event: { data: MixerEvent }) => void) | undefined,
     postMessage: (cmd: MixerCommand) => {
       commands.push(cmd);
@@ -42,6 +47,7 @@ async function setupMixer(streaming = false) {
   vi.stubGlobal('AudioWorkletNode', class {
     port = port;
     connect() {}
+    disconnect() {}
     set onprocessorerror(handler: (event: Event) => void) { processorError = handler; }
     constructor() { queueMicrotask(() => emit({ type: 'ready' })); }
   });
@@ -49,7 +55,7 @@ async function setupMixer(streaming = false) {
   class TestWorker {
     readonly requests: { id: number; companionSizes: number[] }[] = [];
     readonly cancelledOpens: number[] = [];
-    onmessage?: (event: { data: { id: number; meta?: ModuleMeta; opened?: Opened } }) => void;
+    onmessage?: (event: { data: { id: number; meta?: ModuleMeta; opened?: Opened; openMs?: number } }) => void;
     onerror?: (event: { message: string; preventDefault(): void }) => void;
     constructor() { workers.push(this); }
     postMessage(request: {
@@ -66,11 +72,11 @@ async function setupMixer(streaming = false) {
       structuredClone(null, { transfer: transfer.filter((item) => item instanceof ArrayBuffer) });
       for (const item of transfer) if (item instanceof MessagePort) item.close();
     }
-    terminate() {}
+    terminate = vi.fn();
     crash() { this.onerror?.({ message: 'Worker died', preventDefault() {} }); }
     open(id: number, meta: ModuleMeta) { this.onmessage?.({ data: { id, meta } }); }
-    openImage(id: number, meta: ModuleMeta) {
-      this.onmessage?.({ data: { id, opened: { meta, image: { memory: new ArrayBuffer(8), state: {} } } } });
+    openImage(id: number, meta: ModuleMeta, openMs?: number) {
+      this.onmessage?.({ data: { id, opened: { meta, image: { memory: new ArrayBuffer(8), state: {} } }, openMs } });
     }
   }
   vi.stubGlobal('Worker', streaming ? TestWorker : undefined);
@@ -78,7 +84,7 @@ async function setupMixer(streaming = false) {
   vi.stubGlobal('fetch', async () => new Response(Uint8Array.of(0, 97, 115, 109, 1, 0, 0, 0), {
     headers: { 'Content-Type': 'application/wasm' },
   }));
-  const mixer = new Mixer();
+  const mixer = new Mixer(hint);
   await mixer.init();
   const load = (deck: 0 | 1, companions?: Record<string, ArrayBuffer>) => mixer.load(deck, new Uint8Array(readFileSync(new URL(
     streaming ? '../public/song/miniusf/N64 - Super Mario 64 - 02 Title Theme - BPM ND.miniusf'
@@ -93,7 +99,7 @@ async function setupMixer(streaming = false) {
     emit({ type: 'loaded', deck, id, meta });
     return meta;
   };
-  return { mixer, loads, commands, workers, port, emit, load, loaded, metadata,
+  return { mixer, loads, commands, workers, port, emit, load, loaded, metadata, contextOptions, closeContext,
     crash: () => processorError?.(new Event('processorerror')) };
 }
 
@@ -102,6 +108,46 @@ afterEach(() => {
 });
 
 describe('Mixer load lifecycle', () => {
+  it('lets a benchmark use an interactive context and releases the active deck worker', async () => {
+    const { mixer, loads, workers, port, load, loaded, metadata, contextOptions, closeContext } = await setupMixer(true, 'interactive');
+    const pending = load(0);
+    await vi.waitFor(() => expect(workers[0]?.requests).toHaveLength(1));
+    workers[0].open(workers[0].requests[0].id, metadata());
+    await vi.waitFor(() => expect(loads).toHaveLength(1));
+    loaded(loads[0]);
+    await pending;
+    await mixer.close();
+    await mixer.close();
+    expect(contextOptions).toHaveBeenCalledWith({ latencyHint: 'interactive' });
+    expect(workers[0].terminate).toHaveBeenCalledOnce();
+    expect(port.close).toHaveBeenCalledOnce();
+    expect(closeContext).toHaveBeenCalledOnce();
+    await expect(load(0)).rejects.toThrow('The audio mixer is closed');
+  });
+
+  it('reports the bundled arcade VGZ stages after the worklet adopts the image', async () => {
+    const { mixer, loads, workers, loaded, metadata } = await setupMixer(true);
+    const file = new URL('../public/song/vgz/ARC - Daytona USA - 03 The King of Speed - BPM ND.vgz', import.meta.url);
+    const bytes = Uint8Array.from(readFileSync(file)).buffer;
+    const observe = vi.fn();
+    const stop = mixer.observeArcadeLoad(observe);
+    const pending = mixer.load(0, bytes, 'The King of Speed', { ext: 'VGZ' });
+    await vi.waitFor(() => expect(workers[0]?.requests).toHaveLength(1));
+    workers[0].openImage(workers[0].requests[0].id, metadata(), 4);
+    await vi.waitFor(() => expect(loads).toHaveLength(1));
+    expect(observe).not.toHaveBeenCalled();
+    loaded(loads[0]);
+    await pending;
+    expect(observe).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+      inputBytes: bytes.byteLength, expandedBytes: expect.any(Number), gzipMs: expect.any(Number),
+      wasmReadyMs: expect.any(Number), wasmAlreadyRequested: false,
+      workerQueueMs: expect.any(Number), workerRoundTripMs: expect.any(Number),
+      workerStarted: true, workerOpenMs: 4, workerStartupAndTransportMs: expect.any(Number),
+      imageBytes: 8, workletReadyMs: expect.any(Number), usedOpenWorker: true,
+    }));
+    stop();
+  });
+
   it('decorates successful loads before notifying listeners and discards stale loudness', async () => {
     const { mixer, loads, emit, load, loaded } = await setupMixer();
     const seen = vi.fn((event: MixerEvent) => event.type === 'loaded' ? event.meta.title : undefined);

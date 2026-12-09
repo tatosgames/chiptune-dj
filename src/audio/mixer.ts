@@ -23,6 +23,23 @@ type PendingStreamOpen = StreamLoad & { resolve: (response: StreamOpened | null)
 const consoleModules = new Map<ConsoleEngineId, Promise<WebAssembly.Module>>();
 const MAX_VGM_BYTES = 16 * 1024 * 1024;
 
+/** Timings for the optional arcade benchmark, in wall-clock milliseconds. */
+export interface ArcadeLoadTiming {
+  inputBytes: number;
+  expandedBytes?: number;
+  gzipMs?: number;
+  wasmReadyMs?: number;
+  wasmAlreadyRequested?: boolean;
+  workerQueueMs?: number;
+  workerStarted?: boolean;
+  workerRoundTripMs?: number;
+  workerOpenMs?: number;
+  workerStartupAndTransportMs?: number;
+  imageBytes?: number;
+  workletReadyMs?: number;
+  usedOpenWorker?: boolean;
+}
+
 async function expandVgz(data: ArrayBuffer): Promise<Uint8Array<ArrayBuffer>> {
   try {
     const stream = new Blob([data]).stream().pipeThrough(new DecompressionStream('gzip'));
@@ -81,16 +98,41 @@ type WorkerJob = WorkerRequest extends infer R ? (R extends { id: number } ? Omi
 class EngineWorker {
   static get available(): boolean { return typeof Worker !== 'undefined'; }
   private worker: Worker | null = null;
+  private closed = false;
   private seq = 0;
   private queue: Promise<unknown> = Promise.resolve();
   private readonly pending = new Map<number, { resolve: (r: WorkerResponse) => void; reject: (e: unknown) => void }>();
 
-  run(job: WorkerJob, transfer: Transferable[] = []): Promise<WorkerResponse> {
+  run(job: WorkerJob, transfer: Transferable[] = [], timing?: ArcadeLoadTiming): Promise<WorkerResponse> {
+    const queuedAt = timing ? performance.now() : 0;
     const next = this.queue.then(() => new Promise<WorkerResponse>((resolve, reject) => {
+      if (this.closed) {
+        reject(new Error('The audio engine worker is closed'));
+        return;
+      }
+      const dispatchedAt = timing ? performance.now() : 0;
+      if (timing) {
+        timing.workerQueueMs = dispatchedAt - queuedAt;
+        timing.workerStarted = !this.worker;
+      }
       const worker = this.worker ??= this.start();
       const id = ++this.seq;
-      this.pending.set(id, { resolve, reject });
-      worker.postMessage({ ...job, id }, transfer);
+      this.pending.set(id, { resolve: (response) => {
+        if (timing) {
+          timing.workerRoundTripMs = performance.now() - dispatchedAt;
+          timing.workerOpenMs = response.openMs;
+          if (response.openMs !== undefined) {
+            timing.workerStartupAndTransportMs = Math.max(0, timing.workerRoundTripMs - response.openMs);
+          }
+        }
+        resolve(response);
+      }, reject });
+      try {
+        worker.postMessage({ ...job, id }, transfer);
+      } catch (error) {
+        this.pending.delete(id);
+        reject(error);
+      }
     }));
     this.queue = next.catch(() => undefined);
     return next;
@@ -103,6 +145,13 @@ class EngineWorker {
     this.worker = null;
     for (const { reject } of this.pending.values()) reject(new AppError('ENGINE_INIT_FAILED', 'This request was replaced by a newer one'));
     this.pending.clear();
+  }
+
+  close(): void {
+    this.closed = true;
+    this.cancel();
+    this.worker?.terminate();
+    this.worker = null;
   }
 
   private start(): Worker {
@@ -161,9 +210,12 @@ export class Mixer {
   private readonly pendingLoads = new Map<number, { deck: DeckId; resolve: (m: ModuleMeta) => void; reject: (e: Error) => void; tags?: TrackTags }>();
   private previewPause: { ready: Promise<void>; resume: boolean; revision: number } | null = null;
   private previewResumePending = false;
+  private closed = false;
+  private rejectInit?: (error: Error) => void;
+  private arcadeLoadObserver?: (timing: ArcadeLoadTiming) => void;
 
-  constructor() {
-    this.ctx = new AudioContext({ latencyHint: 'playback' });
+  constructor(latencyHint: AudioContextLatencyCategory = 'playback') {
+    this.ctx = new AudioContext({ latencyHint });
     this.deckGain = [this.ctx.createGain(), this.ctx.createGain()];
     this.transport = this.ctx.createGain();
     this.master = this.ctx.createGain();
@@ -201,10 +253,12 @@ export class Mixer {
   }
 
   async init(): Promise<void> {
+    if (this.closed) throw new Error('The audio mixer is closed');
     const [wasm] = await Promise.all([
       WebAssembly.compileStreaming(fetch(`${import.meta.env.BASE_URL}xmp.wasm`)),
       this.ctx.audioWorklet.addModule(workletUrl),
     ]);
+    if (this.closed) throw new Error('The audio mixer is closed');
     this.xmpModule = wasm;
     this.node = new AudioWorkletNode(this.ctx, 'dj-mixer', {
       numberOfInputs: 0,
@@ -215,6 +269,7 @@ export class Mixer {
     this.node.connect(this.trim[0], 0);
     this.node.connect(this.trim[1], 1);
     await new Promise<void>((resolve, reject) => {
+      this.rejectInit = reject;
       this.node!.onprocessorerror = (cause) => {
         const error = new AppError('AUDIO_PROCESSOR_CRASHED', 'The audio processor crashed; reload the page', { cause });
         for (const load of this.pendingLoads.values()) load.reject(error);
@@ -227,7 +282,7 @@ export class Mixer {
         else if (e.data.type === 'error' && e.data.error.where === 'worklet.init') reject(AppError.fromInfo(e.data.error));
         this.onEvent(e.data);
       };
-    });
+    }).finally(() => { this.rejectInit = undefined; });
     await this.loadSoundFont(`${import.meta.env.BASE_URL}soundfont/GXSCC_gm_033.sf2`);
   }
 
@@ -237,7 +292,7 @@ export class Mixer {
       const res = await fetch(url);
       if (!res.ok) throw new Error(`HTTP ${res.status} ${res.statusText}`);
       const data = await res.arrayBuffer();
-      this.node!.port.postMessage({ type: 'soundfont', deck: 0, data }, [data]);
+      if (!this.closed) this.node!.port.postMessage({ type: 'soundfont', deck: 0, data }, [data]);
     } catch (err) {
       reportError(new AppError('SOUNDFONT_MISSING', 'The SoundFont could not be downloaded; MIDI files will not play', { cause: err, details: { url } }), 'mixer.loadSoundFont');
     }
@@ -307,10 +362,36 @@ export class Mixer {
   private readonly openWorker = new EngineWorker();
   private readonly seekWorkers = [new EngineWorker(), new EngineWorker()] as const;
   private readonly analysisWorker = new EngineWorker();
+
+  async close(): Promise<void> {
+    if (this.closed) return;
+    this.closed = true;
+    this.rejectInit?.(new Error('The audio mixer is closed'));
+    this.arcadeLoadObserver = undefined;
+    for (const deck of [0, 1] as const) {
+      this.streams[deck]?.terminate();
+      this.streams[deck] = null;
+      this.beginLoad(deck);
+      this.streamed[deck] = null;
+      this.seekWorkers[deck].close();
+    }
+    this.openWorker.close();
+    this.analysisWorker.close();
+    this.node?.disconnect();
+    this.node?.port.close();
+    this.node = null;
+    this.listeners.clear();
+    if (this.ctx.state !== 'closed') await this.ctx.close();
+  }
   private xmpModule: WebAssembly.Module | null = null;
   /** What each console deck plays, to open it again at another position (a seek). */
   private sources: [ConsoleSource | null, ConsoleSource | null] = [null, null];
   private seekSeq: [number, number] = [0, 0];
+
+  observeArcadeLoad(observer: (timing: ArcadeLoadTiming) => void): () => void {
+    this.arcadeLoadObserver = observer;
+    return () => { if (this.arcadeLoadObserver === observer) this.arcadeLoadObserver = undefined; };
+  }
 
   /**
    * Measures a track whose engine gives only audio (console decoders): beat grid, intro, outro and key, rendered in a
@@ -318,6 +399,7 @@ export class Mixer {
    * with their own note analysis, and when the measurement fails (the Auto DJ then keeps its fixed rules).
    */
   async analyzeAudio(data: ArrayBuffer, ext?: string, companions?: Record<string, ArrayBuffer>, subsong?: number): Promise<TrackAnalysis | undefined> {
+    if (this.closed) return undefined;
     try {
       const format = consoleFormat(new Uint8Array(data), ext);
       if (!format || !EngineWorker.available) return undefined;
@@ -331,7 +413,7 @@ export class Mixer {
       if (response.error) reportError(AppError.fromInfo(response.error), 'mixer.analyzeAudio');
       return response.analysis;
     } catch (err) {
-      reportError(err, 'mixer.analyzeAudio', { ext });
+      if (!this.closed) reportError(err, 'mixer.analyzeAudio', { ext });
       return undefined;
     }
   }
@@ -368,17 +450,42 @@ export class Mixer {
    * is left with a copy, in steps, instead of the decoding.
    */
   async load(deck: DeckId, data: ArrayBuffer, name?: string, options: TrackLoadOptions = {}): Promise<ModuleMeta> {
+    if (this.closed) throw new Error('The audio mixer is closed');
     const id = this.beginLoad(deck);
+    const observer = this.arcadeLoadObserver;
+    if (!observer) return this.loadTrack(deck, id, data, name, options);
+    const timing: ArcadeLoadTiming = { inputBytes: data.byteLength };
+    try {
+      return await this.loadTrack(deck, id, data, name, options, timing);
+    } finally {
+      if (timing.expandedBytes !== undefined && this.arcadeLoadObserver === observer) observer(timing);
+    }
+  }
+
+  private async loadTrack(
+    deck: DeckId, id: number, data: ArrayBuffer, name: string | undefined, options: TrackLoadOptions,
+    observed?: ArcadeLoadTiming,
+  ): Promise<ModuleMeta> {
     if (tooLargeToPlay(new Uint8Array(data), detectFormat(new Uint8Array(data), options.ext))) {
       throw new AppError('UNSUPPORTED_FORMAT', 'This file is too large to play here', { details: { bytes: data.byteLength } });
     }
     const converted = convertForPlayback(new Uint8Array(data), options.ext);
     if (converted.buffer !== data) data = converted.slice().buffer;
     const format = consoleFormat(new Uint8Array(data), options.ext);
+    const gzipStart = observed && format === 'VGZ' ? performance.now() : undefined;
     const vgm = format === 'VGZ' ? await expandVgz(data) : null;
+    const gzipMs = gzipStart === undefined ? undefined : performance.now() - gzipStart;
     const decoder = format && consoleDecoder(format, vgm ?? new Uint8Array(data));
     if (format && !decoder) throw new AppError('UNSUPPORTED_FORMAT', 'This VGM uses a chip combination the app cannot decode');
+    const timing = decoder === 'arcade' ? observed : undefined;
+    const wasmStart = timing ? performance.now() : 0;
+    if (timing) {
+      timing.expandedBytes = vgm?.byteLength ?? data.byteLength;
+      timing.gzipMs = gzipMs;
+      timing.wasmAlreadyRequested = consoleModules.has('arcade');
+    }
     const consoleTrack = format && decoder ? { module: await getConsoleModule(decoder), format, decoder } : undefined;
+    if (timing) timing.wasmReadyMs = performance.now() - wasmStart;
     this.assertLatestLoad(deck, id);
     // Titles, artist and game written in console files.
     const tags = consoleTrack ? readTags(vgm ?? new Uint8Array(data)) : undefined;
@@ -399,7 +506,7 @@ export class Mixer {
             companions: request.companions && cloneCompanions(request.companions) });
           this.assertLatestLoad(deck, id);
         }
-        if (!stream) opened = await this.open({ engine: 'console', ...request, data: bytes.slice(0) });
+        if (!stream) opened = await this.open({ engine: 'console', ...request, data: bytes.slice(0) }, timing);
         if ((opened || stream) && this.latestLoad[deck] === id) this.sources[deck] = source;
       } else if (isMidi(new Uint8Array(bytes))) {
         opened = await this.open({ engine: 'midi', data: bytes.slice(0), rate: this.ctx.sampleRate });
@@ -408,7 +515,12 @@ export class Mixer {
       }
     }
     this.assertLatestLoad(deck, id);
-    return new Promise((resolve, reject) => {
+    const workletStart = timing ? performance.now() : 0;
+    if (timing) {
+      timing.usedOpenWorker = !!opened;
+      timing.imageBytes = opened?.image.memory.byteLength;
+    }
+    const pending = new Promise<ModuleMeta>((resolve, reject) => {
       this.pendingLoads.set(id, { deck, resolve, reject, tags });
       try {
         this.send({
@@ -422,6 +534,10 @@ export class Mixer {
         reject(error);
       }
     });
+    return timing ? pending.then((meta) => {
+      timing.workletReadyMs = performance.now() - workletStart;
+      return meta;
+    }) : pending;
   }
 
   /** Per deck: the Web Worker that renders heavy decoders ahead, started on first use (src/audio/stream-ring.ts). */
@@ -547,12 +663,13 @@ export class Mixer {
    * Opens a track in the worker. Undefined when the worker itself failed (it died, or cannot start): the deck then
    * opens the file on its own, as it did before there was a worker. A file the decoder refuses is an error.
    */
-  private async open(request: OpenRequest): Promise<Opened | undefined> {
+  private async open(request: OpenRequest, timing?: ArcadeLoadTiming): Promise<Opened | undefined> {
     let response: WorkerResponse;
     try {
-      response = await this.openWorker.run({ kind: 'open', ...request }, [request.data]);
+      response = await this.openWorker.run({ kind: 'open', ...request, ...(timing ? { measureOpen: true } : {}) },
+        [request.data], timing);
     } catch (err) {
-      reportError(err, 'mixer.open', { engine: request.engine });
+      if (!this.closed) reportError(err, 'mixer.open', { engine: request.engine });
       return undefined;
     }
     if (response.error || !response.opened) {

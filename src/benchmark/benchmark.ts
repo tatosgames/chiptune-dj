@@ -3,7 +3,7 @@ import type { Mixer } from '../audio/mixer';
 import { streamingAvailable } from '../audio/stream-ring';
 import { DEFAULT_AUTODJ, type Player, type Track } from '../dj/player';
 import type { Visualizer } from '../ui/visualizer';
-import { loadBenchmarkFixtures, type BenchmarkFixture } from './fixtures';
+import { loadBenchmarkFixtures, observeArcadeFixture, type BenchmarkFixture } from './fixtures';
 import {
   benchmarkArtifacts, BenchmarkTelemetry, makeBenchmarkReport, uploadBenchmarkArtifacts,
   type BenchmarkCase, type PhaseMetrics,
@@ -56,11 +56,11 @@ async function bounded<T>(work: Promise<T>, signal: AbortSignal, detail: string)
   }
 }
 
-function controls(app: HTMLElement) {
+function controls(app: HTMLElement, arcadeOnly: boolean) {
   const panel = document.createElement('section');
   panel.className = 'benchmark-panel';
   const title = document.createElement('h2');
-  title.textContent = 'Benchmark';
+  title.textContent = arcadeOnly ? 'Arcade load benchmark' : 'Benchmark';
   const status = document.createElement('p');
   status.setAttribute('role', 'status');
   status.textContent = 'Waiting for audio';
@@ -71,6 +71,14 @@ function controls(app: HTMLElement) {
   stop.textContent = 'Stop';
   stop.disabled = true;
   actions.append(stop);
+  if (!arcadeOnly) {
+    for (const [mode, label] of [['ab', 'Latency A/B'], ['arcade', 'Arcade load']]) {
+      const link = document.createElement('a');
+      link.href = `?benchmark=${mode}`;
+      link.textContent = label;
+      actions.append(link);
+    }
+  }
   panel.append(title, status, actions);
   app.prepend(panel);
   return { panel, status, actions, stop };
@@ -78,7 +86,9 @@ function controls(app: HTMLElement) {
 
 export function mountBenchmark(view: BenchmarkView): void {
   const { app, startBtn, gate, mixer, player, visualizer, params } = view;
-  const ui = controls(app);
+  const arcadeOnly = params.get('benchmark') === 'arcade' ||
+    (params.get('benchmark') === 'runner' && params.get('suite') === 'arcade');
+  const ui = controls(app, arcadeOnly);
   const controller = new AbortController();
   const { signal } = controller;
   const telemetry = new BenchmarkTelemetry(mixer, visualizer);
@@ -110,6 +120,17 @@ export function mountBenchmark(view: BenchmarkView): void {
     const loadMs = elapsed(startTime);
     await audible();
     return { loadMs, firstAudioMs: elapsed(startTime) };
+  };
+
+  const startArcade = async (fixture: BenchmarkFixture, data: Record<string, unknown>) => {
+    const track = observeArcadeFixture(fixture, (timing) => { data.arcadeAsset = timing; });
+    const unsubscribe = mixer.observeArcadeLoad((timing) => { data.arcadeDecode = timing; });
+    try {
+      Object.assign(data, await start(track));
+      assert(data.arcadeAsset && data.arcadeDecode, 'Arcade load timings are unavailable');
+    } finally {
+      unsubscribe();
+    }
   };
 
   const runCase = async (
@@ -172,7 +193,8 @@ export function mountBenchmark(view: BenchmarkView): void {
   };
 
   const sample = async (fixture: BenchmarkFixture, data: Record<string, unknown>) => {
-    Object.assign(data, await start(fixture.track));
+    if (fixture.profile === 'arcade') await startArcade(fixture, data);
+    else Object.assign(data, await start(fixture.track));
     const meta = mixer.meta[player.active];
     assert(meta, 'Decoder did not report track metadata');
     const path = mixer.playbackPath(player.active);
@@ -259,7 +281,7 @@ export function mountBenchmark(view: BenchmarkView): void {
         await audible();
         await delay(1050);
         const offscreen = telemetry.measure(hidden);
-        assert(offscreen.visualizer.draws === 0, 'Canvas drew while outside the viewport');
+        assert(offscreen.visualizer?.draws === 0, 'Canvas drew while outside the viewport');
         assert((offscreen.signalPeak ?? 0) >= AUDIBLE_PEAK, 'No audio while canvas was offscreen');
         canvas.scrollIntoView({ block: 'center', behavior: 'instant' });
         const previous = visualizer.drawCount;
@@ -267,6 +289,7 @@ export function mountBenchmark(view: BenchmarkView): void {
         const visible = telemetry.begin();
         await delay(1050);
         const resumed = telemetry.measure(visible);
+        assert(resumed.visualizer, 'Canvas diagnostics are unavailable');
         const screenFrames = resumed.main.frames;
         data[`cycle${cycle + 1}`] = { offscreenDraws: offscreen.visualizer.draws, screenFrames,
           resumedDraws: resumed.visualizer.draws, offscreenSignalPeak: offscreen.signalPeak };
@@ -276,6 +299,38 @@ export function mountBenchmark(view: BenchmarkView): void {
     } finally {
       marker.remove();
       ui.panel.scrollIntoView({ block: 'start', behavior: 'instant' });
+    }
+  };
+
+  const runSuite = async (coverage: Awaited<ReturnType<typeof loadBenchmarkFixtures>>) => {
+    for (const format of coverage.missingFormats) {
+      const detail = format === 'DSM' ? 'The bundled libxmp has no DSIK DSMF decoder' : 'No verified fixture';
+      cases.push({ name: `${format} coverage`, status: 'skip', detail });
+    }
+    for (const fixture of coverage.samples) {
+      await runCase(`${fixture.format} · ${fixture.track.name}`, (data) => sample(fixture, data),
+        { format: fixture.format, profile: fixture.profile, source: fixture.source });
+    }
+    const tracker = coverage.samples.find(({ format }) => format === 'XM');
+    const midi = coverage.samples.find(({ format }) => format === 'MIDI');
+    const heavy = coverage.samples.find(({ profile }) => profile === 'mega-drive');
+    const secondHeavy = coverage.samples.find(({ profile }) => profile === 'mega-drive-second');
+    if (tracker) await runCase('Player · live seek crossfade', async (data) => {
+      Object.assign(data, await start(tracker.track));
+      await seek(data, true);
+    });
+    else cases.push({ name: 'Player · live seek crossfade', status: 'skip', detail: 'Tracker fixture missing' });
+    if (tracker && midi && heavy) {
+      await runCase('Auto DJ · tracker to MIDI', (data) => transition(tracker, midi, data));
+      await runCase('Auto DJ · MIDI to Mega Drive', (data) => transition(midi, heavy, data));
+    } else cases.push({ name: 'Auto DJ · mixed formats', status: 'skip', detail: 'Transition fixtures missing' });
+    if (heavy && secondHeavy) {
+      await runCase('Auto DJ · two Mega Drive decks', (data) => transition(heavy, secondHeavy, data));
+    } else cases.push({ name: 'Auto DJ · two render-ahead decks', status: 'skip', detail: 'Transition fixtures missing' });
+    if (tracker) await runCase('Visualizer · scroll and resume', (data) => visual(tracker, data));
+    else cases.push({ name: 'Visualizer', status: 'skip', detail: 'Tracker fixture missing' });
+    if (params.get('benchmarkOnline') === '1') {
+      await runCase('Online · Chiptune.app lookup, download and playback', (data) => onlineProbe(start, signal, data));
     }
   };
 
@@ -308,34 +363,19 @@ export function mountBenchmark(view: BenchmarkView): void {
       player.setNormalize(true);
       coverage = await bounded(loadBenchmarkFixtures(), signal, 'Sample manifest timed out');
       assert(coverage.samples.length, 'No benchmark samples are available');
-      for (const format of coverage.missingFormats) {
-        const detail = format === 'DSM' ? 'The bundled libxmp has no DSIK DSMF decoder' : 'No verified fixture';
-        cases.push({ name: `${format} coverage`, status: 'skip', detail });
-      }
-      for (const fixture of coverage.samples) {
-        await runCase(`${fixture.format} · ${fixture.track.name}`, (data) => sample(fixture, data),
-          { format: fixture.format, profile: fixture.profile, source: fixture.source });
-      }
-      const tracker = coverage.samples.find(({ format }) => format === 'XM');
-      const midi = coverage.samples.find(({ format }) => format === 'MIDI');
-      const heavy = coverage.samples.find(({ profile }) => profile === 'mega-drive');
-      const secondHeavy = coverage.samples.find(({ profile }) => profile === 'mega-drive-second');
-      if (tracker) await runCase('Player · live seek crossfade', async (data) => {
-        Object.assign(data, await start(tracker.track));
-        await seek(data, true);
-      });
-      else cases.push({ name: 'Player · live seek crossfade', status: 'skip', detail: 'Tracker fixture missing' });
-      if (tracker && midi && heavy) {
-        await runCase('Auto DJ · tracker to MIDI', (data) => transition(tracker, midi, data));
-        await runCase('Auto DJ · MIDI to Mega Drive', (data) => transition(midi, heavy, data));
-      } else cases.push({ name: 'Auto DJ · mixed formats', status: 'skip', detail: 'Transition fixtures missing' });
-      if (heavy && secondHeavy) {
-        await runCase('Auto DJ · two Mega Drive decks', (data) => transition(heavy, secondHeavy, data));
-      } else cases.push({ name: 'Auto DJ · two render-ahead decks', status: 'skip', detail: 'Transition fixtures missing' });
-      if (tracker) await runCase('Visualizer · scroll and resume', (data) => visual(tracker, data));
-      else cases.push({ name: 'Visualizer', status: 'skip', detail: 'Tracker fixture missing' });
-      if (params.get('benchmarkOnline') === '1') {
-        await runCase('Online · Chiptune.app lookup, download and playback', (data) => onlineProbe(start, signal, data));
+      if (arcadeOnly) {
+        const fixture = coverage.samples.find(({ profile }) => profile === 'arcade');
+        assert(fixture, 'Arcade sample missing');
+        coverage = { samples: [fixture], missingFormats: [] };
+        notes.push('The first read can use HTTP or PWA cache. The same-page replay can also use the app audio cache and an already compiled decoder.');
+        for (const phase of ['First read', 'Same-page replay']) {
+          await runCase(`${phase} · ${fixture.track.name}`, async (data) => {
+            await startArcade(fixture, data);
+            await delay(1100);
+          }, { format: fixture.format, profile: fixture.profile, source: fixture.source });
+        }
+      } else {
+        await runSuite(coverage);
       }
       await pause();
     } catch (error) {
@@ -350,19 +390,18 @@ export function mountBenchmark(view: BenchmarkView): void {
       player.stop();
     }
     const recording = await telemetry.stop();
-    mixer.send({ type: 'unload', deck: 0 });
-    mixer.send({ type: 'unload', deck: 1 });
-    void mixer.ctx.close().catch(() => {});
     if (recording.error) {
       notes.push(recording.error);
       cases.push({ name: 'Mix recording', status: 'fail', detail: recording.error });
     } else cases.push({ name: 'Mix recording', status: 'pass' });
     const report = makeBenchmarkReport(telemetry, { cases, recording, notes, coverage: coverage && {
+      ...(arcadeOnly ? { suite: 'arcade-load' } : {}),
       fixtureFormats: [...new Set(coverage.samples.map(({ format }) => format))],
       passedFormats: [...new Set(cases.filter(({ status, data }) => status === 'pass' && typeof data?.format === 'string')
         .map(({ data }) => data!.format))],
       missingFormats: coverage.missingFormats,
     } });
+    void mixer.close().catch(() => {});
     const artifacts = benchmarkArtifacts(report, recording);
     ui.status.textContent = `Functional checks · ${report.passCount} passed · ${report.failureCount} failed · ${report.skipCount} skipped`;
     for (const { name, blob } of artifacts) {
