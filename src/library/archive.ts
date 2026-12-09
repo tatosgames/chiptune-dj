@@ -2,6 +2,7 @@ import { AppError } from '../errors';
 import { chiptunePage, isShortTrack, type CollectionTrack } from './collection';
 import { archiveAudioSizeAllowed, archiveBucket, archiveFileName, archivePlayableSource, archiveSourceUrl, archiveTitlePrefix, archiveTrackTitle, archiveWords } from './archive-index.mjs';
 import { archiveGameKey, archivePlatform } from './archive-platforms';
+import { archiveCollection } from './archive-visibility';
 
 interface ArchiveManifest {
   schemaVersion: number;
@@ -79,7 +80,7 @@ export class LibraryArchive {
   private readonly mergedFolders = new Map<number, { name: string; sources: ArchiveDirectory[] }>();
   private readonly mergedIds = new Map<string, number>();
 
-  async sampleMagicMix(signal: AbortSignal): Promise<CollectionTrack[]> {
+  async sampleMagicMix(signal: AbortSignal, hiddenCollections: ReadonlySet<string> = new Set()): Promise<CollectionTrack[]> {
     const manifest = await this.loadManifest(signal);
     signal.throwIfAborted();
     const { snapshot, chunkSize } = manifest;
@@ -101,7 +102,8 @@ export class LibraryArchive {
       signal.throwIfAborted();
       for (const { id, entries } of batch) {
         for (const [offset, entry] of entries.entries()) {
-          if (entry.type !== 'file' || sampled.has(entry.id) || !archiveFileAllowed(entry)) continue;
+          if (entry.type !== 'file' || sampled.has(entry.id) || !archiveFileAllowed(entry) ||
+            hiddenCollections.has(archiveCollection(entry.path))) continue;
           const track = toTrack(entry, true, bitIsSet(prefixes, id * chunkSize + offset));
           if (track.playable) sampled.set(entry.id, track);
         }

@@ -25,6 +25,7 @@ interface MagicMixHost {
   reference(): CollectionTrack | undefined;
   online(): boolean;
   queuedIds(): readonly string[];
+  hiddenCollections?(): ReadonlySet<string>;
 }
 
 export const MAGIC_MIX_SIZE = 64;
@@ -117,7 +118,7 @@ export class MagicMix {
     this.message = '';
     this.host.changed();
     try {
-      const sampled = await this.archive.sampleMagicMix(new AbortController().signal);
+      const sampled = await this.archive.sampleMagicMix(new AbortController().signal, this.host.hiddenCollections?.() ?? new Set());
       const candidates = sampled.map((track) => this.host.measured(track)).filter((track) => !isShortTrack(track.durationMs));
       const anchor = this.host.reference();
       const previous = this.tracks.map(({ id }) => id);

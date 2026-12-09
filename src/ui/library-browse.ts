@@ -1,4 +1,5 @@
 import type { ArchiveDirectory, ArchiveFilters, ArchivePage } from '../library/archive';
+import { ARCHIVE_HIDDEN_KEY } from '../library/archive-visibility';
 import { icon, type IconName } from './icons';
 import { button, el } from './library-dom';
 
@@ -39,7 +40,6 @@ const ARCHIVE_GROUPS = [
 ] satisfies [string, string[], ArchiveGroupAppearance][];
 const ARCHIVE_COLLECTION_GROUP = new Map(ARCHIVE_GROUPS.flatMap(([group, names]) =>
   names.map((name): [string, string] => [name, group])));
-const ARCHIVE_HIDDEN_KEY = 'chiptune-dj.browse.hidden-collections';
 const DEFAULT_HIDDEN_ARCHIVE_COLLECTIONS = [
   'Classical MIDI', 'Demo MIDI', 'Jazz MIDI', 'MIDI', 'MIDI Datasets', 'Sound Canvas MIDI Collection',
 ];

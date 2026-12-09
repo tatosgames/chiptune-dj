@@ -15,6 +15,7 @@ import { ONLINE_AUDIO_EXTENSIONS } from '../formats/registry';
 import { LibraryArchive, type ArchiveFilters, type ArchivePage } from './archive';
 import { MagicDownloads } from './magic-downloads';
 import { MAGIC_MIX_SIZE, MagicMix } from './magic-mix';
+import { hiddenArchiveCollections } from './archive-visibility';
 
 export class LibraryController {
   readonly preview: LibraryPreview;
@@ -60,6 +61,7 @@ export class LibraryController {
         this.persist();
       },
       queuedIds: () => this.player.playlist.map(({ id }) => id),
+      hiddenCollections: hiddenArchiveCollections,
       measured: (track) => {
         const local = this.local.get(track.id);
         return this.withMeasured({ ...track, bpm: track.bpm ?? local?.bpm, key: track.key ?? local?.key });
@@ -124,13 +126,15 @@ export class LibraryController {
       }), 'library.init');
     }
     const files = imported.status === 'fulfilled' ? imported.value : [];
-    // First visit, or nothing queued yet: start with the whole default collection plus the user's own files.
-    // Only the queue entry of the saved state changes; imported files and favorites are never removed.
-    if (this.state.queue.length === 0 && !this.state.queueCleared) {
-      const all = [...this.catalog, ...files]
-        .filter((track) => track.playable && !this.isShort(track, track.fileRevision)).map(({ id }) => id);
-      this.state = { ...this.state, queue: [...new Set(all)] };
-      if (all.length && this.stateLoaded) this.persist();
+    if (!this.state.queue.length && !this.state.queueCleared) {
+      const candidates = [...this.catalog, ...files]
+        .filter((track) => track.playable && !this.isShort(track, track.fileRevision));
+      for (let i = candidates.length - 1; i > 0; i--) {
+        const j = Math.floor(Math.random() * (i + 1));
+        [candidates[i], candidates[j]] = [candidates[j], candidates[i]];
+      }
+      this.state = { ...this.state, queue: candidates.slice(0, 4).map(({ id }) => id) };
+      if (this.stateLoaded) this.persist();
     }
     this.updateFiles(files);
     try {

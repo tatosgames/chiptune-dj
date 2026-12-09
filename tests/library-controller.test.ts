@@ -73,7 +73,7 @@ describe('library controller', () => {
     }));
   });
 
-  it('omits known short tracks from Tracks, Favorites, and the default queue', async () => {
+  it('omits known short tracks from Tracks and Favorites and picks from the remaining queue candidates', async () => {
     const { controller, library, player, current, next, other } = setup();
     const short = { ...current, durationMs: 19_999 };
     const atLimit = { ...next, durationMs: 20_000 };
@@ -87,8 +87,23 @@ describe('library controller', () => {
       tracks: [atLimit, other],
       favorites: [atLimit, other],
     }));
-    expect(player.setPlaylist.mock.lastCall?.[0].map(({ id }) => id)).toEqual([next.id, other.id]);
-    expect(library.saveCollection).toHaveBeenCalledWith({ favorites, queue: [next.id, other.id] });
+    expect(player.setPlaylist.mock.lastCall?.[0].map(({ id }) => id)).toEqual(expect.arrayContaining([next.id, other.id]));
+    expect(library.saveCollection).toHaveBeenCalledWith({ favorites, queue: expect.arrayContaining([next.id, other.id]) });
+  });
+
+  it('starts a new queue with four random playable tracks and saves the selection', async () => {
+    const { controller, library, player } = setup();
+    const candidates = ['a', 'b', 'c', 'd', 'e', 'f'].map(catalogTrack);
+    library.catalogTracks.mockResolvedValue(candidates);
+    library.collectionState.mockResolvedValue({ favorites: [], queue: [] });
+
+    await controller.init();
+
+    const queued = player.setPlaylist.mock.lastCall?.[0].map(({ id }) => id) ?? [];
+    expect(queued).toHaveLength(4);
+    expect(new Set(queued).size).toBe(4);
+    expect(queued.every((id) => candidates.some((track) => track.id === id))).toBe(true);
+    expect(library.saveCollection).toHaveBeenCalledWith({ favorites: [], queue: queued });
   });
 
   it('remembers a decoded short track and prunes the queue after the deck callback', async () => {
