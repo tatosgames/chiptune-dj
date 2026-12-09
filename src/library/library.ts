@@ -12,6 +12,7 @@ interface StoredFile {
   name: string;
   size: number;
   addedAt: number;
+  fileRevision?: string;
   data: ArrayBuffer;
   track?: CollectionTrack;
   /** Files fetched with an online import (PSF libraries, PDX bank), keyed by the path the decoder asks for. */
@@ -32,6 +33,7 @@ const MAGIC_AUDIO_STORE = 'audio';
 export interface LibraryTrack extends CollectionTrack {
   getData: Track['getData'];
   getCompanions?: Track['getCompanions'];
+  fileRevision?: string;
 }
 
 /** Whether a file with this extension can be played (src/formats/registry.ts). */
@@ -147,7 +149,7 @@ export class Library {
         id: string; file?: string; name: string; platform?: string; game?: string;
         artist?: string; catalog_path?: string; bpm?: CollectionTrack['bpm']; tempo?: { bpm?: number };
         page?: string; format?: string; musicdisks?: { id: string }[];
-        dependencies?: string[];
+        dependencies?: string[]; duration_ms?: number;
       }[]; dependencies?: { file: string }[]; musicdisks?: { id: string; title: string }[] };
       const knownCompanions = new Set(dependencies?.map(({ file }) => file));
       const releaseTitles = new Map(musicdisks?.map(({ id, title }) => [id, title]));
@@ -174,6 +176,8 @@ export class Library {
           bpm: track.bpm ?? (estimate ? { min: estimate, max: estimate } : undefined),
           estimated: !!estimate && !track.bpm,
           key: keys[file]?.key,
+          ...(typeof track.duration_ms === 'number' && Number.isFinite(track.duration_ms) && track.duration_ms > 0
+            ? { durationMs: track.duration_ms } : {}),
           getData: async (priority) => this.fetchAudio(id, catalogFileUrl(base, file), 'This track could not be downloaded', priority),
           getCompanions: companionPaths?.length ? async (priority) => {
             const folder = file.slice(0, file.lastIndexOf('/') + 1);
@@ -211,6 +215,7 @@ export class Library {
       .map((f) => ({ f, tags: f.track ? undefined : fileTags(f) }))
       .map(({ f, tags }) => ({
         id: f.id,
+        ...(f.fileRevision === undefined ? {} : { fileRevision: f.fileRevision }),
         name: f.track?.name ?? tags?.title ?? titleFromFile(f.name),
         source: 'local' as const,
         ext: f.track?.ext ?? extOf(f.name),
@@ -220,6 +225,7 @@ export class Library {
         page: f.track?.page,
         description: f.track?.description,
         bpm: readMidiTempo(f.data) ?? f.track?.bpm,
+        ...(f.track?.durationMs === undefined ? {} : { durationMs: f.track.durationMs }),
         playable: supportedFormat(f.track?.ext ?? extOf(f.name)) || !!detectFormat(new Uint8Array(f.data)),
         getData: () =>
           this.cached(f.id, async () => {
@@ -282,7 +288,10 @@ export class Library {
     for (const file of Array.from(files)) {
       try {
         const data = await file.arrayBuffer();
-        const row: StoredFile = { id: `local:${file.name}:${file.size}`, name: file.name, size: file.size, addedAt: Date.now() + added, data };
+        const row: StoredFile = {
+          id: `local:${file.name}:${file.size}`, name: file.name, size: file.size, addedAt: Date.now() + added, data,
+          fileRevision: crypto.getRandomValues(new Uint32Array(2)).join('-'),
+        };
         await tx(db, 'readwrite', (s) => s.put(row));
         this.cache.delete(row.id);
       } catch (err) {

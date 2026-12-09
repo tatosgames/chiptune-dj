@@ -45,6 +45,8 @@ export interface Track {
   getAudio?(priority: RequestPriority): Promise<TrackBytes>;
   /** Allow a queued remote track to load at the end if it missed the crossfade window. */
   waitAtEnd?: boolean;
+  /** Receives the decoded duration when it applies to the whole file. */
+  onDuration?(durationMs: number): void;
 }
 
 type TrackBytes = [ArrayBuffer, Record<string, ArrayBuffer> | undefined];
@@ -106,6 +108,7 @@ const MIN_CUED_INTRO_MS = 250;
 export class Player {
   private tracks: Track[] = [];
   private queuedPlaylist: Track[] | null = null;
+  private retainedTrackId?: string;
   index = -1;
   active: DeckId = 0;
   autoDj = false;
@@ -200,6 +203,13 @@ export class Player {
     const positioned = positionPlaylist(tracks, current, afterId);
     this.tracks = positioned.tracks;
     this.index = positioned.index;
+    this.retainedTrackId = positioned.tracks === tracks ? undefined : current?.id;
+  }
+
+  private releaseRetainedTrack() {
+    const current = this.track;
+    if (!this.retainedTrackId || current?.id === this.retainedTrackId) return;
+    this.assignPlaylist(this.tracks.filter(({ id }) => id !== this.retainedTrackId), current);
   }
 
   private applyQueuedPlaylist(current: Track | null, afterId?: string) {
@@ -226,6 +236,7 @@ export class Player {
     this.mixer.setDeckGain(this.active, 1);
     this.mixer.setDeckGain(this.idle, 0);
     this.index = this.tracks.findIndex((item) => item.id === track.id);
+    this.releaseRetainedTrack();
     this.error = null;
     this.changed();
     try {
@@ -467,6 +478,9 @@ export class Player {
     const meta = await this.mixer.load(deck, data, track.name, { ext: track.ext, companions, measure: this.loudness[key] === undefined, subsong });
     this.applyTrim(deck);
     this.attachAudioAnalysis(deck, key, track, data, companions, meta, subsong);
+    if ((meta.subsongs ?? 1) <= 1 && Number.isFinite(meta.durationMs) && meta.durationMs > 0) {
+      track.onDuration?.(meta.durationMs);
+    }
     return meta;
   }
 
@@ -723,6 +737,7 @@ export class Player {
     this.mix = null;
     this.invalidateNext();
     this.applyQueuedPlaylist(this.track, outgoing?.id);
+    this.releaseRetainedTrack();
     this.settleTempo(mix.match.factor);
     if (!mix.seek) {
       this.resetChannels(this.mixer.meta[this.active]?.channels ?? 0);

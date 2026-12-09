@@ -33,7 +33,8 @@
       "bpm": {
         "min": 94.99999208333399,
         "max": 94.99999208333399
-      }
+      },
+      "duration_ms": 94316
     },
     {
       "id": "FNoFrsE2",
@@ -62,7 +63,8 @@
       "bpm": {
         "min": 120,
         "max": 120
-      }
+      },
+      "duration_ms": 79000
     },
     {
       "id": "F7Jd0_JR",
@@ -95,7 +97,8 @@
       "bpm": {
         "min": 40,
         "max": 180.99984313346928
-      }
+      },
+      "duration_ms": 247411
     },
     {
       "id": "3BCifPRE",
@@ -128,7 +131,8 @@
       "bpm": {
         "min": 175.00007291669704,
         "max": 175.00007291669704
-      }
+      },
+      "duration_ms": 122057
     },
     {
       "id": "Ri3Aq1Va",
@@ -157,7 +161,8 @@
       "bpm": {
         "min": 140.00014000014,
         "max": 140.00014000014
-      }
+      },
+      "duration_ms": 58348
     },
     {
       "id": "f62n7mLH",
@@ -186,7 +191,8 @@
       "bpm": {
         "min": 120,
         "max": 120
-      }
+      },
+      "duration_ms": 297890
     },
     {
       "id": "RJIu_sw9",
@@ -218,7 +224,8 @@
         "bpm": 150.0,
         "method": "FFmpeg/libgme onset periodicity with independent same-song tempo reference; estimated",
         "reference": "https://vgleadsheets.com/assets/sheets/G/Sonic%20the%20Hedgehog%20-%20Green%20Hill%20Zone.pdf"
-      }
+      },
+      "duration_ms": 99599
     },
     {
       "id": "EdIsWshK",
@@ -247,7 +254,8 @@
       "bpm": {
         "min": 120,
         "max": 120
-      }
+      },
+      "duration_ms": 87500
     },
     {
       "id": "H4MxOWEo",
@@ -272,7 +280,8 @@
       "game_short": "Madden NFL 96",
       "tempo": {
         "source": "unknown"
-      }
+      },
+      "duration_ms": 115100
     },
     {
       "id": "8CYRJ7c3",
@@ -330,7 +339,8 @@
       "bpm": {
         "min": 120,
         "max": 120
-      }
+      },
+      "duration_ms": 298800
     },
     {
       "id": "wAqt4Xm3",
@@ -359,7 +369,8 @@
       "bpm": {
         "min": 114.00125401379415,
         "max": 114.00125401379415
-      }
+      },
+      "duration_ms": 214663
     },
     {
       "id": "Sfe8ac-G",
@@ -388,7 +399,8 @@
       "bpm": {
         "min": 170.0000850000425,
         "max": 170.0000850000425
-      }
+      },
+      "duration_ms": 121412
     },
     {
       "id": "D2gqITc9",
@@ -413,7 +425,8 @@
       "game_short": "Lightening Force",
       "tempo": {
         "source": "unknown"
-      }
+      },
+      "duration_ms": 125322
     },
     {
       "id": "1eG2ztSk",
@@ -442,7 +455,8 @@
       "game_short": "Shovel Knight",
       "tempo": {
         "source": "unknown"
-      }
+      },
+      "duration_ms": 109000
     },
     {
       "id": "3G4-f6NH",
@@ -467,7 +481,8 @@
       "game_short": "Queen's Fortress",
       "tempo": {
         "source": "unknown"
-      }
+      },
+      "duration_ms": 440000
     },
     {
       "id": "f7RxV1Jx",
@@ -496,7 +511,8 @@
       "game_short": "Lightening Force",
       "tempo": {
         "source": "unknown"
-      }
+      },
+      "duration_ms": 283996
     },
     {
       "id": "2QFKjPD9",
@@ -521,7 +537,8 @@
       "game_short": "Pictionary",
       "tempo": {
         "source": "unknown"
-      }
+      },
+      "duration_ms": 93000
     },
     {
       "id": "kubMvSZP",
@@ -550,7 +567,8 @@
       "bpm": {
         "min": 142.0000710000355,
         "max": 142.0000710000355
-      }
+      },
+      "duration_ms": 80858
     },
     {
       "id": "uLmZj1Ta",
@@ -575,7 +593,8 @@
       "game_short": "Daytona USA",
       "tempo": {
         "source": "unknown"
-      }
+      },
+      "duration_ms": 268903
     },
     {
       "id": "fw0EHEu_",
@@ -604,7 +623,8 @@
       "bpm": {
         "min": 146.50011231675276,
         "max": 256
-      }
+      },
+      "duration_ms": 232118
     },
     {
       "id": "6HlonHhF",
@@ -633,7 +653,8 @@
       "bpm": {
         "min": 120,
         "max": 120
-      }
+      },
+      "duration_ms": 177500
     },
     {
       "id": "on_ei0uB",
@@ -662,7 +683,8 @@
       "bpm": {
         "min": 57.000031350017245,
         "max": 100
-      }
+      },
+      "duration_ms": 77902
     },
     {
       "id": "Jjye1o4Y",
@@ -694,7 +716,8 @@
         "bpm": 138.0,
         "method": "FFmpeg/libgme onset periodicity with independent same-song tempo reference; estimated",
         "reference": "https://vgleadsheets.com/assets/sheets/G/Sonic%20the%20Hedgehog%202%20-%20Chemical%20Plant%20Zone.pdf"
-      }
+      },
+      "duration_ms": 119091
     },
     {
       "id": "V9euXA0r",
@@ -723,7 +746,8 @@
       "bpm": {
         "min": 146.00032120070665,
         "max": 146.00032120070665
-      }
+      },
+      "duration_ms": 97012
     },
     {
       "id": "3gKnMxk7",
@@ -748,7 +772,8 @@
       "game_short": "Lightening Force",
       "tempo": {
         "source": "unknown"
-      }
+      },
+      "duration_ms": 146468
     },
     {
       "id": "QNYOcXp3",
@@ -777,7 +802,8 @@
       "game_short": "Plok",
       "tempo": {
         "source": "unknown"
-      }
+      },
+      "duration_ms": 298403
     },
     {
       "id": "f2wU7e3S",
@@ -806,7 +832,8 @@
       "bpm": {
         "min": 86.00005160003096,
         "max": 86.00005160003096
-      }
+      },
+      "duration_ms": 62088
     },
     {
       "id": "TGkXDKlr",
@@ -838,7 +865,8 @@
         "bpm": 75.0,
         "method": "FFmpeg/libgme onset periodicity with independent same-song tempo reference; estimated",
         "reference": "https://www.mariowiki.com/Aquatic_Ambiance"
-      }
+      },
+      "duration_ms": 204000
     },
     {
       "id": "yd8nWJMV",
@@ -863,7 +891,8 @@
       "game_short": "ThunderForce III",
       "tempo": {
         "source": "unknown"
-      }
+      },
+      "duration_ms": 171800
     },
     {
       "id": "7sroxW6m",
@@ -892,7 +921,8 @@
       "bpm": {
         "min": 102.0000510000255,
         "max": 102.0000510000255
-      }
+      },
+      "duration_ms": 174265
     },
     {
       "id": "FQ8VSXws",
@@ -917,7 +947,8 @@
       "game_short": "Lightening Force",
       "tempo": {
         "source": "unknown"
-      }
+      },
+      "duration_ms": 116547
     },
     {
       "id": "pM30-CmU",
@@ -942,7 +973,8 @@
       "game_short": "Lightening Force",
       "tempo": {
         "source": "unknown"
-      }
+      },
+      "duration_ms": 135178
     },
     {
       "id": "NuHBHyMH",
@@ -967,7 +999,8 @@
       "game_short": "ThunderForce III",
       "tempo": {
         "source": "unknown"
-      }
+      },
+      "duration_ms": 100996
     },
     {
       "id": "TIctequs",
@@ -992,7 +1025,8 @@
       "game_short": "Lightening Force",
       "tempo": {
         "source": "unknown"
-      }
+      },
+      "duration_ms": 100970
     },
     {
       "id": "jR6dyZ9i",
@@ -1017,7 +1051,8 @@
       "game_short": "Lightening Force",
       "tempo": {
         "source": "unknown"
-      }
+      },
+      "duration_ms": 148067
     },
     {
       "id": "jYpXf911",
@@ -1042,7 +1077,8 @@
       "game_short": "Lightening Force",
       "tempo": {
         "source": "unknown"
-      }
+      },
+      "duration_ms": 134002
     },
     {
       "id": "m5kA3nZN",
@@ -1067,7 +1103,8 @@
       "game_short": "Lightening Force",
       "tempo": {
         "source": "unknown"
-      }
+      },
+      "duration_ms": 68909
     },
     {
       "id": "GreDVE6g",
@@ -1092,7 +1129,8 @@
       "game_short": "Lightening Force",
       "tempo": {
         "source": "unknown"
-      }
+      },
+      "duration_ms": 98466
     },
     {
       "id": "EWquvFva",
@@ -1117,7 +1155,8 @@
       "game_short": "Thunder Force II",
       "tempo": {
         "source": "unknown"
-      }
+      },
+      "duration_ms": 164759
     },
     {
       "id": "tiwJXAfF",
@@ -1142,7 +1181,8 @@
       "game_short": "Lightening Force",
       "tempo": {
         "source": "unknown"
-      }
+      },
+      "duration_ms": 75519
     },
     {
       "id": "lzoGGJin",
@@ -1171,7 +1211,8 @@
       "bpm": {
         "min": 140.00014000014,
         "max": 140.00014000014
-      }
+      },
+      "duration_ms": 72062
     },
     {
       "id": "Isp7C73R",
@@ -1200,7 +1241,8 @@
       "game_short": "Mega Man 2",
       "tempo": {
         "source": "unknown"
-      }
+      },
+      "duration_ms": 40000
     },
     {
       "id": "rPP2Uc9Z",
@@ -1225,7 +1267,8 @@
       "game_short": "ThunderForce III",
       "tempo": {
         "source": "unknown"
-      }
+      },
+      "duration_ms": 186789
     },
     {
       "id": "wxKb-8sm",
@@ -1250,7 +1293,8 @@
       "game_short": "AP Batrider",
       "tempo": {
         "source": "unknown"
-      }
+      },
+      "duration_ms": 52311
     },
     {
       "id": "JLNf9HAz",
@@ -1275,7 +1319,8 @@
       "game_short": "Lightening Force",
       "tempo": {
         "source": "unknown"
-      }
+      },
+      "duration_ms": 70655
     },
     {
       "id": "GQ-_ctvT",
@@ -1304,7 +1349,8 @@
       "game_short": "Daytona USA",
       "tempo": {
         "source": "unknown"
-      }
+      },
+      "duration_ms": 214984
     },
     {
       "id": "bv-6desA",
@@ -1333,7 +1379,8 @@
       "bpm": {
         "min": 37.36846301020408,
         "max": 37.36846301020408
-      }
+      },
+      "duration_ms": 132782
     },
     {
       "id": "u2V5awTG",
@@ -1362,7 +1409,8 @@
       "bpm": {
         "min": 125,
         "max": 125
-      }
+      },
+      "duration_ms": 22725
     },
     {
       "id": "aWKGyTb1",
@@ -1391,7 +1439,8 @@
       "bpm": {
         "min": 5,
         "max": 347.00133017176563
-      }
+      },
+      "duration_ms": 541927
     },
     {
       "id": "-Re9SUb8",
@@ -1420,7 +1469,8 @@
       "bpm": {
         "min": 94.99999208333399,
         "max": 94.99999208333399
-      }
+      },
+      "duration_ms": 226253
     },
     {
       "id": "Q6WpCByQ",
@@ -1449,7 +1499,8 @@
       "bpm": {
         "min": 94.99999208333399,
         "max": 94.99999208333399
-      }
+      },
+      "duration_ms": 152505
     },
     {
       "id": "ZzU3spFr",
@@ -1478,7 +1529,8 @@
       "bpm": {
         "min": 144.00921658986175,
         "max": 144.00921658986175
-      }
+      },
+      "duration_ms": 87325
     },
     {
       "id": "m92YDS9V",
@@ -1503,7 +1555,8 @@
       "game_short": "The Coffee Zone",
       "tempo": {
         "source": "unknown"
-      }
+      },
+      "duration_ms": 298000
     },
     {
       "id": "U8Rmw0mQ",
@@ -1528,7 +1581,8 @@
       "game_short": "unreal superhero",
       "tempo": {
         "source": "libxmp-live"
-      }
+      },
+      "duration_ms": 37500
     },
     {
       "id": "xHYkOVS1",
@@ -1557,7 +1611,8 @@
       "bpm": {
         "min": 150,
         "max": 210.00021000021
-      }
+      },
+      "duration_ms": 209726
     },
     {
       "id": "dVdcx_hr",
@@ -1586,7 +1641,8 @@
       "bpm": {
         "min": 91.99998773333498,
         "max": 91.99998773333498
-      }
+      },
+      "duration_ms": 187826
     },
     {
       "id": "aS4CNYNQ",
@@ -1615,7 +1671,8 @@
       "bpm": {
         "min": 132.000132000132,
         "max": 132.000132000132
-      }
+      },
+      "duration_ms": 29157
     },
     {
       "id": "mfkpsZ3H",
@@ -1644,7 +1701,8 @@
       "bpm": {
         "min": 175.00007291669704,
         "max": 175.00007291669704
-      }
+      },
+      "duration_ms": 122057
     },
     {
       "id": "3CK5lpCt",
@@ -1676,7 +1734,8 @@
         "bpm": 128.5,
         "method": "FFmpeg/libgme onset periodicity with independent same-song tempo reference; estimated",
         "reference": "https://www.vgleadsheets.com/assets/sheets/C/Streets%20of%20Rage%202%20-%20Go%20Straight.pdf"
-      }
+      },
+      "duration_ms": 202134
     },
     {
       "id": "ToEXf1mu",
@@ -1701,7 +1760,8 @@
       "game_short": "AP Batrider",
       "tempo": {
         "source": "unknown"
-      }
+      },
+      "duration_ms": 34157
     },
     {
       "id": "Ul2IdMBS",
@@ -1730,7 +1790,8 @@
       "bpm": {
         "min": 100,
         "max": 100
-      }
+      },
+      "duration_ms": 193395
     },
     {
       "id": "qC4xOlFh",
@@ -1784,7 +1845,8 @@
       "bpm": {
         "min": 120,
         "max": 120
-      }
+      },
+      "duration_ms": 135613
     },
     {
       "id": "e_hTgeqM",
@@ -1813,7 +1875,8 @@
       "game_short": "Plok",
       "tempo": {
         "source": "unknown"
-      }
+      },
+      "duration_ms": 197100
     },
     {
       "id": "VE3iw4Zw",
@@ -1845,7 +1908,8 @@
         "bpm": 138.0,
         "method": "FFmpeg/libgme onset periodicity with independent same-song tempo reference; estimated",
         "reference": "https://www.vgleadsheets.com/assets/sheets/Bb/Sonic%20the%20Hedgehog%202%20-%20Emerald%20Hill%20Zone.pdf"
-      }
+      },
+      "duration_ms": 94404
     },
     {
       "id": "PE5_0iT7",
@@ -1877,7 +1941,8 @@
         "bpm": 100.0,
         "method": "FFmpeg/libgme onset periodicity with independent same-song tempo reference; estimated",
         "reference": "https://www.ninsheetmusic.org/download/pdf/2709"
-      }
+      },
+      "duration_ms": 87099
     },
     {
       "id": "wpkc4jlp",
@@ -1906,7 +1971,8 @@
       "game_short": "Plok",
       "tempo": {
         "source": "unknown"
-      }
+      },
+      "duration_ms": 212543
     },
     {
       "id": "H1Gb8_tq",
@@ -1938,7 +2004,8 @@
         "bpm": 98.5,
         "method": "FFmpeg/libgme onset periodicity with independent same-song tempo reference; estimated",
         "reference": "https://www.vgleadsheets.com/assets/sheets/C/Donkey%20Kong%20Country%202%20-%20Stickerbush%20Symphony.pdf"
-      }
+      },
+      "duration_ms": 254000
     },
     {
       "id": "TnHv6tzS",
@@ -1999,7 +2066,8 @@
         "bpm": 123.75,
         "method": "FFmpeg/libgme onset periodicity with independent same-song tempo reference; estimated",
         "reference": "https://songdata.io/album/1jUGmnsp1VAmqeYWgpHtK1/12-by-Masato-Nakamura"
-      }
+      },
+      "duration_ms": 95833
     },
     {
       "id": "QZA_WUag",
@@ -2028,7 +2096,8 @@
       "bpm": {
         "min": 149.00020860029204,
         "max": 240
-      }
+      },
+      "duration_ms": 64748
     },
     {
       "id": "JmKUTeuN",
@@ -2057,7 +2126,8 @@
       "game_short": "Sonic 3",
       "tempo": {
         "source": "unknown"
-      }
+      },
+      "duration_ms": 139070
     },
     {
       "id": "zkBlc08G",
@@ -2086,7 +2156,8 @@
       "game_short": "Plok",
       "tempo": {
         "source": "unknown"
-      }
+      },
+      "duration_ms": 459410
     },
     {
       "id": "ptO6dYji",
@@ -2115,7 +2186,8 @@
       "bpm": {
         "min": 78.99393326592518,
         "max": 78.99393326592518
-      }
+      },
+      "duration_ms": 84500
     },
     {
       "id": "BcRRV2ye",
@@ -2147,7 +2219,8 @@
         "bpm": 130.25,
         "method": "FFmpeg/libgme onset periodicity with independent same-song tempo reference; estimated",
         "reference": "https://repositorio.unesp.br/server/api/core/bitstreams/84227956-0abf-4b00-9ca5-b890b509a6ac/content#page=28"
-      }
+      },
+      "duration_ms": 149000
     },
     {
       "id": "GQZpyDxX",
@@ -2176,7 +2249,8 @@
       "bpm": {
         "min": 112.00005973336519,
         "max": 112.00005973336519
-      }
+      },
+      "duration_ms": 163389
     },
     {
       "id": "UU81z1Sl",
@@ -2208,7 +2282,8 @@
         "bpm": 133.25,
         "method": "FFmpeg/libgme onset periodicity with independent same-song tempo reference; estimated",
         "reference": "https://songdata.io/album/1jUGmnsp1VAmqeYWgpHtK1/12-by-Masato-Nakamura"
-      }
+      },
+      "duration_ms": 82484
     },
     {
       "id": "eFmdRFXP",
@@ -2237,7 +2312,8 @@
       "bpm": {
         "min": 110.00011000011,
         "max": 110.00011000011
-      }
+      },
+      "duration_ms": 189818
     },
     {
       "id": "cNtoxXeZ",
@@ -2266,7 +2342,8 @@
       "bpm": {
         "min": 154.99990958338608,
         "max": 154.99990958338608
-      }
+      },
+      "duration_ms": 111158
     },
     {
       "id": "LEmE5ill",
@@ -2295,7 +2372,8 @@
       "bpm": {
         "min": 97.9999836666694,
         "max": 97.9999836666694
-      }
+      },
+      "duration_ms": 94969
     },
     {
       "id": "W8TT2eXd",
@@ -2324,7 +2402,8 @@
       "game_short": "Mario Bros 3",
       "tempo": {
         "source": "unknown"
-      }
+      },
+      "duration_ms": 44000
     },
     {
       "id": "PpTsx2j9",
@@ -2353,7 +2432,8 @@
       "bpm": {
         "min": 80.77000740391735,
         "max": 80.77000740391735
-      }
+      },
+      "duration_ms": 240603
     },
     {
       "id": "3YskxEV_",
@@ -2382,7 +2462,8 @@
       "game_short": "Sonic 3",
       "tempo": {
         "source": "unknown"
-      }
+      },
+      "duration_ms": 121602
     },
     {
       "id": "3S54CrN-",
@@ -2411,7 +2492,8 @@
       "bpm": {
         "min": 122.0000691333725,
         "max": 122.0000691333725
-      }
+      },
+      "duration_ms": 187229
     },
     {
       "id": "Z1_z4YmG",
@@ -2436,7 +2518,8 @@
       "game_short": "Daytona USA",
       "tempo": {
         "source": "unknown"
-      }
+      },
+      "duration_ms": 55163
     },
     {
       "id": "o75GxnAE",
@@ -2468,7 +2551,8 @@
         "bpm": 138.0,
         "method": "FFmpeg/libgme onset periodicity with independent same-song tempo reference; estimated",
         "reference": "https://www.ninsheetmusic.org/download/pdf/3009"
-      }
+      },
+      "duration_ms": 176116
     },
     {
       "id": "REt82fdR",
@@ -2497,7 +2581,8 @@
       "bpm": {
         "min": 123.99999173333389,
         "max": 123.99999173333389
-      }
+      },
+      "duration_ms": 116129
     },
     {
       "id": "6vZBy8LB",
@@ -2526,7 +2611,8 @@
       "bpm": {
         "min": 50,
         "max": 120
-      }
+      },
+      "duration_ms": 76797
     },
     {
       "id": "DrSv1ozh",
@@ -2559,7 +2645,8 @@
       "bpm": {
         "min": 94.99999208333399,
         "max": 94.99999208333399
-      }
+      },
+      "duration_ms": 149621
     },
     {
       "id": "gMF01W84",
@@ -2591,7 +2678,8 @@
       "game_short": "Super Mario 64",
       "tempo": {
         "source": "unknown"
-      }
+      },
+      "duration_ms": 197000
     },
     {
       "id": "JssRXe7c",
@@ -2620,7 +2708,8 @@
       "bpm": {
         "min": 122.0000691333725,
         "max": 122.0000691333725
-      }
+      },
+      "duration_ms": 253883
     },
     {
       "id": "VD5OK1jh",
@@ -2645,7 +2734,8 @@
       "game_short": "Sonic 1",
       "tempo": {
         "source": "unknown"
-      }
+      },
+      "duration_ms": 8766
     },
     {
       "id": "N_8KXGdB",
@@ -2674,7 +2764,8 @@
       "bpm": {
         "min": 114.00125401379415,
         "max": 114.00125401379415
-      }
+      },
+      "duration_ms": 242056
     },
     {
       "id": "Ex6Hi39p",
@@ -2703,7 +2794,8 @@
       "bpm": {
         "min": 170.0000850000425,
         "max": 170.0000850000425
-      }
+      },
+      "duration_ms": 121412
     },
     {
       "id": "cAbLtMTu",
@@ -2735,7 +2827,8 @@
         "bpm": 94.5,
         "method": "FFmpeg/libgme onset periodicity with independent same-song tempo reference; estimated",
         "reference": "https://www.vgleadsheets.com/assets/sheets/C/Super%20Mario%20RPG%20-%20Beware%20the%20Forest%27s%20Mushrooms.pdf"
-      }
+      },
+      "duration_ms": 113000
     },
     {
       "id": "FEFMtL3r",
@@ -2764,7 +2857,8 @@
       "game_short": "Star Fox",
       "tempo": {
         "source": "unknown"
-      }
+      },
+      "duration_ms": 167100
     },
     {
       "id": "PxPevrGP",
@@ -2793,7 +2887,8 @@
       "bpm": {
         "min": 94.99999208333399,
         "max": 94.99999208333399
-      }
+      },
+      "duration_ms": 6737
     },
     {
       "id": "AMmB0k-9",
@@ -2850,7 +2945,8 @@
       "game_short": "Super Mario 64",
       "tempo": {
         "source": "unknown"
-      }
+      },
+      "duration_ms": 226000
     },
     {
       "id": "QbTXV9Bp",
@@ -2875,7 +2971,8 @@
       "game_short": "Streets Rage 2",
       "tempo": {
         "source": "unknown"
-      }
+      },
+      "duration_ms": 136803
     },
     {
       "id": "Ko3tIiv2",
@@ -2900,7 +2997,8 @@
       "game_short": "Sonic 3",
       "tempo": {
         "source": "unknown"
-      }
+      },
+      "duration_ms": 112704
     },
     {
       "id": "akzvESk2",
@@ -2925,7 +3023,8 @@
       "game_short": "DK Country 2",
       "tempo": {
         "source": "unknown"
-      }
+      },
+      "duration_ms": 264000
     },
     {
       "id": "eWhw65k0",
@@ -2950,7 +3049,8 @@
       "game_short": "Sonic & Knuckles",
       "tempo": {
         "source": "unknown"
-      }
+      },
+      "duration_ms": 89181
     },
     {
       "id": "9Q_IEr8m",
@@ -2975,7 +3075,8 @@
       "game_short": "Streets of Rage",
       "tempo": {
         "source": "unknown"
-      }
+      },
+      "duration_ms": 292660
     },
     {
       "id": "_zAfMvOk",
@@ -3000,7 +3101,8 @@
       "game_short": "Sonic 3",
       "tempo": {
         "source": "unknown"
-      }
+      },
+      "duration_ms": 127442
     },
     {
       "id": "g2lw8x3W",
@@ -3025,7 +3127,8 @@
       "game_short": "Streets of Rage",
       "tempo": {
         "source": "unknown"
-      }
+      },
+      "duration_ms": 98706
     },
     {
       "id": "5-Jci2OE",
@@ -3050,7 +3153,8 @@
       "game_short": "Unreeeal Hero 3",
       "tempo": {
         "source": "libxmp-live"
-      }
+      },
+      "duration_ms": 127500
     },
     {
       "id": "aBCqUxQd",
@@ -3075,7 +3179,8 @@
       "game_short": "Sonic 2",
       "tempo": {
         "source": "unknown"
-      }
+      },
+      "duration_ms": 118274
     },
     {
       "id": "lgQq43TD",
@@ -3100,7 +3205,8 @@
       "game_short": "Sonic 1",
       "tempo": {
         "source": "unknown"
-      }
+      },
+      "duration_ms": 79760
     },
     {
       "id": "ihmizr8O",
@@ -3125,7 +3231,8 @@
       "game_short": "2ND_PM",
       "tempo": {
         "source": "libxmp-live"
-      }
+      },
+      "duration_ms": 404846
     },
     {
       "id": "G0tvsxLh",
@@ -3150,7 +3257,8 @@
       "game_short": "Yoshi's Island",
       "tempo": {
         "source": "unknown"
-      }
+      },
+      "duration_ms": 167000
     },
     {
       "id": "8YmbSggJ",
@@ -3178,7 +3286,8 @@
         "bpm": 168.0,
         "method": "FFmpeg/libgme onset periodicity with independent same-song tempo reference; estimated",
         "reference": "https://www.ninsheetmusic.org/download/pdf/2854"
-      }
+      },
+      "duration_ms": 126402
     },
     {
       "id": "1f-eXrPE",
@@ -3203,7 +3312,8 @@
       "game_short": "Streets Rage 2",
       "tempo": {
         "source": "unknown"
-      }
+      },
+      "duration_ms": 80002
     },
     {
       "id": "ASXG0HDz",
@@ -3228,7 +3338,8 @@
       "game_short": "Sonic 3",
       "tempo": {
         "source": "unknown"
-      }
+      },
+      "duration_ms": 108280
     },
     {
       "id": "m5hA60G7",
@@ -3253,7 +3364,8 @@
       "game_short": "Down the Street",
       "tempo": {
         "source": "libxmp-live"
-      }
+      },
+      "duration_ms": 275874
     },
     {
       "id": "cqRc4bgv",
@@ -3278,7 +3390,8 @@
       "game_short": "Streets Rage 2",
       "tempo": {
         "source": "unknown"
-      }
+      },
+      "duration_ms": 142398
     },
     {
       "id": "YnnDBzTL",
@@ -3303,7 +3416,8 @@
       "game_short": "Yoshi's Island",
       "tempo": {
         "source": "unknown"
-      }
+      },
+      "duration_ms": 126000
     },
     {
       "id": "TZw-bDkS",
@@ -3328,7 +3442,8 @@
       "game_short": "Sonic & Knuckles",
       "tempo": {
         "source": "unknown"
-      }
+      },
+      "duration_ms": 89584
     },
     {
       "id": "VneYTV5d",
@@ -3353,7 +3468,8 @@
       "game_short": "EarthBound",
       "tempo": {
         "source": "unknown"
-      }
+      },
+      "duration_ms": 141000
     },
     {
       "id": "KJDaUVTT",
@@ -3378,7 +3494,8 @@
       "game_short": "Sonic 3",
       "tempo": {
         "source": "unknown"
-      }
+      },
+      "duration_ms": 143036
     },
     {
       "id": "GkafdInU",
@@ -3403,7 +3520,8 @@
       "game_short": "Streets Rage 2",
       "tempo": {
         "source": "unknown"
-      }
+      },
+      "duration_ms": 112997
     },
     {
       "id": "06eZVuWX",
@@ -3428,7 +3546,8 @@
       "game_short": "DK Country",
       "tempo": {
         "source": "unknown"
-      }
+      },
+      "duration_ms": 120000
     },
     {
       "id": "wXiQbS-O",
@@ -3453,7 +3572,8 @@
       "game_short": "Dracula X",
       "tempo": {
         "source": "unknown"
-      }
+      },
+      "duration_ms": 179000
     },
     {
       "id": "m7JDGrHS",
@@ -3478,7 +3598,8 @@
       "game_short": "Mario Paint",
       "tempo": {
         "source": "unknown"
-      }
+      },
+      "duration_ms": 113000
     },
     {
       "id": "fuYbEIDf",
@@ -3503,7 +3624,8 @@
       "game_short": "DK Country",
       "tempo": {
         "source": "unknown"
-      }
+      },
+      "duration_ms": 306000
     },
     {
       "id": "bvq4ex6i",
@@ -3528,7 +3650,8 @@
       "game_short": "ActRaiser",
       "tempo": {
         "source": "unknown"
-      }
+      },
+      "duration_ms": 106019
     },
     {
       "id": "NBUJArm7",
@@ -3553,7 +3676,8 @@
       "game_short": "Chrono Trigger",
       "tempo": {
         "source": "unknown"
-      }
+      },
+      "duration_ms": 274000
     },
     {
       "id": "J3iu3HvP",
@@ -3578,7 +3702,8 @@
       "game_short": "Sonic Spinball",
       "tempo": {
         "source": "unknown"
-      }
+      },
+      "duration_ms": 155385
     },
     {
       "id": "CWFGcMT_",
@@ -3603,7 +3728,8 @@
       "game_short": "Sonic & Knuckles",
       "tempo": {
         "source": "unknown"
-      }
+      },
+      "duration_ms": 85015
     },
     {
       "id": "9cH8O5HI",
@@ -3628,7 +3754,8 @@
       "game_short": "Sonic 2",
       "tempo": {
         "source": "unknown"
-      }
+      },
+      "duration_ms": 81377
     },
     {
       "id": "e8VQJf2r",
@@ -3653,7 +3780,8 @@
       "game_short": "Sonic 3",
       "tempo": {
         "source": "unknown"
-      }
+      },
+      "duration_ms": 130002
     },
     {
       "id": "aaH9OGrx",
@@ -3678,7 +3806,8 @@
       "game_short": "Sonic 3",
       "tempo": {
         "source": "unknown"
-      }
+      },
+      "duration_ms": 141592
     },
     {
       "id": "MNqT_AZm",
@@ -3703,7 +3832,8 @@
       "game_short": "Sonic 3",
       "tempo": {
         "source": "unknown"
-      }
+      },
+      "duration_ms": 128384
     },
     {
       "id": "GDA7Bmra",
@@ -3728,7 +3858,8 @@
       "game_short": "Super Metroid",
       "tempo": {
         "source": "unknown"
-      }
+      },
+      "duration_ms": 219000
     },
     {
       "id": "DJ0GFB70",
@@ -3753,7 +3884,8 @@
       "game_short": "Sonic 3",
       "tempo": {
         "source": "unknown"
-      }
+      },
+      "duration_ms": 135651
     },
     {
       "id": "97X4Niyf",
@@ -3781,7 +3913,8 @@
         "bpm": 146.5,
         "method": "FFmpeg/libgme onset periodicity with independent same-song tempo reference; estimated",
         "reference": "https://www.youtube.com/watch?v=XEccSll-tM8"
-      }
+      },
+      "duration_ms": 111000
     },
     {
       "id": "2CBJ91I5",
@@ -3806,7 +3939,8 @@
       "game_short": "Sonic 1",
       "tempo": {
         "source": "unknown"
-      }
+      },
+      "duration_ms": 152614
     },
     {
       "id": "1uSLts3a",
@@ -3831,7 +3965,8 @@
       "game_short": "EarthBound",
       "tempo": {
         "source": "unknown"
-      }
+      },
+      "duration_ms": 83000
     },
     {
       "id": "rQkTLq5p",
@@ -3856,7 +3991,8 @@
       "game_short": "Streets Rage 2",
       "tempo": {
         "source": "unknown"
-      }
+      },
+      "duration_ms": 217533
     },
     {
       "id": "bkHB-zAj",
@@ -3881,7 +4017,8 @@
       "game_short": "Sonic 3",
       "tempo": {
         "source": "unknown"
-      }
+      },
+      "duration_ms": 202346
     },
     {
       "id": "_TrRu0cZ",
@@ -3906,7 +4043,8 @@
       "game_short": "Sonic 3",
       "tempo": {
         "source": "unknown"
-      }
+      },
+      "duration_ms": 126132
     },
     {
       "id": "VnF4B_M7",
@@ -3931,7 +4069,8 @@
       "game_short": "Chrono Trigger",
       "tempo": {
         "source": "unknown"
-      }
+      },
+      "duration_ms": 172000
     },
     {
       "id": "QjqMJHwV",
@@ -3956,7 +4095,8 @@
       "game_short": "Streets Rage 2",
       "tempo": {
         "source": "unknown"
-      }
+      },
+      "duration_ms": 334879
     },
     {
       "id": "5yQ5WCf9",
@@ -3981,7 +4121,8 @@
       "game_short": "Sonic 3",
       "tempo": {
         "source": "unknown"
-      }
+      },
+      "duration_ms": 124773
     },
     {
       "id": "zJyqiRkt",
@@ -4009,7 +4150,8 @@
       "game_short": "Super Mario 64",
       "tempo": {
         "source": "unknown"
-      }
+      },
+      "duration_ms": 162000
     },
     {
       "id": "yRpOerEQ",
@@ -4034,7 +4176,8 @@
       "game_short": "Duck Tales",
       "tempo": {
         "source": "unknown"
-      }
+      },
+      "duration_ms": 52393
     },
     {
       "id": "lBJdQ83l",
@@ -4062,7 +4205,8 @@
         "bpm": 132.0,
         "method": "FFmpeg/libgme onset periodicity with independent same-song tempo reference; estimated",
         "reference": "https://noteblock.world/song/1Z9j7tkDNL"
-      }
+      },
+      "duration_ms": 76000
     },
     {
       "id": "jiN45tkz",
@@ -4087,7 +4231,8 @@
       "game_short": "Mega Man X",
       "tempo": {
         "source": "unknown"
-      }
+      },
+      "duration_ms": 108919
     },
     {
       "id": "iltb3QcC",
@@ -4112,7 +4257,8 @@
       "game_short": "Sonic 3",
       "tempo": {
         "source": "unknown"
-      }
+      },
+      "duration_ms": 127932
     },
     {
       "id": "fAoCSxsc",
@@ -4137,7 +4283,8 @@
       "game_short": "Unreal Tourn",
       "tempo": {
         "source": "libxmp-live"
-      }
+      },
+      "duration_ms": 251428
     },
     {
       "id": "O5B38MS3",
@@ -4187,7 +4334,8 @@
       "game_short": "Sonic 3",
       "tempo": {
         "source": "unknown"
-      }
+      },
+      "duration_ms": 135597
     },
     {
       "id": "E35gWCHv",
@@ -4212,7 +4360,8 @@
       "game_short": "Moonwalker",
       "tempo": {
         "source": "unknown"
-      }
+      },
+      "duration_ms": 155549
     },
     {
       "id": "5AdMGYzv",
@@ -4237,7 +4386,8 @@
       "game_short": "Mario World",
       "tempo": {
         "source": "unknown"
-      }
+      },
+      "duration_ms": 87000
     },
     {
       "id": "2_qYFuHx",
@@ -4262,7 +4412,8 @@
       "game_short": "Super Mario Kart",
       "tempo": {
         "source": "unknown"
-      }
+      },
+      "duration_ms": 86000
     },
     {
       "id": "wDzOL8ug",
@@ -4291,7 +4442,8 @@
       "bpm": {
         "min": 94.99999208333399,
         "max": 94.99999208333399
-      }
+      },
+      "duration_ms": 167663
     },
     {
       "id": "nLceJqmM",
@@ -4316,7 +4468,8 @@
       "game_short": "Streets of Rage",
       "tempo": {
         "source": "unknown"
-      }
+      },
+      "duration_ms": 113695
     },
     {
       "id": "mbI7PXfs",
@@ -4341,7 +4494,8 @@
       "game_short": "Castlevania IV",
       "tempo": {
         "source": "unknown"
-      }
+      },
+      "duration_ms": 190000
     },
     {
       "id": "bwNN6w1m",
@@ -4366,7 +4520,8 @@
       "game_short": "Sonic & Knuckles",
       "tempo": {
         "source": "unknown"
-      }
+      },
+      "duration_ms": 127638
     },
     {
       "id": "RnxYtec-",
@@ -4391,7 +4546,8 @@
       "game_short": "Final Fantasy VI",
       "tempo": {
         "source": "unknown"
-      }
+      },
+      "duration_ms": 106000
     },
     {
       "id": "7sBqOHSn",
@@ -4416,7 +4572,8 @@
       "game_short": "Mega Man 3",
       "tempo": {
         "source": "unknown"
-      }
+      },
+      "duration_ms": 77000
     },
     {
       "id": "6xntASjL",
@@ -4441,7 +4598,8 @@
       "game_short": "Streets of Rage",
       "tempo": {
         "source": "unknown"
-      }
+      },
+      "duration_ms": 204496
     },
     {
       "id": "s_tensrh",
@@ -4466,7 +4624,8 @@
       "game_short": "Streets Rage 2",
       "tempo": {
         "source": "unknown"
-      }
+      },
+      "duration_ms": 84066
     },
     {
       "id": "Smztj2xO",
@@ -4491,7 +4650,8 @@
       "game_short": "Streets of Rage",
       "tempo": {
         "source": "unknown"
-      }
+      },
+      "duration_ms": 187546
     },
     {
       "id": "J_8MY6op",
@@ -4516,7 +4676,8 @@
       "game_short": "Streets Rage 2",
       "tempo": {
         "source": "unknown"
-      }
+      },
+      "duration_ms": 187198
     },
     {
       "id": "GwoGUrbx",
@@ -4566,7 +4727,8 @@
       "game_short": "Sonic 3",
       "tempo": {
         "source": "unknown"
-      }
+      },
+      "duration_ms": 119281
     },
     {
       "id": "demozoo-77525",
@@ -5410,7 +5572,8 @@
       "game_short": "m9m",
       "tempo": {
         "source": "unknown"
-      }
+      },
+      "duration_ms": 137760
     },
     {
       "id": "JBQaMrgT",
@@ -5430,7 +5593,8 @@
       "game_short": "Spectrum Demos",
       "tempo": {
         "source": "unknown"
-      }
+      },
+      "duration_ms": 109000
     },
     {
       "id": "KwDuD4Oj",
@@ -5450,7 +5614,8 @@
       "game_short": "Sentinelle",
       "tempo": {
         "source": "unknown"
-      }
+      },
+      "duration_ms": 600000
     },
     {
       "id": "un969S-d",
@@ -5530,7 +5695,8 @@
       "game_short": "coda",
       "tempo": {
         "source": "libxmp-live"
-      }
+      },
+      "duration_ms": 74147
     },
     {
       "id": "p7PMseWI",
@@ -5550,7 +5716,8 @@
       "game_short": "Haunted Forest 2",
       "tempo": {
         "source": "libxmp-live"
-      }
+      },
+      "duration_ms": 173080
     },
     {
       "id": "Ad1z1Nw8",
@@ -5570,7 +5737,8 @@
       "game_short": "Power Lines",
       "tempo": {
         "source": "libxmp-live"
-      }
+      },
+      "duration_ms": 106861
     },
     {
       "id": "3-n-jTtc",
@@ -5593,7 +5761,8 @@
       "game_short": "MK Super Circuit",
       "tempo": {
         "source": "unknown"
-      }
+      },
+      "duration_ms": 11993
     },
     {
       "id": "8ZIxNWVJ",
@@ -5616,7 +5785,8 @@
       "game_short": "MK Super Circuit",
       "tempo": {
         "source": "unknown"
-      }
+      },
+      "duration_ms": 103000
     },
     {
       "id": "b7DBu1eV",
@@ -5639,7 +5809,8 @@
       "game_short": "MK Super Circuit",
       "tempo": {
         "source": "unknown"
-      }
+      },
+      "duration_ms": 12053
     },
     {
       "id": "xzKMQWH8",
@@ -5659,7 +5830,8 @@
       "game_short": "real kaoz",
       "tempo": {
         "source": "libxmp-live"
-      }
+      },
+      "duration_ms": 326086
     },
     {
       "id": "c4W2HDuW",
@@ -5679,7 +5851,8 @@
       "game_short": "plastic",
       "tempo": {
         "source": "libxmp-live"
-      }
+      },
+      "duration_ms": 282162
     },
     {
       "id": "ZXuWlHFL",
@@ -5699,7 +5872,8 @@
       "game_short": "vedder",
       "tempo": {
         "source": "libxmp-live"
-      }
+      },
+      "duration_ms": 187400
     },
     {
       "id": "Q27KW0a2",
@@ -5719,7 +5893,8 @@
       "game_short": "Strife",
       "tempo": {
         "source": "midi-set-tempo"
-      }
+      },
+      "duration_ms": 155071
     },
     {
       "id": "yEChzy0C",
@@ -5739,7 +5914,8 @@
       "game_short": "Cantina Band 2",
       "tempo": {
         "source": "libxmp-live"
-      }
+      },
+      "duration_ms": 127500
     },
     {
       "id": "E1UPBrAw",
@@ -5759,7 +5935,8 @@
       "game_short": "Sleeping Prncss",
       "tempo": {
         "source": "libxmp-live"
-      }
+      },
+      "duration_ms": 107520
     },
     {
       "id": "n7AEzYTz",
@@ -5779,7 +5956,8 @@
       "game_short": "Resurrection",
       "tempo": {
         "source": "libxmp-live"
-      }
+      },
+      "duration_ms": 271860
     },
     {
       "id": "93W__Ek1",
@@ -5859,7 +6037,8 @@
       "game_short": "DJ Jag",
       "tempo": {
         "source": "unknown"
-      }
+      },
+      "duration_ms": 92861
     },
     {
       "id": "q7BGjpaT",
@@ -5879,7 +6058,8 @@
       "game_short": "Quickyman",
       "tempo": {
         "source": "unknown"
-      }
+      },
+      "duration_ms": 213873
     },
     {
       "id": "5-L5pi6e",
@@ -5899,7 +6079,8 @@
       "game_short": "iOTA keygen",
       "tempo": {
         "source": "unknown"
-      }
+      },
+      "duration_ms": 256690
     },
     {
       "id": "JpGvFlP4",
@@ -5919,7 +6100,8 @@
       "game_short": "th4 D34D",
       "tempo": {
         "source": "unknown"
-      }
+      },
+      "duration_ms": 260166
     }
   ],
   "dependencies": [

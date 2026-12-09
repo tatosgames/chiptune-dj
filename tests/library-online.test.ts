@@ -51,6 +51,19 @@ describe('online ticket renewal', () => {
     expect(request).toHaveBeenCalledOnce();
   });
 
+  it('distinguishes a large source directory, an empty track and an oversized audio download', async () => {
+    request.mockResolvedValueOnce(new Response(null, { status: 413 }))
+      .mockResolvedValueOnce(new Response(null, { status: 422 }))
+      .mockResolvedValueOnce(new Response(null, { status: 413 }));
+    const library = new OnlineLibrary();
+    await expect(library.download(saved)).rejects.toMatchObject({ message: expect.stringContaining('catalog folder') });
+    await expect(library.download(saved)).rejects.toMatchObject({ message: expect.stringContaining('empty') });
+    await expect(library.download({ ...saved, ticket: 'valid' })).rejects.toMatchObject({
+      message: expect.stringContaining('8 MiB'),
+    });
+    expect(request.mock.calls.map(([url]) => new URL(url).pathname)).toEqual(['/api/track', '/api/track', '/api/audio']);
+  });
+
   it('retains Retry-After when a download falls back from an exact lookup to search', async () => {
     request.mockResolvedValueOnce(new Response(null, { status: 404 }))
       .mockResolvedValueOnce(new Response(null, { status: 429, headers: { 'Retry-After': '20' } }));

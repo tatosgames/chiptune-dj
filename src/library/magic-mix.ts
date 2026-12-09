@@ -1,9 +1,10 @@
 import { AppError } from '../errors';
 import { reportError } from '../error-center';
 import type { LibraryArchive } from './archive';
-import type { CollectionTrack } from './collection';
+import { favoriteRecord, isShortTrack, type CollectionTrack } from './collection';
 import type { MagicDownloads } from './magic-downloads';
 import { selectMagicTracks } from './magic-selection';
+import type { MagicSelectionRequest } from './magic-selection-worker';
 
 export type MagicMixAction = 'generate' | 'preload' | 'download' | 'cancel';
 
@@ -29,6 +30,30 @@ interface MagicMixHost {
 export const MAGIC_MIX_SIZE = 64;
 const PRELOAD_SIZE = 8;
 
+async function rankTracks(request: MagicSelectionRequest): Promise<CollectionTrack[]> {
+  if (typeof Worker === 'undefined') {
+    const { candidates, count, anchor, excluded } = request;
+    return selectMagicTracks(candidates, count, anchor, excluded);
+  }
+  const worker = new Worker(new URL('./magic-selection-worker.ts', import.meta.url), { type: 'module' });
+  try {
+    return await new Promise<CollectionTrack[]>((resolve, reject) => {
+      worker.onmessage = ({ data }: MessageEvent<CollectionTrack[]>) => resolve(data);
+      worker.onerror = (event) => {
+        event.preventDefault();
+        reject(new AppError('UNEXPECTED', 'Magic Mix selection could not be completed.', {
+          details: { message: event.message },
+        }));
+      };
+      worker.onmessageerror = () => reject(new AppError('UNEXPECTED', 'Magic Mix selection could not be completed.'));
+      // The current track can carry local playback methods in addition to its metadata.
+      worker.postMessage({ ...request, anchor: request.anchor && favoriteRecord(request.anchor) });
+    });
+  } finally {
+    worker.terminate();
+  }
+}
+
 export class MagicMix {
   private tracks: CollectionTrack[] = [];
   private busy = false;
@@ -48,22 +73,28 @@ export class MagicMix {
   }
 
   view(): MagicMixViewState {
-    const ready = this.downloads.readyIds();
+    const tracks = this.eligibleTracks();
+    const ids = new Set(tracks.map(({ id }) => id));
+    const ready = this.downloads.readyIds().filter((id) => ids.has(id));
     const readySet = new Set(ready);
     const online = this.host.online();
     return {
-      tracks: this.tracks.map((track) => ({
-        ...this.host.measured(track),
+      tracks: tracks.map((track) => ({
+        ...track,
         playable: track.playable && (online || readySet.has(track.id)),
       })),
       busy: this.busy,
       downloading: !!this.batch,
       savingOffline: this.batch?.offline ?? false,
       ready,
-      offline: this.downloads.offlineIds(),
+      offline: this.downloads.offlineIds().filter((id) => ids.has(id)),
       message: this.downloads.waitingForRateLimit()
         ? 'Server limit reached. Downloads will resume automatically.' : this.message || undefined,
     };
+  }
+
+  private eligibleTracks(): CollectionTrack[] {
+    return this.tracks.map((track) => this.host.measured(track)).filter((track) => !isShortTrack(track.durationMs));
   }
 
   action(action: MagicMixAction, selected?: ReadonlySet<string>): void {
@@ -86,9 +117,17 @@ export class MagicMix {
     this.message = '';
     this.host.changed();
     try {
-      const candidates = await this.archive.sampleMagicMix(new AbortController().signal);
-      const excluded = new Set([...this.host.queuedIds(), ...this.tracks.map(({ id }) => id)]);
-      const tracks = selectMagicTracks(candidates.map((track) => this.host.measured(track)), MAGIC_MIX_SIZE, this.host.reference(), excluded);
+      const sampled = await this.archive.sampleMagicMix(new AbortController().signal);
+      const candidates = sampled.map((track) => this.host.measured(track)).filter((track) => !isShortTrack(track.durationMs));
+      const anchor = this.host.reference();
+      const previous = this.tracks.map(({ id }) => id);
+      let queued = new Set(this.host.queuedIds());
+      let tracks: CollectionTrack[];
+      do {
+        tracks = await rankTracks({ candidates, count: MAGIC_MIX_SIZE, anchor, excluded: new Set([...queued, ...previous]) });
+        queued = new Set(this.host.queuedIds());
+        // Adding to the queue while the worker runs must not commit an already queued track.
+      } while (tracks.some(({ id }) => queued.has(id)));
       if (tracks.length < MAGIC_MIX_SIZE) throw new AppError('CORRUPT_FILE', 'Not enough tracks to create a full mix.');
       this.cancelBatch(false);
       this.tracks = tracks;
@@ -104,7 +143,8 @@ export class MagicMix {
 
   private async runBatch(offline: boolean, selected?: ReadonlySet<string>): Promise<void> {
     if (this.batch || this.busy) return;
-    const scoped = selected ? this.tracks.filter(({ id }) => selected.has(id)) : this.tracks;
+    const eligible = this.eligibleTracks();
+    const scoped = selected ? eligible.filter(({ id }) => selected.has(id)) : eligible;
     const tracks = offline ? scoped : scoped.slice(0, PRELOAD_SIZE);
     if (!tracks.length) return;
     const controller = new AbortController();
@@ -134,7 +174,7 @@ export class MagicMix {
       const count = tracks.filter(({ id }) => available.has(id)).length;
       if (offline) {
         this.message = count < tracks.length ? 'Some tracks are still missing. Try again to continue.'
-          : tracks.length === this.tracks.length ? 'Mix saved for offline listening.' : 'Selection saved for offline listening.';
+          : tracks.length === eligible.length ? 'Mix saved for offline listening.' : 'Selection saved for offline listening.';
       } else {
         this.message = count === tracks.length ? 'Upcoming tracks ready.' : `${count} of ${tracks.length} upcoming tracks ready.`;
       }

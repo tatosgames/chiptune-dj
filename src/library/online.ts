@@ -26,6 +26,12 @@ function checkRateLimit(response: Response): void {
   });
 }
 
+function audioDownloadError(status: number): AppError {
+  const message = status === 413 ? 'This audio file exceeds the 8 MiB download limit.'
+    : 'This file is not available; open the track on Chiptune.app';
+  return new AppError('NETWORK_FAILED', message, { details: { status } });
+}
+
 export class OnlineLibrary {
   private readonly base = (import.meta.env.VITE_LIBRARY_WORKER_URL as string | undefined)?.trim().replace(/\/+$/, '');
   private readonly recentAudio = new Map<string, ArrayBuffer>();
@@ -149,14 +155,14 @@ export class OnlineLibrary {
         return response.arrayBuffer();
       }
       if (response.status !== 401 && response.status !== 403 && response.status !== 410) {
-        throw new AppError('NETWORK_FAILED', 'This file is not available; open the track on Chiptune.app');
+        throw audioDownloadError(response.status);
       }
     }
     const ticket = await this.refreshTicket(track);
     if (!ticket) throw new AppError('NETWORK_FAILED', 'This file cannot be imported from Chiptune.app');
     const response = await fetch(this.url('audio', 'ticket', ticket));
     checkRateLimit(response);
-    if (!response.ok) throw new AppError('NETWORK_FAILED', 'This file is not available; open the track on Chiptune.app', { details: { status: response.status } });
+    if (!response.ok) throw audioDownloadError(response.status);
     this.tickets.set(track.id, ticket);
     return response.arrayBuffer();
   }
@@ -169,7 +175,10 @@ export class OnlineLibrary {
       checkRateLimit(response);
       if (response.ok) return ((await response.json()) as SearchItem).ticket;
       if (response.status !== 404) {
-        throw new AppError('NETWORK_FAILED', 'Chiptune.app track lookup is not available', {
+        const message = response.status === 413 ? 'The track or its catalog folder exceeds the size limit.'
+          : response.status === 422 ? 'The source lists this audio file as empty.'
+          : 'Chiptune.app track lookup is not available';
+        throw new AppError('NETWORK_FAILED', message, {
           details: { status: response.status },
         });
       }

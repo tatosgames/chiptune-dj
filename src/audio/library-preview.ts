@@ -60,6 +60,9 @@ export class LibraryPreview {
       engine.mixer.send({ type: 'play', deck: 0 });
       this.measure(track, meta, data, companions);
       this.loading = false;
+      if ((meta.subsongs ?? 1) <= 1 && Number.isFinite(meta.durationMs) && meta.durationMs > 0) {
+        track.onDuration?.(meta.durationMs);
+      }
       this.onChange();
     } catch (error) {
       if (revision === this.revision) await this.fail(error);

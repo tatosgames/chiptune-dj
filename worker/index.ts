@@ -1,5 +1,7 @@
 import { validDownload } from '../src/formats/registry.ts';
-import { archiveCompanionSource as companionUrl, archivePlayableSource as audioUrl } from '../src/library/archive-index.mjs';
+import {
+  archiveAudioSizeAllowed, archiveCompanionSource as companionUrl, archivePlayableSource as audioUrl, MAX_ONLINE_AUDIO_BYTES,
+} from '../src/library/archive-index.mjs';
 
 interface RateLimiter {
   limit(options: { key: string }): Promise<{ success: boolean }>;
@@ -30,8 +32,8 @@ interface Ticket {
 
 const SEARCH_LIMIT = 30;
 const MAX_SEARCH_BYTES = 256 * 1024;
-const MAX_DIRECTORY_BYTES = 1024 * 1024;
-const MAX_AUDIO_BYTES = 8 * 1024 * 1024;
+// Some upstream folders contain thousands of files and exceed 1 MiB of metadata.
+const MAX_DIRECTORY_BYTES = 4 * 1024 * 1024;
 const TICKET_SECONDS = 15 * 60;
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();
@@ -231,7 +233,7 @@ export function createWorker(fetcher: typeof fetch = fetch, clock: () => number 
           const matches = new Map<string, SearchItem>();
           for (const row of data.items.slice(0, SEARCH_LIMIT)) {
             const item = trackFromSearch(row);
-            if (!item) continue;
+            if (!item || !archiveAudioSizeAllowed(row.size)) continue;
             const href = audioUrl(row.href, item.ext);
             const existing = matches.get(item.id);
             if (existing && (existing.ticket || !href)) continue;
@@ -254,6 +256,10 @@ export function createWorker(fetcher: typeof fetch = fetch, clock: () => number 
           const row = data.find((entry) => entry?.type === 'file' && entry.songId === id && entry.path === file);
           const item = row && trackFromSearch({ song_id: row.songId, file: row.path });
           if (!item) throw new HttpError(404, 'The source could not find this track');
+          if (!archiveAudioSizeAllowed(row.size)) {
+            if (row.size > MAX_ONLINE_AUDIO_BYTES) throw new HttpError(413, 'This audio file exceeds the online size limit');
+            throw new HttpError(422, 'This file contains no audio');
+          }
           const href = audioUrl(row.href, item.ext);
           if (href) {
             const key = await signingKey(env.AUDIO_TICKET_SECRET);
@@ -270,13 +276,13 @@ export function createWorker(fetcher: typeof fetch = fetch, clock: () => number 
           if (!catalogFile(name) || name.length > 255) throw new HttpError(400, 'Invalid companion name');
           const ext = name.match(/\.([a-z0-9]{1,12})$/i)?.[1].toUpperCase() ?? '';
           const href = await findCompanion(fetcher, ticket.url, name, ext);
-          const data = await readLimited(await requestUpstream(fetcher, href), MAX_AUDIO_BYTES);
+          const data = await readLimited(await requestUpstream(fetcher, href), MAX_ONLINE_AUDIO_BYTES);
           if (!validDownload(new Uint8Array(data), ext)) throw new HttpError(502, 'The source did not return the expected companion file');
           const headers = responseHeaders(origin);
           headers.set('Content-Type', 'application/octet-stream');
           return new Response(data, { headers });
         }
-        const data = await readLimited(await requestUpstream(fetcher, ticket.url), MAX_AUDIO_BYTES);
+        const data = await readLimited(await requestUpstream(fetcher, ticket.url), MAX_ONLINE_AUDIO_BYTES);
         if (!validDownload(new Uint8Array(data), ticket.ext)) throw new HttpError(502, 'The source did not return the expected audio format');
         const headers = responseHeaders(origin);
         headers.set('Content-Type', 'application/octet-stream');

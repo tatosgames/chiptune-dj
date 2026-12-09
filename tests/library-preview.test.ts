@@ -38,6 +38,24 @@ function setup() {
 }
 
 describe('isolated library preview', () => {
+  it('reports a decoded duration only for the current single-song preview', async () => {
+    const { preview, mixer } = setup();
+    const onDuration = vi.fn();
+    let finish!: (data: ModuleMeta) => void;
+    mixer.load.mockImplementationOnce(() => new Promise((resolve) => { finish = resolve; }));
+    const pending = preview.play({ ...track('slow'), onDuration });
+    await vi.waitFor(() => expect(mixer.load).toHaveBeenCalledOnce());
+
+    await preview.play({ ...track('fast'), onDuration });
+    finish({ ...meta, durationMs: 5_000 });
+    await pending;
+    mixer.load.mockResolvedValueOnce({ ...meta, subsongs: 4 });
+    await preview.play({ ...track('soundtrack'), onDuration });
+
+    expect(onDuration.mock.calls).toEqual([[meta.durationMs]]);
+    expect(mixer.load).toHaveBeenCalledTimes(3);
+  });
+
   it('reports the tempo of a previewed tracker from its first state, and measures a console track', async () => {
     const { preview, mixer, main, onMeasured, emit } = setup();
     await preview.play(track('mod'));

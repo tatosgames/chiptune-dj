@@ -37,6 +37,7 @@ function setup() {
   const other = catalogTrack('other');
   const offline = new Map<string, MagicAudio>();
   const library = {
+    addFiles: vi.fn(async () => 1),
     setTracks: vi.fn(async () => []),
     catalogTracks: vi.fn(async () => [current, next, other]),
     localTracks: vi.fn(async (): Promise<LibraryTrack[]> => []),
@@ -57,6 +58,113 @@ function setup() {
 }
 
 describe('library controller', () => {
+  it('omits metadata-only releases from Tracks while preserving saved credits', async () => {
+    const { controller, library, current, next } = setup();
+    const linked = {
+      ...catalogTrack('catalog:chipdisk'), playable: false, unavailable: true, page: 'https://demozoo.org/music/182179/',
+    };
+    library.catalogTracks.mockResolvedValue([current, next, linked]);
+    library.collectionState.mockResolvedValue({ favorites: [linked], queue: [current.id, next.id] });
+    await controller.init();
+    controller.open({} as HTMLElement);
+    expect(view.render).toHaveBeenLastCalledWith(expect.objectContaining({
+      tracks: [current, next],
+      favorites: [linked],
+    }));
+  });
+
+  it('omits known short tracks from Tracks, Favorites, and the default queue', async () => {
+    const { controller, library, player, current, next, other } = setup();
+    const short = { ...current, durationMs: 19_999 };
+    const atLimit = { ...next, durationMs: 20_000 };
+    const favorites = [short, atLimit, other];
+    library.catalogTracks.mockResolvedValue(favorites);
+    library.collectionState.mockResolvedValue({ favorites, queue: [] });
+    await controller.init();
+    controller.open({} as HTMLElement);
+
+    expect(view.render).toHaveBeenLastCalledWith(expect.objectContaining({
+      tracks: [atLimit, other],
+      favorites: [atLimit, other],
+    }));
+    expect(player.setPlaylist.mock.lastCall?.[0].map(({ id }) => id)).toEqual([next.id, other.id]);
+    expect(library.saveCollection).toHaveBeenCalledWith({ favorites, queue: [next.id, other.id] });
+  });
+
+  it('remembers a decoded short track and prunes the queue after the deck callback', async () => {
+    const { controller, library, player, current, next, other } = setup();
+    library.collectionState.mockResolvedValue({ favorites: [next], queue: [current.id, next.id] });
+    await controller.init();
+    controller.open({} as HTMLElement);
+    const [, queued] = player.setPlaylist.mock.lastCall![0];
+
+    queued.onDuration?.(0);
+    queued.onDuration?.(20_000);
+    expect(player.setPlaylist).toHaveBeenCalledTimes(1);
+    queued.onDuration?.(12_300);
+    expect(player.setPlaylist).toHaveBeenCalledTimes(1);
+
+    await vi.waitFor(() => expect(library.saveCollection).toHaveBeenCalledWith({
+      favorites: [next], queue: [current.id], queuedOnline: undefined, shortTrackDurations: { [next.id]: 12_300 },
+    }));
+    expect(player.setPlaylist.mock.lastCall?.[0].map(({ id }) => id)).toEqual([current.id]);
+    expect(view.render).toHaveBeenLastCalledWith(expect.objectContaining({ tracks: [current, other], favorites: [] }));
+  });
+
+  it('excludes previously measured short tracks from saved queues and archive rows', async () => {
+    const { controller, library, player, current, next, other, actions } = setup();
+    const unknownOnlineTrack = onlineTrack('unknown');
+    const knownShortOnlineTrack = onlineTrack('short');
+    library.collectionState.mockResolvedValue({
+      favorites: [next], queue: [current.id, next.id, knownShortOnlineTrack.id],
+      queuedOnline: [knownShortOnlineTrack],
+      shortTrackDurations: { [next.id]: 1_000, [knownShortOnlineTrack.id]: 18_000 },
+    });
+    const search = vi.spyOn(LibraryArchive.prototype, 'search').mockResolvedValue({
+      path: '', page: 0, pages: 1, total: 2, directories: [], tracks: [knownShortOnlineTrack, unknownOnlineTrack], matches: 2,
+    });
+    try {
+      await controller.init();
+      controller.open({} as HTMLElement);
+      actions.onArchiveBrowse(0, 0, { query: 'music', format: '' });
+      await vi.waitFor(() => expect(view.render).toHaveBeenLastCalledWith(expect.objectContaining({
+        tracks: [current, other],
+        favorites: [],
+        archive: expect.objectContaining({ tracks: [unknownOnlineTrack] }),
+      })));
+      expect(player.setPlaylist.mock.lastCall?.[0].map(({ id }) => id)).toEqual([current.id]);
+    } finally {
+      search.mockRestore();
+    }
+  });
+
+  it('requeues a local replacement and ignores duration callbacks from the old bytes', async () => {
+    const { controller, library, player } = setup();
+    const local = { ...catalogTrack('local:same.mod:1'), source: 'local' as const, fileRevision: 'old' };
+    const replacement = { ...local, fileRevision: 'new' };
+    library.catalogTracks.mockResolvedValue([]);
+    library.localTracks.mockResolvedValue([local]);
+    library.collectionState.mockResolvedValue({ favorites: [local], queue: [local.id] });
+    await controller.init();
+    controller.open({} as HTMLElement);
+    const oldTrack = player.setPlaylist.mock.lastCall![0][0];
+    oldTrack.onDuration?.(1_000);
+    await vi.waitFor(() => expect(player.setPlaylist.mock.lastCall?.[0]).toEqual([]));
+
+    library.localTracks.mockResolvedValue([replacement]);
+    await controller.addFiles([new File([Uint8Array.of(2)], 'same.mod')]);
+    const newTrack = player.setPlaylist.mock.lastCall![0][0];
+    expect(newTrack.id).toBe(local.id);
+    oldTrack.onDuration?.(1_100);
+    await Promise.resolve();
+    expect(view.render).toHaveBeenLastCalledWith(expect.objectContaining({ tracks: [replacement], favorites: [replacement] }));
+
+    newTrack.onDuration?.(1_200);
+    await vi.waitFor(() => expect(library.saveCollection).toHaveBeenLastCalledWith(expect.objectContaining({
+      queue: [], shortTrackDurations: { [local.id]: 1_200 }, shortTrackRevisions: { [local.id]: 'new' },
+    })));
+  });
+
   it('uses only valid numeric BPM and key cache values for catalog tracks', async () => {
     const saved: Record<string, string> = {
       'chiptune-dj.bpms': JSON.stringify({ current: 40, next: 300, other: '120' }),

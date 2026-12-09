@@ -215,8 +215,10 @@ export class MagicDownloads {
         const [data, companions] = await Promise.all([this.online.download(track), this.online.companions(track)]);
         return { data, companions };
       } catch (error) {
+        const status = error instanceof AppError ? error.details.status : undefined;
         const retryAfter = error instanceof AppError ? error.details.retryAfterMs : undefined;
-        if (typeof retryAfter === 'number' && error instanceof AppError && error.details.status === 429) {
+        if (status === 413 || status === 422) throw error;
+        if (typeof retryAfter === 'number' && status === 429) {
           this.retryAt = Math.max(this.retryAt, Date.now() + retryAfter);
           this.changed();
         } else if (!retried && (error instanceof TypeError || (error instanceof AppError && error.code === 'NETWORK_FAILED'))) {

@@ -12,6 +12,7 @@ export interface CollectionTrack {
   artist?: string;
   discNumber?: number;
   trackNumber?: number;
+  durationMs?: number;
   bpm?: TempoRange;
   /** Musical key 0..23 (src/dj/key.ts), from the notes of tracker and MIDI files. */
   key?: number;
@@ -30,6 +31,10 @@ export interface CollectionState {
   /** Metadata for queue entries that can be fetched on demand. */
   queuedOnline?: CollectionTrack[];
   magicMix?: CollectionTrack[];
+  /** Durations confirmed by the decoder for tracks under the library minimum. */
+  shortTrackDurations?: Record<string, number>;
+  /** File revisions associated with measurements for replaceable local files. */
+  shortTrackRevisions?: Record<string, string>;
   /** Set when the user empties the queue, so an empty queue is not refilled with the whole collection on the next start. */
   queueCleared?: boolean;
 }
@@ -45,6 +50,10 @@ const FAVORITES_TEXT_HEADER = FAVORITES_TEXT_COLUMNS.join('\t');
 export const FAVORITES_MAX_BYTES = 1024 * 1024;
 const FAVORITES_MAX_TRACKS = 5000;
 const SOURCES = new Set(['catalog', 'set', 'local', 'online']);
+
+export function isShortTrack(durationMs?: number): boolean {
+  return typeof durationMs === 'number' && Number.isFinite(durationMs) && durationMs > 0 && durationMs < 20_000;
+}
 
 function normalize(text: string): string {
   return text.normalize('NFD').replace(/\p{Diacritic}/gu, '').toLowerCase();
@@ -90,8 +99,11 @@ export function updateQueue(queue: readonly string[], selection: readonly string
 
 export function favoriteRecord(track: CollectionTrack): CollectionTrack {
   const { id, name, ext, source, playable, platform, game, artist, bpm, estimated, page, description } = track;
-  const { discNumber, trackNumber, key } = track;
-  return { id, name, ext, source, playable, platform, game, artist, bpm, estimated, page, description, discNumber, trackNumber, key };
+  const { discNumber, trackNumber, key, durationMs } = track;
+  return {
+    id, name, ext, source, playable, platform, game, artist, bpm, estimated, page, description, discNumber, trackNumber, key,
+    ...(durationMs === undefined ? {} : { durationMs }),
+  };
 }
 
 export function exportFavorites(tracks: CollectionTrack[]): string {

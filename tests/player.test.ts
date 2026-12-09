@@ -129,6 +129,26 @@ describe('Player with Auto DJ', () => {
   beforeEach(() => vi.useFakeTimers());
   afterEach(() => vi.useRealTimers());
 
+  it('reports the duration of single-song files from the decoder without another load', async () => {
+    const mixer = new FakeMixer();
+    const player = new Player(mixer);
+    const onDuration = vi.fn();
+    mixer.metaByLoad = [
+      { ...META, durationMs: 19_500 },
+      { ...META, durationMs: 25_250, subsongs: 1 },
+      { ...META, durationMs: 9_000, subsongs: 3 },
+    ];
+    player.setPlaylist(tracks.map((track) => ({ ...track, onDuration })));
+
+    await player.playIndex(0);
+    await player.playIndex(1);
+    await player.playIndex(2);
+
+    expect(onDuration.mock.calls).toEqual([[19_500], [25_250]]);
+    expect(mixer.loads).toHaveLength(3);
+    expect(player.playing).toBe(true);
+  });
+
   it('does not skip a queued download that is still loading at a repeated loop boundary', async () => {
     const mixer = new FakeMixer();
     const player = new Player(mixer);
@@ -661,7 +681,7 @@ describe('Player with Auto DJ', () => {
     expect(m.gains).toEqual([1, 0]);
   });
 
-  it('pins the active track when replacing upcoming songs and preloads the new successor', async () => {
+  it('pins the active track only until playback switches to its replacement', async () => {
     const m = new FakeMixer();
     const p = new Player(m);
     p.setPlaylist(tracks);
@@ -675,6 +695,9 @@ describe('Player with Auto DJ', () => {
     await flush();
     expect(replacement.getData).toHaveBeenCalledOnce();
     expect(p.nextReady).toBe(true);
+    await p.playIndex(1);
+    expect(p.track?.id).toBe('c');
+    expect(p.playlist.map((track) => track.id)).toEqual(['c']);
   });
 
   it('seeks to a row using the target order length', async () => {
@@ -703,6 +726,12 @@ describe('Player with Auto DJ', () => {
     vi.advanceTimersByTime(16_000);
     expect(p.track?.id).toBe('b');
     expect(p.playlist.map((track) => track.id)).toEqual(['b', 'c']);
+    await flush();
+    p.startMix();
+    m.emit({ type: 'started', deck: 0, contextTime: m.ctx.currentTime });
+    vi.advanceTimersByTime(16_000);
+    expect(p.track?.id).toBe('c');
+    expect(p.playlist.map((track) => track.id)).toEqual(['c']);
   });
 
   it('freezes crossfade completion and tempo return while the audio clock is suspended', async () => {

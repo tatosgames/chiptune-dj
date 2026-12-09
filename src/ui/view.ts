@@ -102,7 +102,7 @@ export class View {
   private list = el('ul', 'list');
   private error = el('div', 'error');
   private lastError = '';
-  private strips: { root: HTMLElement; vu: HTMLElement; note: HTMLElement; solo: HTMLButtonElement; tags: HTMLElement; hit: HTMLButtonElement; shown: string }[] = [];
+  private strips: { root: HTMLElement; vu: HTMLElement; level: number; note: HTMLElement; solo: HTMLButtonElement; tags: HTMLElement; hit: HTMLButtonElement; shown: string }[] = [];
   private tracks: Track[] = [];
   private renderedListKey = '';
 
@@ -332,7 +332,7 @@ export class View {
       solo.onclick = () => this.player.toggleSolo(ch);
       root.append(vu, hit, solo);
       this.channels.append(root);
-      this.strips.push({ root, vu, note, solo, tags, hit: hit as HTMLButtonElement, shown: '' });
+      this.strips.push({ root, vu, level: 0, note, solo, tags, hit: hit as HTMLButtonElement, shown: '' });
     }
   }
 
@@ -414,8 +414,11 @@ export class View {
       strip.root.classList.toggle('muted', effectiveMuted);
       strip.root.classList.toggle('soloed', v.solo === ch);
       strip.solo.setAttribute('aria-pressed', String(v.solo === ch));
-      const level = c && v.playing ? c.volume / 64 : 0;
-      strip.vu.style.height = `calc(${Math.min(1, level) * 100}% - ${Math.min(1, level) * 36}px)`;
+      const level = c && v.playing ? Math.max(0, Math.min(1, c.volume / 64)) : 0;
+      if (level !== strip.level) {
+        strip.level = level;
+        strip.vu.style.transform = `scaleY(${level})`;
+      }
       strip.note.textContent = !c || c.volume <= 0 ? '···' : c.note >= 0 ? noteName(c.note) : '♪';
       this.showTags(strip, ch, roles?.[ch] ?? null, waves?.[ch] ?? null);
     }

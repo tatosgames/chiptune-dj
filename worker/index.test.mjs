@@ -11,7 +11,7 @@ const midi = Uint8Array.from([77, 84, 104, 100, 0, 0, 0, 6, 0, 0, 0, 1, 0, 96]);
 const allow = { limit: async () => ({ success: true }) };
 const sample = { song_id: 'zGhsTVqj', file: 'Game MIDI/Sonic/Sonicboom.mid', href: SOURCE };
 
-function harness(audio = () => new Response(midi), items = [sample]) {
+function harness(audio = () => new Response(midi), items = [sample], browsePadding = 0) {
   const calls = [];
   let time = NOW;
   const env = {
@@ -25,9 +25,10 @@ function harness(audio = () => new Response(midi), items = [sample]) {
     calls.push({ url, options });
     if (url.hostname === 'chiptune.app') {
       if (url.pathname === '/api/browse') {
-        return Response.json(items.map((item) => ({
-          type: 'file', path: item.file, songId: item.song_id, href: item.href,
-        })));
+        const rows = items.map((item) => ({
+          type: 'file', path: item.file, songId: item.song_id, href: item.href, size: item.size,
+        }));
+        return browsePadding ? new Response(JSON.stringify(rows) + ' '.repeat(browsePadding)) : Response.json(rows);
       }
       return Response.json({ items, total: items.length });
     }
@@ -136,6 +137,52 @@ test('refreshes a ticket using the exact catalog path and ID even when a title s
   assert.equal(worker.calls[0].url.searchParams.get('path'), 'Game MIDI/Sonic');
   assert.equal((await worker.get(path.replace(sample.song_id, 'wrong-id'))).status, 404);
   assert.equal((await worker.get('/track?id=unknown&path=../private.mid')).status, 400);
+});
+
+test('refreshes an audio ticket from a large catalog directory', async () => {
+  const worker = harness(undefined, [sample], 1_129_845);
+  const path = `/track?id=${sample.song_id}&path=${encodeURIComponent(sample.file)}`;
+  const response = await worker.get(path);
+  assert.equal(response.status, 200);
+  const { id, file, ticket } = await response.json();
+  assert.equal(id, sample.song_id);
+  assert.equal(file, sample.file);
+  const audio = await worker.get(`/audio?ticket=${encodeURIComponent(ticket)}`);
+  assert.equal(audio.status, 200);
+  assert.deepEqual(new Uint8Array(await audio.arrayBuffer()), midi);
+});
+
+test('keeps catalog directory responses bounded when no length is declared', async () => {
+  const worker = harness(undefined, [sample], 4 * 1024 * 1024);
+  const path = `/track?id=${sample.song_id}&path=${encodeURIComponent(sample.file)}`;
+  const response = await worker.get(path);
+  assert.equal(response.status, 413);
+});
+
+test('excludes audio with a known unusable size from search and exact lookup', async () => {
+  const maxBytes = 8 * 1024 * 1024;
+  const sized = (id, size) => ({
+    song_id: id, file: `Game MIDI/Sonic/${id}.mid`, href: `https://gifx.co/music/Game%20MIDI/Sonic/${id}.mid`, size,
+  });
+  const songs = [sized('oversized', maxBytes + 1), sized('empty', 0), sized('limit', maxBytes), sized('unknown', '0')];
+  const worker = harness(undefined, songs);
+  const response = await worker.get('/search?q=Sonic');
+  const { items } = await response.json();
+  assert.deepEqual(items.map(({ id }) => id), ['limit', 'unknown']);
+  assert.ok(items.every(({ ticket }) => ticket));
+
+  const lookup = (song) => worker.get(`/track?${new URLSearchParams({ id: song.song_id, path: song.file, size: '1' })}`);
+  const oversized = await lookup(songs[0]);
+  assert.equal(oversized.status, 413);
+  assert.match((await oversized.json()).error, /audio.*size limit/i);
+  const empty = await lookup(songs[1]);
+  assert.equal(empty.status, 422);
+  assert.match((await empty.json()).error, /no audio/i);
+  for (const song of songs.slice(2)) {
+    const available = await lookup(song);
+    assert.equal(available.status, 200);
+    assert.ok((await available.json()).ticket);
+  }
 });
 
 test('enforces CORS, routes, methods, rates and query size', async () => {

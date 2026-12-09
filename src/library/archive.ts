@@ -1,6 +1,6 @@
 import { AppError } from '../errors';
-import { chiptunePage, type CollectionTrack } from './collection';
-import { archiveBucket, archiveFileName, archivePlayableSource, archiveSourceUrl, archiveTitlePrefix, archiveTrackTitle, archiveWords } from './archive-index.mjs';
+import { chiptunePage, isShortTrack, type CollectionTrack } from './collection';
+import { archiveAudioSizeAllowed, archiveBucket, archiveFileName, archivePlayableSource, archiveSourceUrl, archiveTitlePrefix, archiveTrackTitle, archiveWords } from './archive-index.mjs';
 import { archiveGameKey, archivePlatform } from './archive-platforms';
 
 interface ArchiveManifest {
@@ -31,6 +31,8 @@ interface ArchiveFile {
   path: string;
   name?: string;
   ext?: string;
+  size?: number | null;
+  duration_ms?: number;
   numbered?: boolean;
   sourceUrl: string | null | 1;
 }
@@ -57,6 +59,10 @@ const MAGIC_MIX_SAMPLE_CHUNKS = 16;
 const PLATFORM_SOURCES = new Set(['VGM Rips', 'vgmusic.com MIDI']);
 type ArchiveEntry = ArchiveDirectory | ArchiveFile;
 
+function archiveFileAllowed(file: ArchiveFile): boolean {
+  return archiveAudioSizeAllowed(file.size) && !isShortTrack(file.duration_ms);
+}
+
 interface ArchiveMatches {
   positions: number[];
   alternatives: Map<number, number[]>;
@@ -69,6 +75,7 @@ export class LibraryArchive {
   private lastSearch?: { key: string; matches: ArchiveMatches };
   private titleRanks?: Uint32Array;
   private titlePrefixes?: string;
+  private aliasGroups?: Map<number, number>;
   private readonly mergedFolders = new Map<number, { name: string; sources: ArchiveDirectory[] }>();
   private readonly mergedIds = new Map<string, number>();
 
@@ -94,7 +101,7 @@ export class LibraryArchive {
       signal.throwIfAborted();
       for (const { id, entries } of batch) {
         for (const [offset, entry] of entries.entries()) {
-          if (entry.type !== 'file' || sampled.has(entry.id)) continue;
+          if (entry.type !== 'file' || sampled.has(entry.id) || !archiveFileAllowed(entry)) continue;
           const track = toTrack(entry, true, bitIsSet(prefixes, id * chunkSize + offset));
           if (track.playable) sampled.set(entry.id, track);
         }
@@ -169,7 +176,7 @@ export class LibraryArchive {
     const tracks: CollectionTrack[] = [];
     for (const entry of entries) {
       if (entry.type === 'directory') directories.push(entry);
-      else tracks.push(toTrack(entry, online));
+      else if (archiveFileAllowed(entry)) tracks.push(toTrack(entry, online));
     }
     return {
       path, page, pages, total: manifest.counts.tracks, directories, tracks,
@@ -228,7 +235,7 @@ export class LibraryArchive {
         const sources = directories.get(key) ?? [];
         sources.push(entry);
         directories.set(key, sources);
-      } else {
+      } else if (archiveFileAllowed(entry)) {
         const group = tracks.get(entry.id);
         if (!group) tracks.set(entry.id, { first: entry, alternatives: [] });
         else if (!toTrack(group.first, online).playable && toTrack(entry, online).playable) {
@@ -262,26 +269,41 @@ export class LibraryArchive {
     const pages = Math.max(1, Math.ceil(positions.length / PAGE_SIZE));
     const current = Math.max(0, Math.min(page, pages - 1));
     const selected = positions.slice(current * PAGE_SIZE, (current + 1) * PAGE_SIZE);
-    const chunks = new Map<number, (ArchiveFile | ArchiveDirectory)[]>();
+    const chunks = new Map<number, ArchiveEntry[]>();
     const chunkIds = [...new Set(selected.flatMap((position) =>
       [position, ...(alternatives.get(position) ?? [])].map((entry) => Math.floor(entry / chunkSize))))];
-    for (let offset = 0; offset < chunkIds.length; offset += 6) {
-      signal.throwIfAborted();
-      await Promise.all(chunkIds.slice(offset, offset + 6).map(async (id) => {
+    let nextChunk = 0;
+    const readers = Array.from({ length: Math.min(6, chunkIds.length) }, async () => {
+      while (nextChunk < chunkIds.length) {
+        signal.throwIfAborted();
+        const id = chunkIds[nextChunk++];
         chunks.set(id, await this.read(`${snapshot}/entries-${id}.json`, signal));
-      }));
-    }
-    const prefixes = search.titleOrder && selected.length ? await this.readTitlePrefixes(snapshot, signal) : '';
+      }
+    });
+    const [prefixes] = await Promise.all([
+      search.titleOrder && selected.length ? this.readTitlePrefixes(snapshot, signal) : '',
+      ...readers,
+    ]).catch((error: unknown) => {
+      nextChunk = chunkIds.length;
+      throw error;
+    });
     const trackAt = (position: number) => {
       const entry = chunks.get(Math.floor(position / chunkSize))?.[position % chunkSize];
       if (entry?.type !== 'file') throw new AppError('CORRUPT_FILE', 'This catalog page is incomplete');
-      return toTrack(entry, online, bitIsSet(prefixes, position));
+      return archiveFileAllowed(entry) ? toTrack(entry, online, bitIsSet(prefixes, position)) : undefined;
     };
-    const tracks = selected.map(trackAt);
-    const aliases = Object.fromEntries(selected.flatMap((position, index) => {
-      const extra = alternatives.get(position);
-      return extra ? [[tracks[index].id, extra.map(trackAt)]] : [];
-    }));
+    const tracks: CollectionTrack[] = [];
+    const aliases: Record<string, CollectionTrack[]> = {};
+    for (const position of selected) {
+      const versions = [position, ...(alternatives.get(position) ?? [])].flatMap((entry) => {
+        const track = trackAt(entry);
+        return track ? [track] : [];
+      });
+      const [primary, ...extra] = versions;
+      if (!primary) continue;
+      tracks.push(primary);
+      if (extra.length) aliases[primary.id] = extra;
+    }
     return {
       path: '', page: current, pages, total: counts.tracks, directories: [], tracks, aliases,
       matches: positions.length, formats: search.formats,
@@ -301,48 +323,43 @@ export class LibraryArchive {
     if (filters.format) keys.push(`f:${filters.format.toLowerCase()}`);
     const bucketIds = [...new Set(keys.map(archiveBucket))];
     const existing = new Set(search.buckets);
-    let positions: number[] = [];
-    if (keys.length && !emptyQuery && bucketIds.every((id) => existing.has(id))) {
-      const postings = await Promise.all(bucketIds.map(async (id) => [
-        id, await this.read<Record<string, number[] | string>>(`${snapshot}/search-${id}.json`, signal),
-      ] as const));
-      const buckets = new Map(postings);
-      const postingsFor = (key: string) => buckets.get(archiveBucket(key))?.[key];
-      const listFor = (key: string) => {
-        const values = postingsFor(key);
-        return typeof values === 'string' ? readPostings(values) : values ?? [];
-      };
-      const [shortest, ...others] = keys.map((key) => prefix && key === `t:${prefix}`
-          ? mergePositions(listFor(key), listFor(`x:${prefix}`)) : listFor(key))
-        .sort((a, b) => a.length - b.length);
-      positions = !others.length ? shortest : shortest.filter((position) =>
-        others.every((list) => containsPosition(list, position)));
-      if (search.titleOrder && positions.length > 1) {
-        const order = await this.readTitleRanks(snapshot, signal);
-        positions = positions.slice().sort((a, b) => order[a] - order[b]);
-      }
-      if (search.ranked && terms.length && positions.length > 1) {
-        const titles = terms.map((term) => {
-          const exact = listFor(`n:${term}`);
-          return term === prefix ? mergePositions(exact, listFor(`y:${term}`)) : exact;
-        });
-        const ranks: number[][] = Array.from({ length: terms.length + 1 }, () => []);
-        for (const position of positions) {
-          const rank = titles.reduce((count, title) => count + Number(containsPosition(title, position)), 0);
-          ranks[rank].push(position);
-        }
-        positions = ranks.reverse().flat();
-      }
-    }
-
     const alternatives = new Map<number, number[]>();
-    if (!search.aliases || positions.length < 2) return { positions, alternatives };
-    const pairs = await this.read<number[]>(`${snapshot}/aliases-0.json`, signal);
-    const groupByPosition = new Map<number, number>();
-    for (let i = 0; i < pairs.length; i += 2) {
-      groupByPosition.set(pairs[i], pairs[i + 1]);
-      groupByPosition.set(pairs[i + 1], pairs[i + 1]);
+    if (!keys.length || emptyQuery || !bucketIds.every((id) => existing.has(id))) return { positions: [], alternatives };
+    const postings = await Promise.all(bucketIds.map(async (id) => [
+      id, await this.read<Record<string, number[] | string>>(`${snapshot}/search-${id}.json`, signal),
+    ] as const));
+    const buckets = new Map(postings);
+    const listFor = (key: string) => {
+      const values = buckets.get(archiveBucket(key))?.[key];
+      return typeof values === 'string' ? readPostings(values) : values ?? [];
+    };
+    const [shortest, ...others] = keys.map((key) => prefix && key === `t:${prefix}`
+        ? mergePositions(listFor(key), listFor(`x:${prefix}`)) : listFor(key))
+      .sort((a, b) => a.length - b.length);
+    let positions = !others.length ? shortest : shortest.filter((position) =>
+      others.every((list) => containsPosition(list, position)));
+    if (positions.length < 2) return { positions, alternatives };
+    const [order, groupByPosition] = await Promise.all([
+      search.titleOrder ? this.readTitleRanks(snapshot, signal) : undefined,
+      search.aliases ? this.readAliasGroups(snapshot, signal) : undefined,
+    ]);
+    signal.throwIfAborted();
+
+    if (order) positions = positions.slice().sort((a, b) => order[a] - order[b]);
+    if (search.ranked && terms.length) {
+      const titles = terms.map((term) => {
+        const exact = listFor(`n:${term}`);
+        return term === prefix ? mergePositions(exact, listFor(`y:${term}`)) : exact;
+      });
+      const ranks: number[][] = Array.from({ length: terms.length + 1 }, () => []);
+      for (const position of positions) {
+        const rank = titles.reduce((count, title) => count + Number(containsPosition(title, position)), 0);
+        ranks[rank].push(position);
+      }
+      positions = ranks.reverse().flat();
     }
+    if (!groupByPosition) return { positions, alternatives };
+
     const displayed = new Map<number, number>();
     const grouped = positions.filter((position) => {
       const group = groupByPosition.get(position);
@@ -362,14 +379,39 @@ export class LibraryArchive {
 
   private async readTitleRanks(snapshot: string, signal: AbortSignal): Promise<Uint32Array> {
     if (this.titleRanks) return this.titleRanks;
-    const bytes = atob(await this.read<string>(`${snapshot}/title-order-v1.json`, signal));
+    const path = `${snapshot}/title-order-v1.json`;
+    const encoded = await this.read<string>(path, signal);
+    signal.throwIfAborted();
+    const byteArray = Uint8Array as Uint8ArrayConstructor & { fromBase64?(input: string): Uint8Array };
+    const bytes = byteArray.fromBase64?.(encoded) ?? atob(encoded);
     if (bytes.length % 4) throw new AppError('CORRUPT_FILE', 'Invalid catalog title order');
     const ranks = new Uint32Array(bytes.length / 4);
-    for (let i = 0, offset = 0; i < ranks.length; i++, offset += 4) {
-      ranks[i] = bytes.charCodeAt(offset) | (bytes.charCodeAt(offset + 1) << 8) |
-        (bytes.charCodeAt(offset + 2) << 16) | (bytes.charCodeAt(offset + 3) << 24);
+    if (typeof bytes === 'string') {
+      for (let i = 0; i < ranks.length; i++) {
+        const offset = i * 4;
+        ranks[i] = bytes.charCodeAt(offset) | (bytes.charCodeAt(offset + 1) << 8) |
+          (bytes.charCodeAt(offset + 2) << 16) | (bytes.charCodeAt(offset + 3) << 24);
+      }
+    } else {
+      const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+      for (let i = 0; i < ranks.length; i++) ranks[i] = view.getUint32(i * 4, true);
     }
+    this.cache.delete(path);
     return this.titleRanks = ranks;
+  }
+
+  private async readAliasGroups(snapshot: string, signal: AbortSignal): Promise<Map<number, number>> {
+    if (this.aliasGroups) return this.aliasGroups;
+    const path = `${snapshot}/aliases-0.json`;
+    const pairs = await this.read<number[]>(path, signal);
+    signal.throwIfAborted();
+    const groups = new Map<number, number>();
+    for (let i = 0; i < pairs.length; i += 2) {
+      groups.set(pairs[i], pairs[i + 1]);
+      groups.set(pairs[i + 1], pairs[i + 1]);
+    }
+    this.cache.delete(path);
+    return this.aliasGroups = groups;
   }
 
   private async readTitlePrefixes(snapshot: string, signal: AbortSignal): Promise<string> {
@@ -409,6 +451,7 @@ function toTrack(entry: ArchiveFile, online: boolean, numbered = entry.numbered 
   const prefix = archiveTitlePrefix(rawName);
   return {
     id: `chiptune:${entry.id}`, name, game, ext, description: entry.path,
+    ...(entry.duration_ms !== undefined ? { durationMs: entry.duration_ms } : {}),
     ...(prefix?.kind === 'disc' ? { discNumber: prefix.disc, trackNumber: prefix.number } : {}),
     source: 'online', page: chiptunePage(entry.id),
     playable: online && !!archivePlayableSource(sourceUrl, ext),

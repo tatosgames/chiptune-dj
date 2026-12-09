@@ -24,6 +24,16 @@ function deferred<T>() {
 }
 
 describe('Magic Mix audio downloads', () => {
+  it.each([413, 422])('does not retry a definitive size error (HTTP %s)', async (status) => {
+    const source = {
+      download: vi.fn(async () => { throw new AppError('NETWORK_FAILED', 'Unusable audio size', { details: { status } }); }),
+      companions: vi.fn(async () => ({})),
+    };
+    const downloads = new MagicDownloads(storage(), source, () => undefined, () => {});
+    await expect(downloads.prepare(track('bad'))).rejects.toMatchObject({ details: { status } });
+    expect(source.download).toHaveBeenCalledOnce();
+  });
+
   it('reads an offline track while both network slots wait on Retry-After', async () => {
     vi.useFakeTimers();
     try {

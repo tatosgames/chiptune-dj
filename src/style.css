@@ -202,10 +202,11 @@ button:disabled { opacity: 0.35; cursor: default; transform: none; }
 .strip .note { font-size: 15px; font-weight: 700; font-variant-numeric: tabular-nums; }
 .strip .vu {
   position: absolute;
-  left: 0; right: 0; bottom: 36px;
-  height: 0;
+  inset: 0 0 36px;
   background: linear-gradient(to top, var(--accent), rgba(124, 242, 196, 0.25));
-  transition: height 90ms linear;
+  transform: scaleY(0);
+  transform-origin: bottom;
+  transition: transform 90ms linear;
 }
 .strip .solo {
   position: absolute;

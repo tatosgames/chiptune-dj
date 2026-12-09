@@ -20,7 +20,7 @@ The published catalog derives track names and formats from their paths. It store
 
 ## Musicdisks
 
-The `musicdisks` list describes each release. Track records reference it by ID and one-based soundtrack position. Entries with `status: "linked"` include the original module URLs, source page and credits. The Library lists these entries and opens the source page to obtain the module. [Chipdisk 4 - The Essentials](https://demozoo.org/productions/182071/)
+The `musicdisks` list describes each release. Track records reference it by ID and one-based soundtrack position. Entries with `status: "linked"` preserve the original module URLs, source page and credits in the catalog. **Tracks** shows entries with playable audio. Saved favorites keep their source links. [Chipdisk 4 - The Essentials](https://demozoo.org/productions/182071/)
 
 ## Remix filenames
 

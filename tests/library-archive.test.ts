@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { LibraryArchive } from '../src/library/archive';
-import { archiveBucket } from '../src/library/archive-index.mjs';
+import { archiveBucket, MAX_ONLINE_AUDIO_BYTES } from '../src/library/archive-index.mjs';
 
 const manifest = { schemaVersion: 1, snapshot: 'fixture', counts: { tracks: 60, uniqueSongIds: 59 }, chunkSize: 256 };
 const track = {
@@ -23,6 +23,51 @@ function setup(assets: Record<string, unknown>) {
 afterEach(() => vi.unstubAllGlobals());
 
 describe('published library archive', () => {
+  it('keeps tracks of unknown length and excludes tracks strictly below 20 seconds', async () => {
+    const bucket = archiveBucket('t:demo');
+    const entries = [
+      { ...track, id: 'short', duration_ms: 19_999 },
+      { ...track, id: 'at-limit', duration_ms: 20_000 },
+      { ...track, id: 'unknown' },
+    ];
+    const { archive, signal } = setup({
+      'manifest.json': { ...manifest, chunks: { entries: 1, folders: 1 }, search: { buckets: [bucket], formats: ['xm'] } },
+      'folders-0.json': [{ path: '', start: 0, count: entries.length }],
+      'entries-0.json': entries,
+      [`search-${bucket}.json`]: { 't:demo': [0, 1, 2] },
+    });
+    const visible = [{ id: 'chiptune:at-limit', durationMs: 20_000 }, { id: 'chiptune:unknown' }];
+    await expect(archive.browse(0, 0, true, signal)).resolves.toMatchObject({ tracks: visible });
+    await expect(archive.search({ query: 'demo', format: '' }, 0, true, signal)).resolves.toMatchObject({ tracks: visible });
+    await expect(archive.sampleMagicMix(signal)).resolves.toMatchObject(visible);
+  });
+
+  it('omits empty and oversized files but uses an eligible alternate path for the same song', async () => {
+    const bucket = archiveBucket('t:demo');
+    const alternate = 'Tracker/Demo/Small.xm';
+    const entries = [
+      { ...track, size: MAX_ONLINE_AUDIO_BYTES + 1 },
+      { ...track, id: 'empty', size: 0 },
+      { ...track, path: alternate, sourceUrl: 1, size: MAX_ONLINE_AUDIO_BYTES },
+      { ...track, id: 'legacy', size: null },
+    ];
+    const { archive, signal } = setup({
+      'manifest.json': { ...manifest, chunks: { entries: 1, folders: 1 },
+        search: { formats: ['xm'], buckets: [bucket], aliases: true } },
+      'folders-0.json': [{ path: '', start: 0, count: entries.length }],
+      'entries-0.json': entries,
+      'aliases-0.json': [2, 0],
+      [`search-${bucket}.json`]: { 't:demo': [0, 1, 2, 3] },
+    });
+    const visible = [
+      { id: 'chiptune:song', description: alternate, playable: true },
+      { id: 'chiptune:legacy', playable: true },
+    ];
+    await expect(archive.browse(0, 0, true, signal)).resolves.toMatchObject({ tracks: visible });
+    await expect(archive.search({ query: 'demo', format: '' }, 0, true, signal)).resolves.toMatchObject({ tracks: visible, aliases: {} });
+    await expect(archive.sampleMagicMix(signal)).resolves.toMatchObject(visible);
+  });
+
   it('samples distinct playable songs across bounded entry chunks using the original paths', async () => {
     const random = vi.spyOn(Math, 'random').mockReturnValue(0.999);
     try {
@@ -212,6 +257,39 @@ describe('published library archive', () => {
     });
     expect(paths().filter((path) => path.startsWith('entries-'))).toEqual(['entries-0.json']);
     await expect(archive.search({ ...filters, query: 'green hil ' }, 0, true, signal)).resolves.toMatchObject({ matches: 0 });
+  });
+
+  it('loads search indexes in parallel and reuses their decoded ordering and aliases', async () => {
+    const bucket = archiveBucket('t:demo');
+    const order = Buffer.alloc(12);
+    [2, 1, 0].forEach((rank, index) => order.writeUInt32LE(rank, index * 4));
+    const { archive, paths, fetcher, signal } = setup({
+      'manifest.json': { ...manifest, search: { formats: ['xm'], buckets: [bucket], aliases: true, titleOrder: true } },
+      [`search-${bucket}.json`]: { 't:demo': [0, 1, 2] },
+      'title-order-v1.json': order.toString('base64'),
+      'title-prefixes-v1.json': '',
+      'aliases-0.json': [2, 0],
+      'entries-0.json': [{ ...track, path: 'Tracker/Demo/Alternate.xm' }, { ...track, id: 'other' }, track],
+    });
+    const fetch = fetcher.getMockImplementation()!;
+    let release!: () => void;
+    const delayed = new Promise<void>((resolve) => { release = resolve; });
+    fetcher.mockImplementation(async (url) => {
+      if (url.endsWith('title-order-v1.json')) await delayed;
+      return fetch(url);
+    });
+    const result = archive.search({ query: 'demo', format: '' }, 0, true, signal);
+    try {
+      await vi.waitFor(() => expect(paths()).toContain('aliases-0.json'));
+    } finally {
+      release();
+    }
+    const first = await result;
+    expect(first.tracks.map(({ id }) => id)).toEqual(['chiptune:song', 'chiptune:other']);
+    expect(first.aliases?.['chiptune:song']?.map(({ description }) => description)).toEqual(['Tracker/Demo/Alternate.xm']);
+    await expect(archive.search({ query: 'Demo', format: '' }, 0, true, signal)).resolves.toEqual(first);
+    expect(paths().filter((file) => file === 'aliases-0.json' || file === 'title-order-v1.json'))
+      .toEqual(['title-order-v1.json', 'aliases-0.json']);
   });
 
   it('intersects exact-word and format postings without dropping matches missing from the legacy playable index', async () => {

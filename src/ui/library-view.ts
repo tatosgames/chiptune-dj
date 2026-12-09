@@ -524,6 +524,7 @@ export class LibraryView {
     if (this.mode === 'archive') {
       if (this.state.archiveError) return this.state.archiveError;
       if (this.state.archiveLoading || !this.state.archive) return this.browse.filtered ? 'Searching…' : 'Loading catalog…';
+      if (this.browse.filtered && this.state.archive.matches) return 'No playable matches on this page.';
       return this.browse.filtered ? 'No matching tracks.' : 'This folder is empty.';
     }
     if (this.mode === 'online') {

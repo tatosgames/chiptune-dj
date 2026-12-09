@@ -102,6 +102,13 @@ export function archiveBucket(key) {
   return (hash >>> 0) % 4095;
 }
 
+export const MAX_ONLINE_AUDIO_BYTES = 8 * 1024 * 1024;
+
+/** Some older listings lack a size. The Worker still validates the downloaded response. */
+export function archiveAudioSizeAllowed(size) {
+  return typeof size !== 'number' || (size > 0 && size <= MAX_ONLINE_AUDIO_BYTES);
+}
+
 export function archivePlayableSource(href, ext) {
   return archiveSource(href, ext, ONLINE_AUDIO_EXTENSIONS) ?? modArchiveSource(href, ext);
 }
