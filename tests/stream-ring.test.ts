@@ -13,6 +13,7 @@ import type { EngineImage } from '../src/audio/engine-image';
 import { StreamEngine } from '../src/audio/stream-engine';
 import { StreamProducer, type PortLike } from '../src/audio/stream-producer';
 import { BLOCK, createRing, filled, ringViews } from '../src/audio/stream-ring';
+import { detectFormat, rendersAhead } from '../src/formats/registry';
 
 const RATE = 48000;
 const publicDir = new URL('../public/', import.meta.url);
@@ -31,7 +32,19 @@ const vgm = {
   data: new Uint8Array(gunzipSync(song('vgz/GEN - Sonic 1 - 02 Green Hill Zone - ~150 BPM.vgz'))),
   companions: undefined,
 };
-type Track = typeof usf | typeof vgm;
+const gsf = {
+  module: new WebAssembly.Module(read('console/gsf.wasm')),
+  format: 'MINIGSF',
+  data: song('minigsf/GBA - MK Super Circuit - 02 Title - BPM ND.minigsf'),
+  companions: { 'AGB-AMKE-USA.gsflib': song('minigsf/AGB-AMKE-USA.gsflib').slice().buffer },
+};
+const vrc7 = {
+  module: new WebAssembly.Module(read('console/gme.wasm')),
+  format: 'NSFE',
+  data: song('nsfe/NES - The Coffee Zone - BPM ND.nsfe'),
+  companions: undefined,
+};
+interface Track { module: WebAssembly.Module; format: string; data: Uint8Array; companions?: Record<string, ArrayBuffer> }
 
 function open(track: Track, seekMs?: number): Promise<Opened> {
   return openTrack({
@@ -44,10 +57,11 @@ function open(track: Track, seekMs?: number): Promise<Opened> {
 const cloneImage = (image: EngineImage): EngineImage => ({ memory: image.memory.slice(0), state: structuredClone(image.state) });
 
 /** The reference: the same image played on one decoder instance, as the audio thread did before. */
-function direct(track: Track, image: EngineImage, frames: number): Float32Array {
+function direct(track: Track, image: EngineImage, frames: number, setup?: (engine: ConsoleEngine) => void): Float32Array {
   const engine = new ConsoleEngine(track.module, track.format);
   engine.adopt(cloneImage(image));
   engine.stepAdoption(Infinity);
+  setup?.(engine);
   const out = new Float32Array(frames * 2);
   for (let done = 0; done < frames; done += BLOCK) {
     const { left, right } = engine.render(BLOCK);
@@ -64,19 +78,38 @@ const tick = () => new Promise((resolve) => setTimeout(resolve, 1));
 function streamed(track: Track) {
   const ring = createRing(RATE);
   const channel = new MessageChannel();
-  const producer = new StreamProducer(ring, channel.port2 as unknown as PortLike);
+  const producer = new StreamProducer(ring, channel.port2 as unknown as PortLike, RATE);
   const engine = new StreamEngine(ring, channel.port1 as unknown as MessagePort, RATE);
   const { control } = ringViews(ring);
+  let loads = 0;
+  const settle = async () => {
+    for (let i = 0; !engine.stepAdoption(); i++) {
+      if (i > 20000) throw new Error('The producer never filled the ring');
+      await tick();
+    }
+  };
   return {
     engine,
     ring,
-    async load(opened: Opened, keep = false) {
-      if (!keep) engine.prepare(track.module, track.format, opened.meta);
-      engine.adopt(cloneImage(opened.image), keep);
-      for (let i = 0; !engine.stepAdoption(); i++) {
-        if (i > 20000) throw new Error('The producer never filled the ring');
-        await tick();
-      }
+    settle,
+    /** A load as the mixer makes it: the worker opens the track, the deck starts it. */
+    async load() {
+      const id = ++loads;
+      const meta = producer.open(id, {
+        module: track.module, format: track.format, data: track.data.slice().buffer, rate: RATE,
+        companions: track.companions && Object.fromEntries(Object.entries(track.companions).map(([k, v]) => [k, v.slice(0)])),
+      });
+      // The worklet lets the deck's previous track go before it starts the new one, which the worker opened already.
+      engine.dispose();
+      engine.prepare(track.module, track.format, meta);
+      engine.begin(id);
+      await settle();
+      return meta;
+    },
+    /** A jump worked out in another worker (Mixer.seekInWorker). */
+    async adopt(opened: Opened) {
+      engine.adopt(cloneImage(opened.image), true);
+      await settle();
     },
     /** Reads `frames` in calls of changing sizes, waiting for the producer instead of starving. */
     async play(frames: number, sizes = [128, 37, 91, 128, 5, 64]): Promise<Float32Array> {
@@ -107,13 +140,15 @@ function streamed(track: Track) {
 }
 
 describe('decoders rendered ahead in a worker', () => {
-  for (const track of [usf, vgm]) {
+  for (const track of [usf, vgm, gsf, vrc7] as Track[]) {
     it(`${track.format}: the ring plays the decoder's own samples, through a load and a jump`, async () => {
       const frames = RATE * 2;
       const start = await open(track);
       const deck = streamed(track);
       try {
-        await deck.load(start);
+        await deck.load();
+        // Loading again on the same deck (the worker reuses its decoder instance).
+        await deck.load();
         const heard = await deck.play(frames);
         expect(heard.some((v) => Math.abs(v) > 0.01)).toBe(true);
         expect(Buffer.from(heard.buffer).equals(Buffer.from(direct(track, start.image, frames).buffer))).toBe(true);
@@ -121,7 +156,7 @@ describe('decoders rendered ahead in a worker', () => {
 
         // A jump made in another worker (as Mixer.seekInWorker does): audio rendered before it is never heard.
         const jumped = await open(track, 20_000);
-        await deck.load(jumped, true);
+        await deck.adopt(jumped);
         expect(deck.engine.info().timeMs).toBeGreaterThanOrEqual(20_000);
         expect(Buffer.from((await deck.play(frames, [128])).buffer).equals(Buffer.from(direct(track, jumped.image, frames).buffer))).toBe(true);
       } finally {
@@ -134,7 +169,7 @@ describe('decoders rendered ahead in a worker', () => {
     const start = await open(vgm);
     const deck = streamed(vgm);
     try {
-      await deck.load(start);
+      await deck.load();
       const duration = start.meta.durationMs!;
       // A jump the deck makes itself (play after the end goes back to 0 this way).
       deck.engine.setPosition(Math.floor((duration - 1500) / 10_000), ((duration - 1500) % 10_000) / 1000);
@@ -154,11 +189,31 @@ describe('decoders rendered ahead in a worker', () => {
     }
   }, 60_000);
 
-  it('starves to silence and holds its place instead of skipping', async () => {
+  it('mutes and tempo set before anything is heard apply from the start, sample for sample', async () => {
     const start = await open(vgm);
     const deck = streamed(vgm);
     try {
-      await deck.load(start);
+      await deck.load();
+      deck.engine.setMute(0, true);
+      deck.engine.setTempoRelative(1.1);
+      deck.engine.setMute(3, true);
+      expect(deck.engine.adopting).toBe(true);
+      await deck.settle();
+      const frames = RATE;
+      const expected = direct(vgm, start.image, frames, (e) => { e.setMute(0, true); e.setTempoRelative(1.1); e.setMute(3, true); });
+      expect(Buffer.from((await deck.play(frames)).buffer).equals(Buffer.from(expected.buffer))).toBe(true);
+      // Once playing, a change no longer restarts: it is heard after the audio already rendered.
+      deck.engine.setMute(1, true);
+      expect(deck.engine.adopting).toBe(false);
+    } finally {
+      deck.close();
+    }
+  }, 60_000);
+
+  it('starves to silence and holds its place instead of skipping', async () => {
+    const deck = streamed(vgm);
+    try {
+      await deck.load();
       // Read far more than the ring holds at once: the missing part is silence, counted as starved.
       let starved = 0;
       for (let i = 0; i < 400; i++) { deck.engine.render(128); starved += deck.engine.takeStarved(); }
@@ -167,4 +222,23 @@ describe('decoders rendered ahead in a worker', () => {
       deck.close();
     }
   }, 60_000);
+});
+
+describe('which files render ahead', () => {
+  const ahead = (file: string) => {
+    let bytes = song(file);
+    const spec = detectFormat(bytes, file.split('.').at(-1)!.toUpperCase());
+    if (spec?.id === 'VGZ') bytes = new Uint8Array(gunzipSync(bytes));
+    return rendersAhead(spec, bytes);
+  };
+  it('N64, GBA, Mega Drive VGM and VRC7 NSF do; lighter chips do not', () => {
+    expect(ahead('miniusf/N64 - Super Mario 64 - 02 Title Theme - BPM ND.miniusf')).toBe(true);
+    expect(ahead('minigsf/GBA - MK Super Circuit - 02 Title - BPM ND.minigsf')).toBe(true);
+    expect(ahead('vgz/GEN - Sonic 1 - 02 Green Hill Zone - ~150 BPM.vgz')).toBe(true);
+    expect(ahead('nsfe/NES - The Coffee Zone - BPM ND.nsfe')).toBe(true);
+    expect(ahead('nsf/NES - Castlevania III - BPM ND.nsf')).toBe(false);
+    expect(ahead('nsf/NES - Super Mario Bros - BPM ND.nsf')).toBe(false);
+    expect(ahead('nsfe/NES - Mega Man 2 - BPM ND.nsfe')).toBe(false);
+    expect(ahead('vgz/ARC - AP Batrider - 02 Zero Cop - BPM ND.vgz')).toBe(false);
+  });
 });

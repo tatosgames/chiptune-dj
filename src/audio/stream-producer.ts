@@ -1,29 +1,41 @@
 /**
  * The writing side of a deck's audio ring (src/audio/stream-ring.ts): runs a heavy console decoder in a Web Worker
- * and keeps the ring filled ahead of the audio thread. The deck (src/audio/stream-engine.ts) sends it the track to
- * play as a memory image (src/audio/engine-image.ts) and its commands; every image or jump starts an epoch, and
- * the blocks written from then on carry it.
+ * and keeps the ring filled ahead of the audio thread. The mixer has it open the deck's tracks here (no memory image
+ * to copy); jumps worked out in another worker arrive as images (src/audio/engine-image.ts) through the deck
+ * (src/audio/stream-engine.ts), which also sends its commands. Every start, image or jump begins an epoch, and the
+ * blocks written from then on carry it.
  *
  * The decoder and its output are the same as on the audio thread: the samples are identical, only rendered earlier.
  */
 import { ConsoleEngine } from './console-engine';
 import type { EngineImage } from './engine-image';
+import type { OpenRequest } from './engine-open';
+import type { ModuleMeta } from './xmp-engine';
+import type { ErrorInfo } from '../errors';
 import {
-  BLOCK, C_READ, C_WAITING, C_WRITE, M_ENDED, M_EPOCH, M_HEAD, M_VOICES, META_INTS, RING_VOICES,
+  BLOCK, C_READ, C_RESTARTABLE, C_WAITING, C_WRITE, M_ENDED, M_EPOCH, M_HEAD, M_VOICES, META_INTS, RING_VOICES,
   filled, ringViews, slotOf, type RingViews,
 } from './stream-ring';
 
-/** Commands from the deck. */
+/** Commands from the deck. `restart`: play the epoch again from its start with the new setting, as this new epoch. */
 export type StreamCommand =
+  /** Play the track the mixer had opened for load `id`. */
+  | { type: 'start'; epoch: number; id: number }
   | { type: 'adopt'; epoch: number; image: EngineImage; module: WebAssembly.Module; format: string; keep: boolean }
   | { type: 'position'; epoch: number; order: number; row: number }
-  | { type: 'mute'; voice: number; muted: boolean }
-  | { type: 'tempo'; factor: number }
+  | { type: 'mute'; voice: number; muted: boolean; restart?: number }
+  | { type: 'tempo'; factor: number; restart?: number }
+  /** Something of this epoch was played: it can no longer be played again from its start. */
+  | { type: 'heard'; epoch: number }
   /** The deck plays something else: let the decoder's memory go (after a short wait, in case the next track needs it). */
   | { type: 'release' };
 
 /** Reports to the deck. */
 export type StreamReport = { type: 'error'; epoch: number; message: string };
+
+/** From the mixer, on the worker's own channel. */
+export type StreamOpen = { type: 'open'; id: number; request: Omit<OpenRequest, 'engine'> };
+export type StreamOpened = { id: number; meta?: ModuleMeta; error?: ErrorInfo };
 
 export interface PortLike {
   postMessage(message: StreamReport): void;
@@ -36,6 +48,16 @@ const BLOCKS_PER_TURN = 16;
 const WAIT_MS = 50;
 /** A released decoder instance is kept this long for a following track of the same decoder. */
 const KEEP_MS = 10_000;
+/**
+ * Audio kept ahead for tracks with mutes or tempo, in seconds: a change is heard after what is already rendered, so
+ * these tracks keep less ahead than the ring holds. Others fill the ring.
+ */
+const SHORT_LEAD_SECONDS = 0.15;
+/**
+ * Decoders up to this size keep their epoch's starting point until it is heard (a deck waiting for a mix can wait
+ * minutes). Larger ones (GBA, about 40 MB) do not: their mutes set before the start are heard after the lead.
+ */
+const START_IMAGE_MAX_BYTES = 8 * 1024 * 1024;
 
 /** Lets queued messages run without a timer (timers can be throttled while the screen is off). */
 function yieldTurn(): Promise<void> {
@@ -50,15 +72,24 @@ export class StreamProducer {
   private readonly ring: RingViews;
   private engine: ConsoleEngine | null = null;
   private module: WebAssembly.Module | null = null;
+  /** Load opened by open() and not started yet. */
+  private prepared = 0;
   private epoch = 0;
+  /** The epoch's starting point, to play it again with other mutes or tempo before any of it was heard. */
+  private startImage: EngineImage | null = null;
+  /** Epoch of a restart asked for and not made yet: several settings in a row restart once. */
+  private restartTo = 0;
+  /** Frames kept ahead for the track playing. */
+  private lead: number;
   /** Nothing to render: no track, or its end was written. */
   private idle = true;
   private releaseTimer: ReturnType<typeof setTimeout> | undefined;
   private running = false;
   private stopped = false;
 
-  constructor(ring: SharedArrayBuffer, private readonly port: PortLike) {
+  constructor(ring: SharedArrayBuffer, private readonly port: PortLike, private readonly sampleRate: number) {
     this.ring = ringViews(ring);
+    this.lead = this.ring.blocks * BLOCK;
     port.onmessage = (ev) => this.command(ev.data);
   }
 
@@ -67,39 +98,83 @@ export class StreamProducer {
     this.stopped = true;
   }
 
+  /**
+   * Opens load `id` on this worker's decoder instance, ready for the deck's `start`. What the deck played before
+   * stops: the load replaces it.
+   */
+  open(id: number, request: StreamOpen['request']): ModuleMeta {
+    clearTimeout(this.releaseTimer);
+    this.idle = true;
+    this.prepared = 0;
+    this.startImage = null;
+    const module = request.module!;
+    let engine = this.module === module ? this.engine : null;
+    if (engine) engine.retarget(request.format!, '', request.companions, request.subsong);
+    else engine = new ConsoleEngine(module, request.format!, '', request.companions, request.subsong);
+    this.engine = engine;
+    this.module = module;
+    try {
+      const meta = engine.load(new Uint8Array(request.data), request.rate);
+      this.prepared = id;
+      return meta;
+    } catch (err) {
+      // A decoder that failed may be inconsistent: the next track gets a new one.
+      this.engine = null;
+      this.module = null;
+      throw err;
+    }
+  }
+
   private command(cmd: StreamCommand): void {
     try {
+      const engine = this.engine;
       switch (cmd.type) {
+        case 'start':
+          if (!engine || this.prepared !== cmd.id) break;
+          this.prepared = 0;
+          this.begin(cmd.epoch, this.restartable() && engine.memoryBytes <= START_IMAGE_MAX_BYTES ? engine.image() : null);
+          break;
         case 'adopt': {
           clearTimeout(this.releaseTimer);
-          if (!this.engine || this.module !== cmd.module) {
-            this.engine?.dispose();
-            this.engine = new ConsoleEngine(cmd.module, cmd.format);
+          this.prepared = 0;
+          let target = engine;
+          if (!target || this.module !== cmd.module) {
+            target?.dispose();
+            target = new ConsoleEngine(cmd.module, cmd.format);
+            this.engine = target;
             this.module = cmd.module;
           }
-          this.engine.adopt(cmd.image, cmd.keep);
-          this.engine.stepAdoption(Infinity);
-          this.epoch = cmd.epoch;
-          this.idle = false;
+          target.adopt(cmd.image, cmd.keep);
+          target.stepAdoption(Infinity);
+          this.begin(cmd.epoch, this.restartable() ? cmd.image : null);
           break;
         }
         case 'position':
-          if (!this.engine) break;
-          this.engine.setPosition(cmd.order, cmd.row);
-          this.engine.ended = false;
-          this.epoch = cmd.epoch;
-          this.idle = false;
+          if (!engine) break;
+          engine.setPosition(cmd.order, cmd.row);
+          engine.ended = false;
+          this.begin(cmd.epoch, null);
           break;
         case 'mute':
-          this.engine?.setMute(cmd.voice, cmd.muted);
+          engine?.setMute(cmd.voice, cmd.muted);
+          if (cmd.restart !== undefined) this.restart(cmd.restart);
           break;
         case 'tempo':
-          this.engine?.setTempoRelative(cmd.factor);
+          engine?.setTempoRelative(cmd.factor);
+          if (cmd.restart !== undefined) this.restart(cmd.restart);
+          break;
+        case 'heard':
+          if (cmd.epoch === this.epoch) this.keepStart(null);
           break;
         case 'release':
+          // The mixer may already have opened the deck's next track here (its channel is not this one): keep that.
+          if (this.prepared) break;
           this.idle = true;
+          this.restartTo = 0;
+          this.keepStart(null);
           clearTimeout(this.releaseTimer);
           this.releaseTimer = setTimeout(() => {
+            if (!this.idle || this.prepared) return;
             this.engine?.dispose();
             this.engine = null;
             this.module = null;
@@ -112,27 +187,67 @@ export class StreamProducer {
     void this.pump();
   }
 
+  /** Mutes or tempo can change what is heard: those tracks keep a short lead and their epoch's starting point. */
+  private restartable(): boolean {
+    const caps = this.engine?.capabilities;
+    return !!caps && (caps.mute || caps.tempo);
+  }
+
+  private begin(epoch: number, startImage: EngineImage | null): void {
+    this.restartTo = 0;
+    this.epoch = epoch;
+    this.keepStart(startImage && startImage.memory.byteLength <= START_IMAGE_MAX_BYTES ? startImage : null);
+    this.idle = false;
+    this.lead = this.restartable()
+      ? Math.max(BLOCK * 2, Math.min(this.ring.blocks * BLOCK, Math.round(this.sampleRate * SHORT_LEAD_SECONDS)))
+      : this.ring.blocks * BLOCK;
+  }
+
+  private keepStart(image: EngineImage | null): void {
+    this.startImage = image;
+    Atomics.store(this.ring.control, C_RESTARTABLE, image ? this.epoch : 0);
+  }
+
+  /** Plays the current epoch again from its start, keeping the mutes and tempo just set (made by the loop). */
+  private restart(epoch: number): void {
+    if (!this.engine || !this.startImage) return;
+    this.restartTo = epoch;
+    this.idle = false;
+  }
+
+  private applyRestart(): void {
+    const epoch = this.restartTo;
+    this.restartTo = 0;
+    const engine = this.engine;
+    if (!engine || !this.startImage) return;
+    engine.adopt(this.startImage, true);
+    engine.stepAdoption(Infinity);
+    this.begin(epoch, this.startImage);
+  }
+
   private fail(err: unknown): void {
     this.idle = true;
     this.engine = null;
     this.module = null;
+    this.keepStart(null);
     this.port.postMessage({ type: 'error', epoch: this.epoch, message: err instanceof Error ? err.message : String(err) });
   }
 
-  /** Renders until the ring is full or there is nothing to render, then waits for the reader. One loop at a time. */
+  /** Renders until the lead is reached or there is nothing to render, then waits for the reader. One loop at a time. */
   private async pump(): Promise<void> {
     if (this.running) return;
     this.running = true;
-    const { control, blocks } = this.ring;
-    const capacity = blocks * BLOCK;
+    const { control } = this.ring;
     try {
       while (!this.stopped && !this.idle && this.engine) {
+        if (this.restartTo) this.applyRestart();
         let rendered = 0;
-        while (rendered < BLOCKS_PER_TURN && !this.idle && filled(control) <= capacity - BLOCK) {
+        while (rendered < BLOCKS_PER_TURN && !this.idle && !this.restartTo && filled(control) <= this.lead - BLOCK) {
           this.writeBlock();
           rendered++;
         }
         if (this.idle) break;
+        if (this.restartTo) continue;
         if (rendered === 0) await this.waitForSpace();
         else await yieldTurn();
       }

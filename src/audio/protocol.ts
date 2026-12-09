@@ -29,8 +29,11 @@ export type MixerCommand =
      * of opening `data` on the audio thread, and reports `meta` as its own.
      */
     opened?: { image: EngineImage; meta: ModuleMeta };
-    /** Play `opened` from the deck's ring, rendered ahead in its Web Worker (see the `stream` command). */
-    stream?: boolean;
+    /**
+     * The track was opened by the deck's render-ahead Web Worker (see the `stream` command): the deck plays it from its
+     * ring and reports `meta`.
+     */
+    stream?: { meta: ModuleMeta };
   }
   /**
    * The deck's ring and its channel to the Web Worker that renders heavy decoders ahead (src/audio/stream-ring.ts).

@@ -225,9 +225,9 @@ class DjMixerProcessor extends AudioWorkletProcessor {
           d.pendingLoad = null;
           d.seeking = false;
           d.resetEngine();
-          if (cmd.stream && cmd.console && cmd.opened && d.stream) {
+          if (cmd.stream && cmd.console && d.stream) {
             engine = d.stream;
-            d.stream.prepare(cmd.console.module, cmd.console.format, cmd.opened.meta);
+            d.stream.prepare(cmd.console.module, cmd.console.format, cmd.stream.meta);
           } else if (cmd.console) {
             engine = d.consoleEngine(cmd.console.module, cmd.console.format, cmd.name, cmd.companions, cmd.subsong);
           } else if (cmd.opened ? 'midi' in cmd.opened.image.state : isMidi(bytes)) {
@@ -240,6 +240,12 @@ class DjMixerProcessor extends AudioWorkletProcessor {
           // Another kind of track: let the console decoder's memory go.
           if (!cmd.console || engine === d.stream) d.dropConsole();
           d.engine = engine;
+          if (cmd.stream && engine === d.stream) {
+            // Opened by the deck's worker: reported loaded once the ring has audio (process).
+            d.stream.begin(cmd.id);
+            d.pendingLoad = { id: cmd.id, meta: cmd.stream.meta, measure: !!cmd.measure, name: cmd.name };
+            break;
+          }
           if (cmd.opened && engine.adopt) {
             // Opened in a Web Worker: copy its memory in over the next quanta (process), then report it loaded.
             engine.adopt(cmd.opened.image, false, sampleRate);
@@ -525,7 +531,8 @@ class DjMixerProcessor extends AudioWorkletProcessor {
     const otherId: DeckId = id === 0 ? 1 : 0;
     const other = this.decks[otherId];
     const ps = other.pendingStart;
-    if (ps && ps.syncTo === id && ps.quantize !== 'now' && crossed[ps.quantize]) {
+    // A deck still loading (a streamed deck refilling after a tempo change) waits for the next boundary.
+    if (ps && ps.syncTo === id && ps.quantize !== 'now' && crossed[ps.quantize] && !other.engine?.adopting) {
       other.pendingStart = null;
       if (ps.matchTempo) {
         const target = other.engine!.head();
@@ -555,7 +562,7 @@ class DjMixerProcessor extends AudioWorkletProcessor {
     const other = this.decks[otherId];
     const ps = other.pendingStart;
     // A jump moves the position by more than a sub-chunk: no beat is crossed then.
-    if (!ps?.grid || ps.syncTo !== id || before < 0 || now <= before || now - before > 1000) return;
+    if (!ps?.grid || ps.syncTo !== id || before < 0 || now <= before || now - before > 1000 || other.engine?.adopting) return;
     const { periodMs, phaseMs } = ps.grid;
     const next = phaseMs + Math.ceil((before - phaseMs) / periodMs) * periodMs;
     if (next <= before || next > now) return;

@@ -37,9 +37,35 @@ export interface FormatSpec {
   readonly seek?: 'instant';
   /**
    * The decoder needs several milliseconds for some blocks: a Web Worker renders it a fraction of a second ahead and the
-   * audio thread only copies the result (src/audio/stream-ring.ts), where the page allows shared memory.
+   * audio thread only copies the result (src/audio/stream-ring.ts), where the page allows shared memory. A function
+   * decides per file (bytes after any decompression), for formats where only some chips are heavy.
    */
-  readonly renderAhead?: boolean;
+  readonly renderAhead?: boolean | ((bytes: Uint8Array) => boolean);
+}
+
+/** Mega Drive VGM: a YM2612 clock in the header (VGM 1.10 and later). */
+function megaDriveVgm(bytes: Uint8Array): boolean {
+  return bytes.length > 0x30 && ascii(bytes, 0, 'Vgm ') &&
+    (bytes[0x2c] | (bytes[0x2d] << 8) | (bytes[0x2e] << 16) | (bytes[0x2f] << 24)) !== 0;
+}
+
+/** Konami VRC7 expansion sound (YM2413-like FM) in an NSF (flag byte 0x7b) or NSFE (INFO chunk). */
+function vrc7Nsf(bytes: Uint8Array): boolean {
+  if (ascii(bytes, 0, 'NESM\x1a')) return bytes.length > 0x7b && (bytes[0x7b] & 0x02) !== 0;
+  if (!ascii(bytes, 0, 'NSFE')) return false;
+  for (let at = 4; at + 8 <= bytes.length;) {
+    const size = (bytes[at] | (bytes[at + 1] << 8) | (bytes[at + 2] << 16) | (bytes[at + 3] << 24)) >>> 0;
+    if (ascii(bytes, at + 4, 'INFO')) return size > 7 && at + 15 < bytes.length && (bytes[at + 15] & 0x02) !== 0;
+    if (ascii(bytes, at + 4, 'NEND')) break;
+    at += 8 + size;
+  }
+  return false;
+}
+
+/** Whether a console file plays from a ring rendered ahead in a Web Worker (see FormatSpec.renderAhead). */
+export function rendersAhead(spec: FormatSpec | undefined, bytes: Uint8Array): boolean {
+  const flag = spec?.renderAhead;
+  return typeof flag === 'function' ? flag(bytes) : !!flag;
 }
 
 const ascii = (bytes: Uint8Array, offset: number, tag: string) =>
@@ -112,16 +138,16 @@ export const FORMATS: readonly FormatSpec[] = [
     signature: (b) => b.length >= 16 && ascii(b, 0, 'MUS\x1a') },
 
   // Game Music Emu.
-  { id: 'NSF', family: 'console', engine: 'gme', extensions: ['NSF'], online: true,
+  { id: 'NSF', family: 'console', engine: 'gme', extensions: ['NSF'], online: true, renderAhead: vrc7Nsf,
     signature: (b) => b.length > 128 && ascii(b, 0, 'NESM\x1a') },
-  { id: 'NSFE', family: 'console', engine: 'gme', extensions: ['NSFE'], online: true, signature: (b) => ascii(b, 0, 'NSFE') },
+  { id: 'NSFE', family: 'console', engine: 'gme', extensions: ['NSFE'], online: true, renderAhead: vrc7Nsf, signature: (b) => ascii(b, 0, 'NSFE') },
   { id: 'SPC', family: 'console', engine: 'gme', extensions: ['SPC'], online: true,
     signature: (b) => ascii(b, 0, 'SNES-SPC700 Sound File Data') },
   { id: 'GBS', family: 'console', engine: 'gme', extensions: ['GBS'], online: true,
     signature: (b) => b.length > 112 && ascii(b, 0, 'GBS\x01') },
-  { id: 'VGM', family: 'console', engine: 'gme', extensions: ['VGM'], online: true, signature: (b) => ascii(b, 0, 'Vgm ') },
+  { id: 'VGM', family: 'console', engine: 'gme', extensions: ['VGM'], online: true, renderAhead: megaDriveVgm, signature: (b) => ascii(b, 0, 'Vgm ') },
   // gzip-wrapped VGM; some packs keep the .vgm name.
-  { id: 'VGZ', family: 'console', engine: 'gme', extensions: ['VGZ', 'VGM'], online: true, check: gzip },
+  { id: 'VGZ', family: 'console', engine: 'gme', extensions: ['VGZ', 'VGM'], online: true, check: gzip, renderAhead: megaDriveVgm },
   { id: 'AY', family: 'console', engine: 'gme', extensions: ['AY'], online: true, signature: (b) => ascii(b, 0, 'ZXAYEMUL') },
   { id: 'HES', family: 'console', engine: 'gme', extensions: ['HES'], online: true, signature: (b) => ascii(b, 0, 'HESM') },
   { id: 'KSS', family: 'console', engine: 'gme', extensions: ['KSS'], online: true,
@@ -137,9 +163,9 @@ export const FORMATS: readonly FormatSpec[] = [
   { id: 'USF', family: 'console', engine: 'usf', extensions: ['USF'], online: true, companions: 'psf', renderAhead: true,
     signature: (b) => ascii(b, 0, 'PSF\x21') },
   { id: 'USFLIB', family: 'console', engine: 'usf', extensions: ['USFLIB'], companionFile: true, signature: (b) => ascii(b, 0, 'PSF\x21') },
-  { id: 'MINIGSF', family: 'console', engine: 'gsf', extensions: ['MINIGSF'], online: true, companions: 'psf',
+  { id: 'MINIGSF', family: 'console', engine: 'gsf', extensions: ['MINIGSF'], online: true, companions: 'psf', renderAhead: true,
     signature: (b) => ascii(b, 0, 'PSF\x22') },
-  { id: 'GSF', family: 'console', engine: 'gsf', extensions: ['GSF'], online: true, companions: 'psf',
+  { id: 'GSF', family: 'console', engine: 'gsf', extensions: ['GSF'], online: true, companions: 'psf', renderAhead: true,
     signature: (b) => ascii(b, 0, 'PSF\x22') },
   { id: 'GSFLIB', family: 'console', engine: 'gsf', extensions: ['GSFLIB'], companionFile: true, signature: (b) => ascii(b, 0, 'PSF\x22') },
 

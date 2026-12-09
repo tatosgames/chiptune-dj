@@ -4,8 +4,10 @@
  * is a console engine like any other: adopt and stepAdoption load or jump, render gives audio, head and info the
  * position and voice levels heard right now.
  *
- * Mutes and tempo reach the decoder at once but are heard after the audio already rendered ahead (a fraction of a
- * second). Jumps and new tracks are not: they start an epoch, and older audio still in the ring is skipped.
+ * Jumps and new tracks start an epoch, and older audio still in the ring is skipped. Mutes and tempo set before
+ * anything of the epoch was heard (a deck being prepared for a mix) play the epoch again from its start with the new
+ * setting, so they are exact; while the deck plays they are heard after what is already rendered (0.15 s, see
+ * SHORT_LEAD_SECONDS in stream-producer.ts).
  */
 import { AppError } from '../errors';
 import type { DeckEngine, EngineCapabilities } from './deck-engine';
@@ -13,7 +15,7 @@ import { GRID_CAPABILITIES } from './deck-engine';
 import type { EngineImage } from './engine-image';
 import type { StreamCommand, StreamReport } from './stream-producer';
 import {
-  BLOCK, C_READ, C_WAITING, C_WRITE, HEAD_INTS, M_ENDED, M_EPOCH, M_HEAD, M_VOICES, META_INTS,
+  BLOCK, C_READ, C_RESTARTABLE, C_WAITING, C_WRITE, HEAD_INTS, M_ENDED, M_EPOCH, M_HEAD, M_VOICES, META_INTS,
   filled, ringViews, slotOf, type RingViews,
 } from './stream-ring';
 import type { ChannelState, FrameInfo, ModuleMeta } from './xmp-engine';
@@ -32,6 +34,8 @@ export class StreamEngine implements DeckEngine {
   private readonly prefill: number;
   private epoch = 0;
   private pending = false;
+  /** Something of the current epoch was played. */
+  private consumed = false;
   private failure: string | null = null;
   private module: WebAssembly.Module | null = null;
   private format = '';
@@ -61,16 +65,20 @@ export class StreamEngine implements DeckEngine {
     this.headData[10] = meta.length;
   }
 
+  /** Plays load `id`, which the mixer had the deck's worker open. Done when stepAdoption says so. */
+  begin(id: number): void {
+    this.send({ type: 'start', epoch: this.next(), id });
+    this.pending = true;
+  }
+
   load(): ModuleMeta {
     throw new AppError('ENGINE_INIT_FAILED', 'A streamed deck loads through adopt');
   }
 
   adopt(image: EngineImage, keep = false): void {
     if (!this.module) throw new AppError('ENGINE_INIT_FAILED', 'No decoder for the streamed deck');
-    this.send({ type: 'adopt', epoch: ++this.epoch, image, module: this.module, format: this.format, keep }, [image.memory]);
+    this.send({ type: 'adopt', epoch: this.next(), image, module: this.module, format: this.format, keep }, [image.memory]);
     this.pending = true;
-    this.ended = false;
-    this.failure = null;
   }
 
   get adopting(): boolean { return this.pending; }
@@ -121,6 +129,11 @@ export class StreamEngine implements DeckEngine {
         done += take;
         Atomics.store(control, C_READ, (read + take) | 0);
         shown = slot;
+        if (!this.consumed) {
+          this.consumed = true;
+          // Lets the worker drop the epoch's starting point (one message per epoch).
+          if (Atomics.load(control, C_RESTARTABLE) === this.epoch) this.send({ type: 'heard', epoch: this.epoch });
+        }
         if (meta[m + M_ENDED]) {
           this.ended = true;
           break;
@@ -159,25 +172,42 @@ export class StreamEngine implements DeckEngine {
   rowNotes(): number[] { return []; }
 
   setMute(channel: number, muted: boolean): void {
-    this.send({ type: 'mute', voice: channel, muted });
+    this.send({ type: 'mute', voice: channel, muted, restart: this.restartNow() });
   }
 
   setPosition(order: number, row = 0): void {
-    this.send({ type: 'position', epoch: ++this.epoch, order, row });
-    this.ended = false;
+    this.send({ type: 'position', epoch: this.next(), order, row });
   }
 
   setTempoRelative(factor: number): void {
-    this.send({ type: 'tempo', factor });
+    this.send({ type: 'tempo', factor, restart: this.restartNow() });
   }
 
   /** The deck plays something else: whatever is still in the ring is skipped from now on. */
   dispose(): void {
-    this.epoch++;
+    this.next();
     this.pending = false;
+    this.send({ type: 'release' });
+  }
+
+  /** Starts an epoch on this side; the worker tags its blocks with it once it gets the command. */
+  private next(): number {
+    this.epoch++;
+    this.consumed = false;
     this.ended = false;
     this.failure = null;
-    this.send({ type: 'release' });
+    return this.epoch;
+  }
+
+  /**
+   * A new epoch for a setting changed before anything of this one was heard: the worker plays it again from its start.
+   * The deck counts as loading until the ring has audio again, so a synced start waits for the next boundary.
+   */
+  private restartNow(): number | undefined {
+    // The worker says which epoch it can play again (small decoders with mutes or tempo, until heard).
+    if (this.consumed || this.ended || Atomics.load(this.ring.control, C_RESTARTABLE) !== this.epoch) return undefined;
+    this.pending = true;
+    return this.next();
   }
 
   private send(cmd: StreamCommand, transfer: Transferable[] = []): void {

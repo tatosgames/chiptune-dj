@@ -1,12 +1,29 @@
 /**
  * Web Worker that renders one deck's heavy decoder ahead of the audio thread (src/audio/stream-producer.ts). The
- * mixer starts it with the deck's ring and one end of a channel whose other end the deck holds in the worklet.
+ * mixer starts it with the deck's ring and one end of a channel whose other end the deck holds in the worklet, then
+ * has it open the deck's tracks.
  */
-import { StreamProducer, type PortLike } from './stream-producer';
+import { toErrorInfo } from '../errors';
+import { StreamProducer, type PortLike, type StreamOpen, type StreamOpened } from './stream-producer';
 
-const scope = globalThis as unknown as { onmessage: ((ev: MessageEvent<{ ring: SharedArrayBuffer; port: MessagePort }>) => void) | null };
+type Init = { ring: SharedArrayBuffer; port: MessagePort; sampleRate: number };
+
+const scope = globalThis as unknown as {
+  onmessage: ((ev: MessageEvent<Init | StreamOpen>) => void) | null;
+  postMessage(message: StreamOpened): void;
+};
+
+let producer: StreamProducer | null = null;
 
 scope.onmessage = (ev) => {
-  scope.onmessage = null;
-  new StreamProducer(ev.data.ring, ev.data.port as unknown as PortLike);
+  const message = ev.data;
+  if (!('type' in message)) {
+    producer = new StreamProducer(message.ring, message.port as unknown as PortLike, message.sampleRate);
+    return;
+  }
+  try {
+    scope.postMessage({ id: message.id, meta: producer!.open(message.id, message.request) });
+  } catch (err) {
+    scope.postMessage({ id: message.id, error: toErrorInfo(err, 'stream.open') });
+  }
 };

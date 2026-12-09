@@ -1,5 +1,5 @@
 import workletUrl from './dj-worklet.ts?worker&url';
-import { detectFormat, formatById, tooLargeToPlay, type ConsoleEngineId } from '../formats/registry';
+import { detectFormat, formatById, rendersAhead, tooLargeToPlay, type ConsoleEngineId } from '../formats/registry';
 import { convertForPlayback } from '../formats/convert';
 import type { DeckId, DeckState, MixerCommand, MixerEvent, TrackLoadOptions } from './protocol';
 import { consoleDecoder, consoleFormat } from './console-format';
@@ -15,6 +15,7 @@ import type { WorkerRequest, WorkerResponse } from './engine-worker';
 import { isMidi } from '../formats/registry';
 import { reportError } from '../error-center';
 import { createRing, streamingAvailable } from './stream-ring';
+import type { StreamOpen, StreamOpened } from './stream-producer';
 
 type Listener = (ev: MixerEvent) => void;
 const consoleModules = new Map<ConsoleEngineId, Promise<WebAssembly.Module>>();
@@ -381,17 +382,22 @@ export class Mixer {
     const tags = consoleTrack ? readTags(vgm ?? new Uint8Array(data)) : undefined;
     const bytes = vgm?.buffer ?? data;
     let opened: Opened | undefined;
+    let streamMeta: ModuleMeta | undefined;
     if (EngineWorker.available) {
       const copy = bytes.slice(0);
       if (consoleTrack) {
         const source: ConsoleSource = {
           id, ...consoleTrack, data: bytes.slice(0), companions: options.companions && cloneCompanions(options.companions), subsong: options.subsong,
         };
-        opened = await this.open({
-          engine: 'console', ...consoleTrack, data: copy, companions: options.companions && cloneCompanions(options.companions),
-          subsong: options.subsong, rate: this.ctx.sampleRate,
-        });
-        if (opened && this.latestLoad[deck] === id) this.sources[deck] = source;
+        const request = {
+          ...consoleTrack, companions: options.companions && cloneCompanions(options.companions), subsong: options.subsong, rate: this.ctx.sampleRate,
+        };
+        // Heavy decoders open in the deck's render-ahead worker, which then plays them: no memory image to copy.
+        if (rendersAhead(formatById(consoleTrack.format), new Uint8Array(bytes)) && this.streamFor(deck)) {
+          streamMeta = await this.openInStream(deck, id, { ...request, data: bytes.slice(0) });
+        }
+        if (!streamMeta) opened = await this.open({ engine: 'console', ...request, data: copy });
+        if ((opened || streamMeta) && this.latestLoad[deck] === id) this.sources[deck] = source;
       } else if (isMidi(new Uint8Array(bytes))) {
         opened = await this.open({ engine: 'midi', data: copy, rate: this.ctx.sampleRate });
       } else if (this.xmpModule) {
@@ -399,7 +405,8 @@ export class Mixer {
       }
     }
     if (this.latestLoad[deck] !== id) throw new AppError('ENGINE_INIT_FAILED', 'This load was replaced by a newer request');
-    const stream = !!(opened && consoleTrack && formatById(consoleTrack.format)?.renderAhead && this.streamFor(deck));
+    this.streamed[deck] = !!streamMeta;
+    const stream = streamMeta ? { meta: streamMeta } : undefined;
     return new Promise((resolve, reject) => {
       this.pendingLoads.set(id, { resolve, reject, tags });
       try {
@@ -416,6 +423,28 @@ export class Mixer {
 
   /** Per deck: the Web Worker that renders heavy decoders ahead, started on first use (src/audio/stream-ring.ts). */
   private readonly streams: [Worker | null, Worker | null] = [null, null];
+  /** The deck's track plays from its render-ahead worker. */
+  private readonly streamed: [boolean, boolean] = [false, false];
+  private readonly streamOpens = new Map<number, { resolve: (r: StreamOpened | null) => void }>();
+
+  /**
+   * Opens a track in the deck's render-ahead worker. Its meta; undefined when the worker itself failed (the deck then
+   * takes the usual path). A file the decoder refuses is an error.
+   */
+  private async openInStream(deck: DeckId, id: number, request: StreamOpen['request']): Promise<ModuleMeta | undefined> {
+    const worker = this.streams[deck];
+    if (!worker) return undefined;
+    const response = await new Promise<StreamOpened | null>((resolve) => {
+      this.streamOpens.set(id, { resolve });
+      const transfer = [request.data, ...Object.values(request.companions ?? {})];
+      worker.postMessage({ type: 'open', id, request } satisfies StreamOpen, transfer);
+    });
+    if (!response) return undefined;
+    if (response.error || !response.meta) {
+      throw response.error ? AppError.fromInfo(response.error) : new AppError('ENGINE_INIT_FAILED', 'The track could not be opened');
+    }
+    return response.meta;
+  }
 
   /**
    * The deck's render-ahead worker, started (with its ring, handed to the worklet) when missing. False where the page
@@ -428,17 +457,25 @@ export class Mixer {
       const worker = new Worker(new URL('./stream-worker.ts', import.meta.url), { type: 'module' });
       const ring = createRing(this.ctx.sampleRate);
       const channel = new MessageChannel();
-      worker.postMessage({ ring, port: channel.port2 }, [channel.port2]);
+      worker.postMessage({ ring, port: channel.port2, sampleRate: this.ctx.sampleRate }, [channel.port2]);
+      worker.onmessage = (ev: MessageEvent<StreamOpened>) => {
+        this.streamOpens.get(ev.data.id)?.resolve(ev.data);
+        this.streamOpens.delete(ev.data.id);
+      };
       // The worker died (out of memory): the deck would wait for audio that never comes.
       worker.onerror = (ev) => {
         ev.preventDefault?.();
         worker.terminate();
         if (this.streams[deck] !== worker) return;
         this.streams[deck] = null;
+        for (const [id, open] of this.streamOpens) {
+          open.resolve(null);
+          this.streamOpens.delete(id);
+        }
         reportError(new AppError('AUDIO_PROCESSOR_CRASHED', 'Playback stopped because of an engine error', {
           details: { deck: deck === 0 ? 'A' : 'B', message: ev.message },
         }), 'mixer.stream');
-        if (this.meta[deck] && formatById(this.meta[deck]!.format)?.renderAhead) this.send({ type: 'unload', deck });
+        if (this.streamed[deck]) this.send({ type: 'unload', deck });
       };
       this.send({ type: 'stream', deck, ring, port: channel.port1 });
       this.streams[deck] = worker;

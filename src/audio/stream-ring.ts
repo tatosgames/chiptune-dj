@@ -27,7 +27,12 @@ export const C_READ = 1;
 /** The writer waits for space: the reader wakes it once enough was read. */
 export const C_WAITING = 2;
 export const C_BLOCKS = 3;
-const CONTROL_INTS = 4;
+/**
+ * The epoch the writer can play again from its start (it keeps its starting point), or 0. Set for small decoders with
+ * mutes or tempo, until the reader says it heard something of the epoch.
+ */
+export const C_RESTARTABLE = 4;
+const CONTROL_INTS = 5;
 
 /** Per-block words: epoch, end flag (1 = the track ends in this block), head, then level and note per voice. */
 export const M_EPOCH = 0;
