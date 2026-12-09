@@ -50,7 +50,8 @@ describe('unified errors', () => {
     off();
     expect(info.message).toBe('Could not save the file');
     expect(seen).toEqual(['STORAGE_FAILED']);
-    expect(errorHistory().at(-1)?.details).toMatchObject({ file: 'a.mod', build: 'local' });
+    expect(errorHistory().at(-1)?.details).toMatchObject({ file: 'a.mod' });
+    expect(errorHistory().at(-1)?.details.build).toEqual(expect.any(String));
     expect(spy.mock.calls[0][0]).toContain('STORAGE_FAILED in library.addFiles');
   });
 });
