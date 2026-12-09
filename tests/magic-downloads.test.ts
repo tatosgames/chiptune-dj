@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { AppError } from '../src/errors';
 import type { CollectionTrack } from '../src/library/collection';
 import { MagicDownloads, type MagicAudio } from '../src/library/magic-downloads';
+import type { OnlineDownloadOptions } from '../src/library/online';
 
 const track = (id: string): CollectionTrack => ({
   id: `chiptune:${id}`, name: id, ext: 'XM', playable: true, source: 'online',
@@ -40,10 +41,12 @@ describe('Magic Mix audio downloads', () => {
       const disk = storage();
       const [saved, first, second] = ['saved', 'first', 'second'].map(track);
       await disk.saveMagicAudio(JSON.stringify([saved.id, saved.ext]), { data: new ArrayBuffer(4) });
+      const network = deferred<ArrayBuffer>();
       const source = {
-        download: vi.fn(async () => { throw new AppError('NETWORK_FAILED', 'Too many requests', {
-          details: { status: 429, retryAfterMs: 60_000 },
-        }); }),
+        download: vi.fn(async (_song: CollectionTrack, options?: OnlineDownloadOptions) => {
+          options?.waiting?.(Date.now() + 60_000, 'lookup');
+          return network.promise;
+        }),
         companions: vi.fn(async () => ({})),
       };
       const downloads = new MagicDownloads(disk, source, () => undefined, () => {});
@@ -57,36 +60,9 @@ describe('Magic Mix audio downloads', () => {
       await vi.advanceTimersByTimeAsync(0);
       const readyBeforeRetry = prepared;
       cancel.abort();
+      network.resolve(new ArrayBuffer(4));
       await Promise.all([...cancelled, playback]);
       expect(readyBeforeRetry).toBe(true);
-    } finally {
-      vi.useRealTimers();
-    }
-  });
-
-  it('pauses requests during Retry-After and then tries the same song again', async () => {
-    vi.useFakeTimers();
-    try {
-      const [one, two] = ['one', 'two'].map(track);
-      const source = {
-        download: vi.fn(async (_item: CollectionTrack) => new ArrayBuffer(4))
-          .mockRejectedValueOnce(new AppError('NETWORK_FAILED', 'Too many requests', {
-            details: { status: 429, retryAfterMs: 2000 },
-          })),
-        companions: vi.fn(async () => ({})),
-      };
-      const downloads = new MagicDownloads(storage(), source, () => undefined, () => {});
-      await downloads.setTracks([one, two]);
-      const first = downloads.save(one);
-      await vi.advanceTimersByTimeAsync(0);
-      expect(downloads.waitingForRateLimit()).toBe(true);
-      const second = downloads.save(two);
-      await vi.advanceTimersByTimeAsync(1999);
-      expect(source.download.mock.calls.map(([item]) => item.id)).toEqual([one.id]);
-      await vi.advanceTimersByTimeAsync(1);
-      await Promise.all([first, second]);
-      expect(source.download.mock.calls.map(([item]) => item.id)).toEqual([one.id, one.id, two.id]);
-      expect(downloads.waitingForRateLimit()).toBe(false);
     } finally {
       vi.useRealTimers();
     }
@@ -105,14 +81,14 @@ describe('Magic Mix audio downloads', () => {
     const same = downloads.prepare(one);
     const second = downloads.prepare(two);
     const spare = downloads.prepare(background);
-    const imminent = downloads.prepare(next, 'high');
     await vi.waitFor(() => expect(source.download.mock.calls.map(([item]) => item.id)).toEqual([one.id, two.id]));
+    const imminent = downloads.prepare(next, 'high');
+    await vi.waitFor(() => expect(source.download.mock.calls.map(([item]) => item.id)).toEqual([one.id, two.id, next.id]));
     pending.get(one.id)!.resolve(new Uint8Array([7]).buffer);
     const result = await first;
     structuredClone(result, { transfer: [result.data, result.companions!['bank.pdx']] });
     expect(new Uint8Array((await same).data)[0]).toBe(7);
     expect(new Uint8Array((await same).companions!['bank.pdx'])[0]).toBe(9);
-    await vi.waitFor(() => expect(source.download.mock.calls.map(([item]) => item.id)).toEqual([one.id, two.id, next.id]));
     pending.get(next.id)!.resolve(new ArrayBuffer(1));
     await imminent;
     pending.get(two.id)!.resolve(new ArrayBuffer(1));
@@ -124,6 +100,34 @@ describe('Magic Mix audio downloads', () => {
     // Changing the draft only changes the visible ready list. The queue can still reuse preloaded audio.
     expect(new Uint8Array((await downloads.prepare(one)).data)[0]).toBe(7);
     expect(source.download).toHaveBeenCalledTimes(4);
+  });
+
+  it('reserves one slot for the next track and restores bulk concurrency when playback stops', async () => {
+    const [first, second, next] = ['first', 'second', 'next'].map(track);
+    const network = new Map([first, second, next].map(({ id }) => [id, deferred<ArrayBuffer>()]));
+    const source = {
+      download: vi.fn((song: CollectionTrack, options?: OnlineDownloadOptions) => {
+        expect(options?.priority()).toBe(song.id === next.id ? 'playback' : 'background');
+        return network.get(song.id)!.promise;
+      }),
+      companions: vi.fn(async () => ({})),
+    };
+    let playing = true;
+    const downloads = new MagicDownloads(storage(), source, () => undefined, () => {}, () => playing);
+    await downloads.setTracks([first, second, next]);
+    downloads.playbackChanged();
+    const saving = [downloads.save(first), downloads.save(second)];
+    const playback = downloads.prepare(next, 'high');
+    expect(source.download.mock.calls.map(([song]) => song.id)).toEqual([first.id, next.id]);
+    network.get(next.id)!.resolve(new ArrayBuffer(4));
+    await playback;
+    expect(source.download).toHaveBeenCalledTimes(2);
+    playing = false;
+    downloads.playbackChanged();
+    expect(source.download.mock.calls.map(([song]) => song.id)).toEqual([first.id, next.id, second.id]);
+    network.get(first.id)!.resolve(new ArrayBuffer(4));
+    network.get(second.id)!.resolve(new ArrayBuffer(4));
+    await Promise.all(saving);
   });
 
   it('recovers offline audio and companions after reopening without a network download', async () => {
@@ -152,19 +156,22 @@ describe('Magic Mix audio downloads', () => {
     const one = deferred<ArrayBuffer>();
     const two = deferred<ArrayBuffer>();
     const source = {
-      download: vi.fn((item: CollectionTrack) => item.id === song.id ? one.promise : two.promise),
+      download: vi.fn((item: CollectionTrack, _options?: OnlineDownloadOptions) => item.id === song.id ? one.promise : two.promise),
       companions: vi.fn(async () => ({})),
     };
     const disk = storage();
-    const downloads = new MagicDownloads(disk, source, () => undefined, () => {});
+    const downloads = new MagicDownloads(disk, source, () => undefined, () => {}, () => true);
     await downloads.setTracks([song, other, queued]);
     const abort = new AbortController();
     const saving = downloads.save(song, abort.signal);
+    const shared = source.download.mock.calls[0][1];
+    expect(shared?.priority()).toBe('background');
     const blocked = downloads.prepare(other);
     const queueing = downloads.save(queued, abort.signal);
     const canceled = Promise.all([expect(saving).rejects.toMatchObject({ name: 'AbortError' }),
       expect(queueing).rejects.toMatchObject({ name: 'AbortError' })]);
     const playback = downloads.prepare(song, 'high');
+    expect(shared?.priority()).toBe('playback');
     abort.abort();
     await canceled;
     one.resolve(new Uint8Array([1]).buffer);

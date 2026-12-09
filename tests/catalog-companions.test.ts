@@ -19,6 +19,19 @@ function catalogFetch(response = catalog()) {
 
 afterEach(() => vi.unstubAllGlobals());
 
+it('includes catalog tracks at 4 MB and excludes larger files', async () => {
+  vi.stubGlobal('fetch', catalogFetch(Response.json({
+    tracks: [
+      { id: 'limit', name: 'Limit.xm', file: 'xm/Limit.xm', bytes: 4_000_000 },
+      { id: 'oversized', name: 'Oversized.xm', file: 'xm/Oversized.xm', bytes: 4_000_001 },
+      { id: 'unknown', name: 'Unknown.xm', file: 'xm/Unknown.xm' },
+    ],
+  })));
+  expect((await new Library().catalogTracks()).map(({ id }) => id)).toEqual([
+    'chiptune:limit', 'chiptune:unknown',
+  ]);
+});
+
 it('lists a linked musicdisk track without fetching audio and preserves its favorite link', async () => {
   const page = 'https://demozoo.org/music/182179/';
   const fetch = catalogFetch(Response.json({

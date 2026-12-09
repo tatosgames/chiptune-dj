@@ -226,6 +226,7 @@ async function runBenchmark(options) {
     const query = new URLSearchParams({ benchmark: 'runner', token });
     if (options.ab) query.set('suite', 'ab');
     if (options.arcade) query.set('suite', 'arcade');
+    if (options.magic) query.set('suite', 'magic');
     if (options.pairs) query.set('pairs', options.pairs);
     const appUrl = `http://${host}:${appPort}/?${query}`;
     let debugPort;
@@ -319,12 +320,12 @@ try {
   const { values } = parseArgs({ options: {
     android: { type: 'boolean' }, serial: { type: 'string' }, browser: { type: 'string' }, headless: { type: 'boolean' },
     out: { type: 'string' }, timeout: { type: 'string' }, help: { type: 'boolean' },
-    ab: { type: 'boolean' }, arcade: { type: 'boolean' }, pairs: { type: 'string' },
+    ab: { type: 'boolean' }, arcade: { type: 'boolean' }, magic: { type: 'boolean' }, pairs: { type: 'string' },
   } });
   if (values.help) {
-    console.log('Usage: npm run benchmark -- [--android [--serial ID] | --browser PATH] [--ab [--pairs 1..5] | --arcade] [--out DIR] [--timeout SECONDS] [--headless]');
+    console.log('Usage: npm run benchmark -- [--android [--serial ID] | --browser PATH] [--ab [--pairs 1..5] | --arcade | --magic] [--out DIR] [--timeout SECONDS] [--headless]');
   } else {
-    if (values.ab && values.arcade) throw new Error('--ab and --arcade select different benchmark suites.');
+    if ([values.ab, values.arcade, values.magic].filter(Boolean).length > 1) throw new Error('Select one benchmark suite.');
     if (values.pairs !== undefined && (!values.ab || !/^[1-5]$/.test(values.pairs))) {
       throw new Error('--pairs requires --ab and a count from 1 to 5.');
     }

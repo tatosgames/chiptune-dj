@@ -3,7 +3,7 @@ import { mkdir, mkdtemp, open, readFile, rename, rm, stat, writeFile } from 'nod
 import { join, resolve } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { parseArgs } from 'node:util';
-import { archiveBucket, archiveFileName, archivePlayableSource, archivePrefixes, archiveSourceUrl, archiveTerms } from '../src/library/archive-index.mjs';
+import { MAX_ONLINE_AUDIO_BYTES, archiveBucket, archiveFileName, archivePlayableSource, archivePrefixes, archiveSourceUrl, archiveTerms } from '../src/library/archive-index.mjs';
 import { ARCHIVE_TITLE_FILES, buildArchiveTitles } from './build-archive-titles.mjs';
 
 const CHUNK_SIZE = 256;
@@ -73,6 +73,20 @@ function readFolders(db, proof) {
   }
   const folderIds = new Map(folders.map((folder, id) => [folder.path, id]));
   const children = folders.map(() => []);
+  const excluded = folders.map(() => 0);
+  const oversized = db.prepare("SELECT path FROM tracks WHERE size > ? AND typeof(size) IN ('integer', 'real')");
+  for (const { path } of oversized.iterate(MAX_ONLINE_AUDIO_BYTES)) {
+    const id = folderIds.get(path.slice(0, Math.max(0, path.lastIndexOf('/'))));
+    if (id === undefined) throw new Error(`The catalog track has no folder: ${path}`);
+    excluded[id]++;
+  }
+  // Parent paths sort before their descendants. Accumulate children into parents before publishing counts.
+  for (let id = folders.length - 1; id > 0; id--) {
+    const { path } = folders[id];
+    const parentId = folderIds.get(path.slice(0, Math.max(0, path.lastIndexOf('/'))));
+    if (parentId === undefined) throw new Error(`The catalog folder has no parent: ${path}`);
+    excluded[parentId] += excluded[id];
+  }
   for (const [id, folder] of folders.entries()) {
     if (folder.scanned !== 1) throw new Error(`The catalog has an unscanned folder: ${folder.path}`);
     if (id === 0) continue;
@@ -80,10 +94,11 @@ function readFolders(db, proof) {
     const parentId = folderIds.get(parent);
     if (parentId === undefined) throw new Error(`The catalog folder has no parent: ${folder.path}`);
     children[parentId].push({
-      type: 'directory', id, name: folder.path.slice(parent.length ? parent.length + 1 : 0), count: folder.expected,
+      type: 'directory', id, name: folder.path.slice(parent.length ? parent.length + 1 : 0),
+      count: folder.expected - excluded[id],
     });
   }
-  return { folders, children };
+  return { folders, children, publishedTracks: counts.tracks - excluded[0] };
 }
 
 function compactPostings(positions) {
@@ -104,7 +119,7 @@ function compactPostings(positions) {
 }
 
 async function writeChunks(db, proof, staging) {
-  const { folders, children } = readFolders(db, proof);
+  const { folders, children, publishedTracks } = readFolders(db, proof);
   const rootFiles = db.prepare("SELECT * FROM tracks WHERE instr(path, '/') = 0 ORDER BY path");
   // The range covers a folder's descendants. The instr predicate selects only its immediate files.
   const otherFiles = db.prepare(`
@@ -124,7 +139,7 @@ async function writeChunks(db, proof, staging) {
   let fileCount = 0;
   let directoryIndex = [];
   const postings = new Map();
-  const playable = Buffer.alloc(Math.ceil((proof.counts.tracks + folders.length - 1) / 8));
+  const playable = Buffer.alloc(Math.ceil((publishedTracks + folders.length - 1) / 8));
   const formats = new Set();
   const firstPositions = new Map();
   const aliasPairs = [];
@@ -147,10 +162,12 @@ async function writeChunks(db, proof, staging) {
       entryIndex++;
       if (entries.length === CHUNK_SIZE) await flushEntries();
     }
-    const filesStart = entryIndex;
+    let directFiles = 0;
     const files = folder.path ? otherFiles.iterate(`${folder.path}/`, `${folder.path}0`,
       [...folder.path].length + 2) : rootFiles.iterate();
     for (const row of files) {
+      directFiles++;
+      if (typeof row.size === 'number' && row.size > MAX_ONLINE_AUDIO_BYTES) continue;
       const filename = row.path.slice(row.path.lastIndexOf('/') + 1);
       const { name, ext } = archiveFileName(row.path);
       if (ext) {
@@ -177,8 +194,7 @@ async function writeChunks(db, proof, staging) {
       entryIndex++;
       if (entries.length === CHUNK_SIZE) await flushEntries();
     }
-    const directFiles = entryIndex - filesStart;
-    const descendants = children[id].reduce((count, child) => count + child.count, directFiles);
+    const descendants = children[id].reduce((count, child) => count + folders[child.id].expected, directFiles);
     if (descendants !== folder.expected) throw new Error(`The folder count changed for ${folder.path || '/'}.`);
     fileCount += directFiles;
     directoryIndex.push({ path: folder.path, start, count: entryIndex - start });
@@ -188,7 +204,8 @@ async function writeChunks(db, proof, staging) {
     }
   }
   if (entries.length) await flushEntries();
-  if (fileCount !== proof.counts.tracks) throw new Error('The export did not include every catalog track.');
+  if (fileCount !== proof.counts.tracks) throw new Error('The export did not account for every source track.');
+  if (entryIndex - folders.length + 1 !== publishedTracks) throw new Error('The published catalog has an invalid track count.');
   const shards = new Map();
   for (const [key, positions] of postings) {
     const id = archiveBucket(key);
@@ -210,7 +227,8 @@ async function writeChunks(db, proof, staging) {
     digest.update('\n');
   }
   const search = { formats: [...formats].sort(), buckets, ranked: true, aliases: !!aliasPairs.length, titleOrder: true };
-  return { snapshot: digest.digest('hex').slice(0, 24), search, chunks };
+  const counts = { tracks: publishedTracks, uniqueSongIds: firstPositions.size };
+  return { snapshot: digest.digest('hex').slice(0, 24), search, chunks, counts };
 }
 
 export async function exportArchive(input, output) {
@@ -221,7 +239,7 @@ export async function exportArchive(input, output) {
     db.exec('PRAGMA busy_timeout = 5000; BEGIN;');
     await mkdir(output, { recursive: true });
     staging = await mkdtemp(join(output, '.archive-'));
-    const { snapshot, search, chunks } = await writeChunks(db, proof, staging);
+    const { snapshot, search, chunks, counts } = await writeChunks(db, proof, staging);
     const destination = join(output, snapshot);
     try {
       await rename(staging, destination);
@@ -229,7 +247,7 @@ export async function exportArchive(input, output) {
       // A repeated export of the same content reuses the already committed snapshot.
       if (!(await stat(destination).catch(() => undefined))?.isDirectory()) throw error;
     }
-    const manifest = { schemaVersion: ARCHIVE_VERSION, snapshot, counts: proof.counts, chunkSize: CHUNK_SIZE, chunks, search };
+    const manifest = { schemaVersion: ARCHIVE_VERSION, snapshot, counts, chunkSize: CHUNK_SIZE, chunks, search };
     const manifestStaging = await mkdtemp(join(output, '.manifest-'));
     try {
       const temporary = join(manifestStaging, 'manifest.json');

@@ -2,6 +2,8 @@
 
 The collection lives in `public/song/<format>/`, grouped by lowercase file extension. The [JSON catalog](../public/song/catalog.json) records each local path, track page, original URL, chart positions, file size, and SHA-256 hash. Check it first to avoid repeat downloads and reuse verified references.
 
+Import track files up to 4,000,000 bytes inclusive. Check the original file size after downloading or extracting it. Required companion libraries have their own limits.
+
 The first collection contains **168 unique tracks** from 200 entries across two Chiptune.app Top charts. The app plays every format represented in this collection: MIDI, XM, IT, S3M, NSF, NSFE, SPC, GBS, VGZ, and MiniUSF. The three *Super Mario 64* `.miniusf` files share `miniusf/NUS-NSME-USA.usflib`. The catalog lists that companion so both the decks and the Library preview can load it. Keep the companion at its cataloged path and preserve its original filename.
 
 ## Full Chiptune.app metadata snapshot
@@ -12,7 +14,7 @@ The importer traverses the public directory API and writes `catalog.json` and it
 
 A complete scan makes one request per directory and can take hours. The default allows four concurrent directory requests with at least 200 ms between request starts. A server backoff applies to every pending request. Use `--concurrency` and `--interval-ms` to adjust the workload. Successful directory batches update the same SQLite checkpoint used for resuming. The scan fetches metadata and runs independently of the app build.
 
-`npm run build:release` builds the PWA and packages the verified archive under `dist/catalog/chiptune-app/`. SQLite stays in the checkout. The release includes a manifest and small versioned JSON files that the Library reads on demand. The packer checks the directory, track and distinct-ID counts before accepting the snapshot. Its input must cover the entire catalog. To package a verified snapshot held elsewhere, run `npm run build:cloudflare` followed by `npm run catalog:pack -- --input <checkpoint-directory>`. The bundled songs and musicdisk credits remain in `dist/song/catalog.json`.
+`npm run build:release` builds the PWA and packages the verified archive under `dist/catalog/chiptune-app/`. The release omits tracks whose declared size exceeds 4,000,000 bytes. SQLite stays in the checkout with the full source snapshot. The release includes a manifest and small versioned JSON files that the Library reads on demand. The packer checks the directory, track and distinct-ID counts before accepting the snapshot. Its input must cover the entire catalog. To package a verified snapshot held elsewhere, run `npm run build:cloudflare` followed by `npm run catalog:pack -- --input <checkpoint-directory>`. The bundled songs and musicdisk credits remain in `dist/song/catalog.json`.
 
 The archive also indexes file names, paths, formats and source eligibility. Searches accept a partial final word and group matching paths by song ID. The Library requests the relevant index files and track metadata on demand. **Playable** selects formats and source URLs eligible for the audio API. The Worker still validates the audio when requested.
 

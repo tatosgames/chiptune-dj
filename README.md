@@ -38,6 +38,8 @@ Open `?benchmark=arcade` to profile **The King of Speed** on its first read and 
 
 Use `npm run benchmark -- --android --ab` or `npm run benchmark -- --android --arcade` to run either suite with automatic export from an ADB-connected Android phone. Omit `--android` for a local Chrome or Edge run.
 
+Open `?benchmark=magic` and tap **Start audio**, or run `npm run benchmark -- --android --magic` to start it automatically on Android. The suite saves a 64-track fixture mix while Auto DJ prepares the next deck and crossfades. A repeatable simulated network measures retry timing, deck readiness, and shared companion requests. The report includes audio diagnostics and a recording from the device. Fixture downloads stay in memory during the test.
+
 ## Cloudflare deployment
 
 Cloudflare Workers serves the PWA and the Online library API on the same origin. GitHub Actions only runs tests and checks the build.
@@ -55,7 +57,7 @@ npx wrangler@4 whoami
 npm run deploy
 ```
 
-Set the Worker's `AUDIO_TICKET_SECRET` once for Online downloads. `npm run deploy` uses `npm run build:release` to package every path from the completed snapshot. The release step requires a verified full snapshot in `work/chiptune-app-catalog/`. The regular local and CI builds work while an import is still running. A local deploy works from a private checkout. Workers Builds uses `npm run build:auto` instead, which reuses the published snapshot. [Worker setup](worker/README.md) · [Catalog import](doc/SONG-COLLECTION.md#full-chiptuneapp-metadata-snapshot)
+Set the Worker's `AUDIO_TICKET_SECRET` once for Online downloads. `npm run deploy` uses `npm run build:release` to package tracks up to 4 MB from the verified full snapshot in `work/chiptune-app-catalog/`. The regular local and CI builds work while an import is still running. A local deploy works from a private checkout. Workers Builds uses `npm run build:auto` to reuse the published snapshot. The app also applies the 4 MB track limit when reading an older snapshot. [Worker setup](worker/README.md) · [Catalog import](doc/SONG-COLLECTION.md#full-chiptuneapp-metadata-snapshot)
 
 The project owner has authorized the internal and licensed audio assets for this deployment. Vite copies `public/song/`, `public/set/` and the SoundFont into `dist/` with no licensing or network check during compilation. The bundled catalog is available online and individual tracks are cached on demand. If the saved queue is empty, the app starts with the playable catalog and any local imports. Open **Library** to choose the next tracks. Keep any local-only fixtures in `local-demo/`; put tracks intended for this deployment in `public/song/` or `public/set/` and update their manifest. Repository visibility and access to the Cloudflare URL are configured independently.
 

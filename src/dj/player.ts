@@ -575,7 +575,7 @@ export class Player {
     const track = this.tracks[this.nextIndex()];
     if (!track) return;
     if (this.nextPrefetch?.id !== track.id) {
-      const bytes = readTrack(track, 'low');
+      const bytes = readTrack(track, this.autoDj || track.waitAtEnd ? 'high' : 'low');
       // Manual playback can reuse the bytes. A background failure must not stop the live track.
       void bytes.catch(() => {});
       this.nextPrefetch = { id: track.id, bytes, preparing: false };

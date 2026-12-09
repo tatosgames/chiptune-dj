@@ -56,11 +56,11 @@ async function bounded<T>(work: Promise<T>, signal: AbortSignal, detail: string)
   }
 }
 
-function controls(app: HTMLElement, arcadeOnly: boolean) {
+function controls(app: HTMLElement, titleText: string) {
   const panel = document.createElement('section');
   panel.className = 'benchmark-panel';
   const title = document.createElement('h2');
-  title.textContent = arcadeOnly ? 'Arcade load benchmark' : 'Benchmark';
+  title.textContent = titleText;
   const status = document.createElement('p');
   status.setAttribute('role', 'status');
   status.textContent = 'Waiting for audio';
@@ -71,8 +71,8 @@ function controls(app: HTMLElement, arcadeOnly: boolean) {
   stop.textContent = 'Stop';
   stop.disabled = true;
   actions.append(stop);
-  if (!arcadeOnly) {
-    for (const [mode, label] of [['ab', 'Latency A/B'], ['arcade', 'Arcade load']]) {
+  if (titleText === 'Benchmark') {
+    for (const [mode, label] of [['ab', 'Latency A/B'], ['arcade', 'Arcade load'], ['magic', 'Magic Mix with Auto DJ']]) {
       const link = document.createElement('a');
       link.href = `?benchmark=${mode}`;
       link.textContent = label;
@@ -86,9 +86,10 @@ function controls(app: HTMLElement, arcadeOnly: boolean) {
 
 export function mountBenchmark(view: BenchmarkView): void {
   const { app, startBtn, gate, mixer, player, visualizer, params } = view;
-  const arcadeOnly = params.get('benchmark') === 'arcade' ||
-    (params.get('benchmark') === 'runner' && params.get('suite') === 'arcade');
-  const ui = controls(app, arcadeOnly);
+  const mode = params.get('benchmark') === 'runner' ? params.get('suite') : params.get('benchmark');
+  const arcadeOnly = mode === 'arcade';
+  const magicOnly = mode === 'magic';
+  const ui = controls(app, magicOnly ? 'Magic Mix with Auto DJ' : arcadeOnly ? 'Arcade load benchmark' : 'Benchmark');
   const controller = new AbortController();
   const { signal } = controller;
   const telemetry = new BenchmarkTelemetry(mixer, visualizer);
@@ -363,7 +364,14 @@ export function mountBenchmark(view: BenchmarkView): void {
       player.setNormalize(true);
       coverage = await bounded(loadBenchmarkFixtures(), signal, 'Sample manifest timed out');
       assert(coverage.samples.length, 'No benchmark samples are available');
-      if (arcadeOnly) {
+      if (magicOnly) {
+        const { runMagicBenchmark } = await import('./magic-benchmark');
+        notes.push('Magic Mix uses repeatable HTTP fixtures and a simulated 429. Playback and crossfades run on the device.');
+        const fixtures = coverage.samples;
+        coverage = undefined;
+        await runCase('Magic Mix · 64 offline tracks while Auto DJ plays', (data) =>
+          runMagicBenchmark({ player, fixtures, start, signal, data, status: (text) => { ui.status.textContent = text; } }));
+      } else if (arcadeOnly) {
         const fixture = coverage.samples.find(({ profile }) => profile === 'arcade');
         assert(fixture, 'Arcade sample missing');
         coverage = { samples: [fixture], missingFormats: [] };
@@ -394,7 +402,7 @@ export function mountBenchmark(view: BenchmarkView): void {
       notes.push(recording.error);
       cases.push({ name: 'Mix recording', status: 'fail', detail: recording.error });
     } else cases.push({ name: 'Mix recording', status: 'pass' });
-    const report = makeBenchmarkReport(telemetry, { cases, recording, notes, coverage: coverage && {
+    const report = makeBenchmarkReport(telemetry, { cases, recording, notes, coverage: magicOnly ? { suite: 'magic-mix' } : coverage && {
       ...(arcadeOnly ? { suite: 'arcade-load' } : {}),
       fixtureFormats: [...new Set(coverage.samples.map(({ format }) => format))],
       passedFormats: [...new Set(cases.filter(({ status, data }) => status === 'pass' && typeof data?.format === 'string')

@@ -234,6 +234,7 @@ describe('Player with Auto DJ', () => {
     player.setPlaylist(files);
     player.setAutoDj(true);
     await player.playIndex(0);
+    expect(files[1].getData).toHaveBeenCalledExactlyOnceWith('high');
     await player.playIndex(2);
     next.resolve(new ArrayBuffer(8));
     await flush();

@@ -50,7 +50,8 @@ export class LibraryController {
   constructor(
     private readonly library: Library, private readonly player: Player, private readonly mixer: Mixer,
   ) {
-    this.downloads = new MagicDownloads(library, this.online, (id) => this.local.get(id), () => this.render());
+    this.downloads = new MagicDownloads(library, this.online, (id) => this.local.get(id), () => this.render(),
+      () => player.playing);
     this.magic = new MagicMix(this.archive, this.downloads, {
       changed: () => this.render(),
       save: (tracks) => {
@@ -101,6 +102,7 @@ export class LibraryController {
       },
     });
     player.onChange(() => {
+      this.downloads.playbackChanged();
       if (!this.preview.busy && this.updateReference()) this.render();
     });
   }

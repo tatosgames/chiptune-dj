@@ -30,10 +30,29 @@ interface Ticket {
   expires: number;
 }
 
+interface WorkerContext {
+  waitUntil(promise: Promise<unknown>): void;
+}
+
+interface DirectoryFile {
+  path: string;
+  songId?: string;
+  href?: string;
+  size?: number;
+}
+
+type DirectoryLookup = (folder: string, context?: WorkerContext) => Promise<DirectoryFile[]>;
+type RateLimitSource = 'worker' | 'upstream';
+
 const SEARCH_LIMIT = 30;
 const MAX_SEARCH_BYTES = 256 * 1024;
+const MAX_COMPANION_BYTES = 8 * 1024 * 1024;
 // Some upstream folders contain thousands of files and exceed 1 MiB of metadata.
 const MAX_DIRECTORY_BYTES = 4 * 1024 * 1024;
+const DIRECTORY_CACHE_LIMIT = 16;
+const DIRECTORY_CACHE_BYTES = 8 * 1024 * 1024;
+const DIRECTORY_CACHE_MS = 120_000;
+const RATE_LIMIT_SOURCE_HEADER = 'X-Rate-Limit-Source';
 const TICKET_SECONDS = 15 * 60;
 const encoder = new TextEncoder();
 const decoder = new TextDecoder();
@@ -41,18 +60,21 @@ const decoder = new TextDecoder();
 class HttpError extends Error {
   readonly status: number;
   readonly retryAfter?: string;
+  readonly rateLimitSource?: RateLimitSource;
 
-  constructor(status: number, message: string, retryAfter?: string) {
+  constructor(status: number, message: string, retryAfter?: string, rateLimitSource?: RateLimitSource) {
     super(message);
     this.status = status;
     this.retryAfter = retryAfter;
+    this.rateLimitSource = rateLimitSource;
   }
 }
 
-function reply(origin: string | null, status: number, data: unknown, retryAfter?: string): Response {
+function reply(origin: string | null, status: number, data: unknown, retryAfter?: string, rateLimitSource?: RateLimitSource): Response {
   const headers = responseHeaders(origin);
   headers.set('Content-Type', 'application/json; charset=utf-8');
   if (retryAfter) headers.set('Retry-After', retryAfter);
+  if (rateLimitSource) headers.set(RATE_LIMIT_SOURCE_HEADER, rateLimitSource);
   return new Response(JSON.stringify(data), { status, headers });
 }
 
@@ -64,7 +86,7 @@ function responseHeaders(origin: string | null): Headers {
   });
   if (origin) {
     headers.set('Access-Control-Allow-Origin', origin);
-    headers.set('Access-Control-Expose-Headers', 'Retry-After');
+    headers.set('Access-Control-Expose-Headers', `Retry-After, ${RATE_LIMIT_SOURCE_HEADER}`);
   }
   return headers;
 }
@@ -148,7 +170,9 @@ async function requestUpstream(fetcher: typeof fetch, url: string): Promise<Resp
   }
   if (response.status === 200) return response;
   await response.body?.cancel();
-  if (response.status === 429) throw new HttpError(429, 'The source is rate limiting requests', response.headers.get('Retry-After') ?? '60');
+  if (response.status === 429) {
+    throw new HttpError(429, 'The source is rate limiting requests', response.headers.get('Retry-After') ?? '60', 'upstream');
+  }
   if (response.status === 404) throw new HttpError(404, 'The source could not find this file');
   throw new HttpError(502, 'The source could not complete this request');
 }
@@ -163,21 +187,74 @@ function trackFromSearch(row: unknown): SearchItem | undefined {
   return { id, name, file, ext, page: `https://chiptune.app/?play=${encodeURIComponent(id)}` };
 }
 
+function createDirectoryLookup(fetcher: typeof fetch, clock: () => number): DirectoryLookup {
+  const cached = new Map<string, { rows: DirectoryFile[]; bytes: number; expires: number }>();
+  const pending = new Map<string, Promise<DirectoryFile[]>>();
+  let cachedBytes = 0;
+  const forget = (folder: string) => {
+    cachedBytes -= cached.get(folder)?.bytes ?? 0;
+    cached.delete(folder);
+  };
+  const load = async (folder: string) => {
+    const listing = new URL('https://chiptune.app/api/browse');
+    listing.searchParams.set('path', folder);
+    const data = await readLimited(await requestUpstream(fetcher, listing.href), MAX_DIRECTORY_BYTES);
+    const received = JSON.parse(decoder.decode(data)) as unknown;
+    if (!Array.isArray(received)) throw new HttpError(502, 'The source returned an invalid catalog directory');
+    const rows: DirectoryFile[] = [];
+    for (const row of received) {
+      if (row?.type === 'file' && typeof row.path === 'string') {
+        rows.push({
+          path: row.path,
+          songId: typeof row.songId === 'string' ? row.songId : undefined,
+          href: typeof row.href === 'string' ? row.href : undefined,
+          size: typeof row.size === 'number' ? row.size : undefined,
+        });
+      }
+    }
+
+    // Keep only public metadata; responses, origin-bound tickets and errors stay request-scoped.
+    forget(folder);
+    cached.set(folder, { rows, bytes: data.byteLength, expires: clock() + DIRECTORY_CACHE_MS });
+    cachedBytes += data.byteLength;
+    for (const oldest of cached.keys()) {
+      if (cached.size <= DIRECTORY_CACHE_LIMIT && cachedBytes <= DIRECTORY_CACHE_BYTES) break;
+      forget(oldest);
+    }
+    return rows;
+  };
+  return async (folder, context) => {
+    const hit = cached.get(folder);
+    if (hit && hit.expires > clock()) {
+      cached.delete(folder);
+      cached.set(folder, hit);
+      return hit.rows;
+    }
+    if (hit) forget(folder);
+    const running = pending.get(folder);
+    if (running) return running;
+    if (pending.size >= DIRECTORY_CACHE_LIMIT) return load(folder);
+    const lookup = load(folder).finally(() => pending.delete(folder));
+    pending.set(folder, lookup);
+    // Other requests may be waiting for this folder if the first client disconnects.
+    context?.waitUntil(lookup.then(() => undefined, () => undefined));
+    return lookup;
+  };
+}
+
 /**
  * URL of a companion file named relative to a track. The folder listing gives the file's real spelling (MDX songs often
  * name their PDX in another case); without a listing match the name is used as written.
  */
-async function findCompanion(fetcher: typeof fetch, trackUrl: string, name: string, ext: string): Promise<string> {
+async function findCompanion(readDirectory: DirectoryLookup, trackUrl: string, name: string, ext: string,
+  context?: WorkerContext): Promise<string> {
   const trackParts = new URL(trackUrl).pathname.slice('/music/'.length).split('/').map(decodeURIComponent);
   const parts = [...trackParts.slice(0, -1), ...name.split('/')];
   const folder = parts.slice(0, -1).join('/');
   const wanted = parts.join('/').toLowerCase();
-  const listing = new URL('https://chiptune.app/api/browse');
-  listing.searchParams.set('path', folder);
   try {
-    const rows = JSON.parse(decoder.decode(await readLimited(await requestUpstream(fetcher, listing.href), MAX_DIRECTORY_BYTES)));
-    const row = Array.isArray(rows) ? rows.find((entry) => entry?.type === 'file' && typeof entry.path === 'string'
-      && entry.path.toLowerCase() === wanted) : undefined;
+    const rows = await readDirectory(folder, context);
+    const row = rows.find((entry) => entry.path.toLowerCase() === wanted);
     const href = row && companionUrl(row.href, ext);
     if (href) return href;
   } catch (error) {
@@ -194,8 +271,9 @@ function catalogFile(path: string | null): path is string {
 }
 
 export function createWorker(fetcher: typeof fetch = fetch, clock: () => number = Date.now) {
+  const readDirectory = createDirectoryLookup(fetcher, clock);
   return {
-    async fetch(request: Request, env: Env): Promise<Response> {
+    async fetch(request: Request, env: Env, context?: WorkerContext): Promise<Response> {
       const url = new URL(request.url);
       const onApp = url.pathname.startsWith('/api/');
       const suppliedOrigin = request.headers.get('Origin');
@@ -218,7 +296,9 @@ export function createWorker(fetcher: typeof fetch = fetch, clock: () => number 
         const isSearch = route === '/search';
         const limiter = route === '/audio' || route === '/companion' ? env.AUDIO_LIMIT : env.SEARCH_LIMIT;
         const ip = request.headers.get('CF-Connecting-IP') || 'local';
-        if (!(await limiter.limit({ key: ip })).success) throw new HttpError(429, 'Too many requests. Try again shortly.', '60');
+        if (!(await limiter.limit({ key: ip })).success) {
+          throw new HttpError(429, 'Too many requests. Try again shortly.', '60', 'worker');
+        }
         const now = Math.floor(clock() / 1000);
         if (isSearch) {
           const rawQuery = url.searchParams.get('q')?.trim() ?? '';
@@ -249,15 +329,14 @@ export function createWorker(fetcher: typeof fetch = fetch, clock: () => number 
           const id = url.searchParams.get('id');
           const file = url.searchParams.get('path');
           if (!id || !/^[\w-]{1,64}$/.test(id) || !catalogFile(file)) throw new HttpError(400, 'Invalid catalog reference');
-          const upstream = new URL('https://chiptune.app/api/browse');
-          upstream.searchParams.set('path', file.split('/').slice(0, -1).join('/'));
-          const data = JSON.parse(decoder.decode(await readLimited(await requestUpstream(fetcher, upstream.href), MAX_DIRECTORY_BYTES)));
-          if (!Array.isArray(data)) throw new HttpError(502, 'The source returned an invalid catalog directory');
-          const row = data.find((entry) => entry?.type === 'file' && entry.songId === id && entry.path === file);
+          const rows = await readDirectory(file.split('/').slice(0, -1).join('/'), context);
+          const row = rows.find((entry) => entry.songId === id && entry.path === file);
           const item = row && trackFromSearch({ song_id: row.songId, file: row.path });
-          if (!item) throw new HttpError(404, 'The source could not find this track');
+          if (!row || !item) throw new HttpError(404, 'The source could not find this track');
           if (!archiveAudioSizeAllowed(row.size)) {
-            if (row.size > MAX_ONLINE_AUDIO_BYTES) throw new HttpError(413, 'This audio file exceeds the online size limit');
+            if (typeof row.size === 'number' && row.size > MAX_ONLINE_AUDIO_BYTES) {
+              throw new HttpError(413, 'This audio file exceeds the online size limit');
+            }
             throw new HttpError(422, 'This file contains no audio');
           }
           const href = audioUrl(row.href, item.ext);
@@ -275,8 +354,8 @@ export function createWorker(fetcher: typeof fetch = fetch, clock: () => number 
           const name = url.searchParams.get('name');
           if (!catalogFile(name) || name.length > 255) throw new HttpError(400, 'Invalid companion name');
           const ext = name.match(/\.([a-z0-9]{1,12})$/i)?.[1].toUpperCase() ?? '';
-          const href = await findCompanion(fetcher, ticket.url, name, ext);
-          const data = await readLimited(await requestUpstream(fetcher, href), MAX_ONLINE_AUDIO_BYTES);
+          const href = await findCompanion(readDirectory, ticket.url, name, ext, context);
+          const data = await readLimited(await requestUpstream(fetcher, href), MAX_COMPANION_BYTES);
           if (!validDownload(new Uint8Array(data), ext)) throw new HttpError(502, 'The source did not return the expected companion file');
           const headers = responseHeaders(origin);
           headers.set('Content-Type', 'application/octet-stream');
@@ -288,7 +367,9 @@ export function createWorker(fetcher: typeof fetch = fetch, clock: () => number 
         headers.set('Content-Type', 'application/octet-stream');
         return new Response(data, { headers });
       } catch (error) {
-        if (error instanceof HttpError) return reply(origin, error.status, { error: error.message }, error.retryAfter);
+        if (error instanceof HttpError) {
+          return reply(origin, error.status, { error: error.message }, error.retryAfter, error.rateLimitSource);
+        }
         return reply(origin, 502, { error: 'The music source is unavailable. Try again shortly.' });
       }
     },

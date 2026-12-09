@@ -19,6 +19,7 @@ describe('online ticket renewal', () => {
   });
 
   afterEach(() => {
+    vi.useRealTimers();
     vi.unstubAllEnvs();
     vi.unstubAllGlobals();
   });
@@ -59,7 +60,7 @@ describe('online ticket renewal', () => {
     await expect(library.download(saved)).rejects.toMatchObject({ message: expect.stringContaining('catalog folder') });
     await expect(library.download(saved)).rejects.toMatchObject({ message: expect.stringContaining('empty') });
     await expect(library.download({ ...saved, ticket: 'valid' })).rejects.toMatchObject({
-      message: expect.stringContaining('8 MiB'),
+      message: expect.stringContaining('4 MB'),
     });
     expect(request.mock.calls.map(([url]) => new URL(url).pathname)).toEqual(['/api/track', '/api/track', '/api/audio']);
   });
@@ -128,5 +129,76 @@ describe('online ticket renewal', () => {
     await library.download(first);
     expect(request.mock.calls.map(([url]) => new URL(url).searchParams.get('ticket')))
       .toEqual(['ticket-1', 'ticket-2', 'ticket-3', 'ticket-1']);
+  });
+
+  it('shares in-flight and cached companions only in the same source folder', async () => {
+    const tag = new TextEncoder().encode('[TAG]_lib=Shared.gsflib');
+    const psf = new Uint8Array(16 + tag.length);
+    psf.set([0x50, 0x53, 0x46, 0x22]);
+    psf.set(tag, 16);
+    const library = new OnlineLibrary();
+    const track = (id: number, folder: string) => ({
+      ...saved, id: `chiptune:${id}`, ext: 'MINIGSF',
+      description: `GBA/${folder}/Track${id}.minigsf`, ticket: `ticket-${id}`,
+    });
+    request.mockImplementation(async (input) => {
+      const url = new URL(input);
+      if (url.pathname === '/api/audio') return new Response(psf);
+      return new Response(url.searchParams.get('ticket') === 'ticket-4' ? 'other' : 'shared');
+    });
+    const [first, second] = await Promise.all([
+      library.companions(track(1, 'Album')), library.companions(track(2, 'Album')),
+    ]);
+    structuredClone(first['Shared.gsflib'], { transfer: [first['Shared.gsflib']] });
+    expect(new TextDecoder().decode(second['Shared.gsflib'])).toBe('shared');
+    expect(new TextDecoder().decode((await library.companions(track(3, 'Album')))['Shared.gsflib'])).toBe('shared');
+    expect(new TextDecoder().decode((await library.companions(track(4, 'Other')))['Shared.gsflib'])).toBe('other');
+    expect(request.mock.calls.filter(([url]) => new URL(url).pathname === '/api/companion')).toHaveLength(2);
+  });
+
+  it('paces background requests and keeps audio moving during a lookup cooldown', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(0);
+    const arrivals: [string, string | null, number][] = [];
+    request.mockImplementation(async (input) => {
+      const url = new URL(input);
+      const id = url.searchParams.get('id') ?? url.searchParams.get('ticket');
+      arrivals.push([url.pathname, id, Date.now()]);
+      if (url.pathname === '/api/track') {
+        return id === '42' && arrivals.length === 1
+          ? new Response(null, { status: 429, headers: { 'Retry-After': '1' } })
+          : Response.json(item);
+      }
+      return new Response('midi');
+    });
+    const library = new OnlineLibrary({ backgroundIntervalMs: 200 });
+    const waiting = vi.fn();
+    const offline = library.download(saved, { priority: () => 'background', waiting });
+    const ready = library.download({ ...saved, id: 'chiptune:43', ticket: 'ready' }, { priority: () => 'background' });
+    const delayed = library.download({ ...saved, id: 'chiptune:44', ticket: 'other' }, { priority: () => 'background' });
+    await vi.advanceTimersByTimeAsync(2000);
+    await Promise.all([offline, ready, delayed]);
+    expect(waiting).toHaveBeenCalledWith(1000, 'lookup');
+    expect(arrivals).toEqual([
+      ['/api/track', '42', 0], ['/api/audio', 'ready', 0], ['/api/audio', 'other', 200],
+      ['/api/track', '42', 1000], ['/api/audio', 'fresh', 1000],
+    ]);
+  });
+
+  it('promotes a shared audio request when the deck joins a paced download', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(0);
+    request.mockImplementation(async () => new Response('midi'));
+    const library = new OnlineLibrary({ backgroundIntervalMs: 2000 });
+    const preload = { priority: () => 'background' as const };
+    await library.download({ ...saved, ticket: 'first' }, preload);
+    const next = { ...saved, id: 'chiptune:43', ticket: 'next' };
+    const offline = library.download(next, preload);
+    await vi.advanceTimersByTimeAsync(50);
+    expect(request).toHaveBeenCalledOnce();
+    const deck = library.download(next, { priority: () => 'playback' });
+    await vi.advanceTimersByTimeAsync(100);
+    expect(await Promise.all([offline, deck])).toHaveLength(2);
+    expect(request).toHaveBeenCalledTimes(2);
   });
 });

@@ -6,7 +6,7 @@ import { DatabaseSync } from 'node:sqlite';
 import test from 'node:test';
 import { exportArchive } from './export-chiptune-archive.mjs';
 import { run } from './import-chiptune-catalog.mjs';
-import { archiveBucket, archivePlayableSource, archiveTerms } from '../src/library/archive-index.mjs';
+import { MAX_ONLINE_AUDIO_BYTES, archiveBucket, archivePlayableSource, archiveTerms } from '../src/library/archive-index.mjs';
 
 const directory = (path, count) => ({ path, count, type: 'directory' });
 const track = (path, songId) => ({
@@ -124,6 +124,38 @@ test('indexes normalized title and folder words, formats and compatible source p
   assert.ok(manifest.search.aliases);
   assert.deepEqual(aliasPairs, [3, 2, 4, 1]);
   assert.equal(archivePlayableSource(catalog[0].href, null), undefined);
+});
+
+test('excludes only oversized paths and rebuilds counts and postings for retained aliases', async (t) => {
+  const music = 'Music';
+  const album = 'Music/Album';
+  const within = { ...track('Music/Boundary.xm', 'shared'), size: MAX_ONLINE_AUDIO_BYTES };
+  const noSize = { ...track('Music/Album/Unknown.xm', 'shared'), size: null };
+  const zero = { ...track('Music/Album/Zero.xm', 'zero'), size: 0 };
+  const oversized = (path, id) => ({ ...track(path, id), size: MAX_ONLINE_AUDIO_BYTES + 1 });
+  const { input, output } = await fixture(t, new Map([
+    ['', [directory(music, 5), oversized('OversizedRoot.mod', 'root')]],
+    [music, [directory(album, 3), oversized('Music/AliasTooLarge.mod', 'shared'), within]],
+    [album, [oversized('Music/Album/AlbumTooLarge.it', 'excluded'), noSize, zero]],
+  ]), 6, 4);
+  const manifest = await exportArchive(input, output);
+  assert.deepEqual(manifest.counts, { tracks: 3, uniqueSongIds: 2 });
+  assert.deepEqual(manifest.search.formats, ['xm']);
+  const chunks = join(output, manifest.snapshot);
+  const folders = await readJson(join(chunks, 'folders-0.json'));
+  const entries = await readJson(join(chunks, 'entries-0.json'));
+  assert.deepEqual(folders, [
+    { path: '', start: 0, count: 1 },
+    { path: music, start: 1, count: 2 },
+    { path: album, start: 3, count: 2 },
+  ]);
+  assert.deepEqual(entries.filter(({ type }) => type === 'directory').map(({ count }) => count), [3, 2]);
+  assert.deepEqual(entries.filter(({ type }) => type === 'file').map(({ path, size, position }) => [path, size, position]),
+    [within, noSize, zero].map(({ path, size, idx }) => [path, size, idx]));
+  const formatPostings = await readJson(join(chunks, `search-${archiveBucket('f:xm')}.json`));
+  assert.deepEqual(formatPostings['f:xm'], [2, 3, 4]);
+  assert.deepEqual(await readJson(join(chunks, 'aliases-0.json')), [3, 2]);
+  assert.deepEqual((await readJson(join(input, 'verified.json'))).counts, { tracks: 6, uniqueSongIds: 4 });
 });
 
 test('accepts a legacy completed checkpoint and rejects pending directories even with a proof', async (t) => {

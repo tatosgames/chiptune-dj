@@ -3,6 +3,7 @@ import { reportError } from '../error-center';
 import type { Track } from '../dj/player';
 import { detectFormat, isCompanionExtension, playableExtension } from '../formats/registry';
 import { readTags, type TrackTags } from '../formats/tags';
+import { archiveAudioSizeAllowed } from './archive-index.mjs';
 import { chiptunePage, EMPTY_COLLECTION_STATE, type CollectionState, type CollectionTrack } from './collection';
 import { readMidiTempo } from './midi-tempo';
 import { companionReferences, localPsfCompanions, psfLibraryNames, resolveCompanions } from './psf-companions';
@@ -146,14 +147,14 @@ export class Library {
       const [res, keys] = await Promise.all([fetch(`${base}catalog.json`), this.catalogKeys(base)]);
       if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const { tracks, dependencies, musicdisks } = await res.json() as { tracks: {
-        id: string; file?: string; name: string; platform?: string; game?: string;
+        id: string; file?: string; bytes?: number; name: string; platform?: string; game?: string;
         artist?: string; catalog_path?: string; bpm?: CollectionTrack['bpm']; tempo?: { bpm?: number };
         page?: string; format?: string; musicdisks?: { id: string }[];
         dependencies?: string[]; duration_ms?: number;
       }[]; dependencies?: { file: string }[]; musicdisks?: { id: string; title: string }[] };
       const knownCompanions = new Set(dependencies?.map(({ file }) => file));
       const releaseTitles = new Map(musicdisks?.map(({ id, title }) => [id, title]));
-      return tracks.map((track) => {
+      return tracks.filter(({ bytes }) => archiveAudioSizeAllowed(bytes)).map((track) => {
         const file = track.file;
         const releases = track.musicdisks?.map(({ id }) => releaseTitles.get(id)).filter(Boolean).join(' · ');
         if (!file) {

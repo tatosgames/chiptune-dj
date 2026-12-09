@@ -1,7 +1,7 @@
 import { AppError } from '../errors';
 import type { CollectionTrack } from './collection';
 import type { Library, LibraryTrack, MagicAudio } from './library';
-import type { OnlineLibrary } from './online';
+import type { OnlineDownloadOptions, OnlineLibrary } from './online';
 
 export type { MagicAudio } from './library';
 
@@ -21,10 +21,10 @@ interface Preparation {
   track: CollectionTrack;
   waiters: Set<Waiter>;
   running: boolean;
-  wake?: () => void;
+  retryAt: { lookup: number; audio: number };
 }
 
-const MAX_ACTIVE = 2;
+const MAX_BACKGROUND = 2;
 const MAX_READY = 8;
 const MAX_READY_BYTES = 32 * 1024 * 1024;
 const keyOf = (track: CollectionTrack) => JSON.stringify([track.id, track.ext.toUpperCase()]);
@@ -42,6 +42,10 @@ function copyAudio(audio: MagicAudio): MagicAudio {
   };
 }
 
+function urgent(job: Preparation): boolean {
+  return [...job.waiters].some(({ priority }) => priority === 'high');
+}
+
 /** Shared audio preparation for Magic Mix previews, offline saves and queued remote tracks. */
 export class MagicDownloads {
   private readonly pending = new Map<string, Preparation>();
@@ -50,15 +54,22 @@ export class MagicDownloads {
   private tracks = new Map<string, CollectionTrack>();
   private offlineHydration?: Promise<void>;
   private readyBytes = 0;
-  private active = 0;
-  private retryAt = 0;
+  private wasPlaying = false;
 
   constructor(
     private readonly storage: Storage,
     private readonly online: Source,
     private readonly local: (id: string) => LibraryTrack | undefined,
     private readonly changed: () => void,
+    private readonly isPlaying: () => boolean = () => false,
   ) {}
+
+  playbackChanged(): void {
+    const playing = this.isPlaying();
+    if (playing === this.wasPlaying) return;
+    this.wasPlaying = playing;
+    this.pump();
+  }
 
   async setTracks(tracks: readonly CollectionTrack[]): Promise<void> {
     this.tracks = new Map(tracks.map((track) => [keyOf(track), track]));
@@ -84,7 +95,9 @@ export class MagicDownloads {
   }
 
   waitingForRateLimit(): boolean {
-    return this.pending.size > 0 && Date.now() < this.retryAt;
+    const now = Date.now();
+    return [...this.pending.values()].some(({ waiters, retryAt }) => waiters.size > 0 &&
+      (retryAt.lookup > now || retryAt.audio > now));
   }
 
   async prepare(track: CollectionTrack, priority: Priority = 'normal', signal?: AbortSignal): Promise<MagicAudio> {
@@ -132,13 +145,13 @@ export class MagicDownloads {
     }
 
     return new Promise<MagicAudio>((resolve, reject) => {
-      const job = this.pending.get(key) ?? { track, waiters: new Set<Waiter>(), running: false };
+      const job = this.pending.get(key) ?? {
+        track, waiters: new Set<Waiter>(), running: false, retryAt: { lookup: 0, audio: 0 },
+      };
       const cancel = () => {
         job.waiters.delete(waiter);
-        if (!job.waiters.size) {
-          if (!job.running) this.pending.delete(key);
-          job.wake?.();
-        }
+        if (!job.waiters.size && !job.running) this.pending.delete(key);
+        this.pump();
         reject(signal?.reason);
       };
       const waiter: Waiter = {
@@ -152,20 +165,27 @@ export class MagicDownloads {
   }
 
   private pump(): void {
-    while (this.active < MAX_ACTIVE) {
-      const waiting = [...this.pending].filter(([, job]) => !job.running);
-      const next = waiting.find(([, job]) => [...job.waiters].some(({ priority }) => priority === 'high')) ?? waiting[0];
-      if (!next) return;
-      const [key, job] = next;
-      this.active++;
-      job.running = true;
-      void this.run(key, job);
+    const waiting = [...this.pending].filter(([, job]) => !job.running);
+    const running = [...this.pending.values()].filter((job) => job.running);
+    const foreground = waiting.find(([, job]) => urgent(job));
+    if (foreground && !running.some(urgent)) this.start(...foreground);
+    let remaining = (this.isPlaying() ? 1 : MAX_BACKGROUND) - running.filter((job) => !urgent(job)).length;
+    for (const [key, job] of waiting) {
+      if (remaining <= 0) break;
+      if (urgent(job)) continue;
+      remaining--;
+      this.start(key, job);
     }
+  }
+
+  private start(key: string, job: Preparation): void {
+    job.running = true;
+    void this.run(key, job);
   }
 
   private async run(key: string, job: Preparation): Promise<void> {
     try {
-      const priority = [...job.waiters].some((waiter) => waiter.priority === 'high') ? 'high' : 'low';
+      const priority = urgent(job) ? 'high' : 'low';
       const audio = await this.load(job, priority);
       if ([...job.waiters].some(({ keepReady }) => keepReady)) this.remember(key, audio);
       for (const waiter of job.waiters) waiter.resolve(audio);
@@ -174,9 +194,8 @@ export class MagicDownloads {
     } finally {
       for (const waiter of job.waiters) waiter.cleanup();
       this.pending.delete(key);
-      this.active--;
       this.pump();
-      if (Date.now() < this.retryAt && !this.pending.size) this.changed();
+      if (job.retryAt.lookup || job.retryAt.audio) this.changed();
     }
   }
 
@@ -207,21 +226,25 @@ export class MagicDownloads {
       const [data, companions] = await Promise.all([local.getData(priority), local.getCompanions?.(priority)]);
       return { data, companions };
     }
+    const options: OnlineDownloadOptions = {
+      priority: () => job.waiters.size ? (urgent(job) ? 'playback' : 'background') : undefined,
+      waiting: (until, group) => {
+        if (job.retryAt[group] === until) return;
+        job.retryAt[group] = until;
+        this.changed();
+      },
+    };
     let retried = false;
     while (job.waiters.size) {
-      await this.waitForRateLimit(job);
-      if (!job.waiters.size) break;
       try {
-        const [data, companions] = await Promise.all([this.online.download(track), this.online.companions(track)]);
+        const [data, companions] = await Promise.all([
+          this.online.download(track, options), this.online.companions(track, options),
+        ]);
         return { data, companions };
       } catch (error) {
         const status = error instanceof AppError ? error.details.status : undefined;
-        const retryAfter = error instanceof AppError ? error.details.retryAfterMs : undefined;
-        if (status === 413 || status === 422) throw error;
-        if (typeof retryAfter === 'number' && status === 429) {
-          this.retryAt = Math.max(this.retryAt, Date.now() + retryAfter);
-          this.changed();
-        } else if (!retried && (error instanceof TypeError || (error instanceof AppError && error.code === 'NETWORK_FAILED'))) {
+        if (status === 413 || status === 422 || status === 429) throw error;
+        if (!retried && (error instanceof TypeError || (error instanceof AppError && error.code === 'NETWORK_FAILED'))) {
           retried = true;
         } else {
           throw error;
@@ -229,21 +252,6 @@ export class MagicDownloads {
       }
     }
     throw new AppError('NETWORK_FAILED', 'Magic Mix download cancelled');
-  }
-
-  private async waitForRateLimit(job: Preparation): Promise<void> {
-    const waiting = Date.now() < this.retryAt;
-    while (job.waiters.size && Date.now() < this.retryAt) {
-      await new Promise<void>((resolve) => {
-        const timer = setTimeout(() => job.wake?.(), Math.min(60_000, this.retryAt - Date.now()));
-        job.wake = () => {
-          clearTimeout(timer);
-          job.wake = undefined;
-          resolve();
-        };
-      });
-    }
-    if (waiting) this.changed();
   }
 
   private remember(key: string, audio: MagicAudio): void {

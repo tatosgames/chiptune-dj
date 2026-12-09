@@ -102,7 +102,7 @@ export function archiveBucket(key) {
   return (hash >>> 0) % 4095;
 }
 
-export const MAX_ONLINE_AUDIO_BYTES = 8 * 1024 * 1024;
+export const MAX_ONLINE_AUDIO_BYTES = 4_000_000;
 
 /** Some older listings lack a size. The Worker still validates the downloaded response. */
 export function archiveAudioSizeAllowed(size) {

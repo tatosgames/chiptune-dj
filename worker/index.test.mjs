@@ -11,7 +11,7 @@ const midi = Uint8Array.from([77, 84, 104, 100, 0, 0, 0, 6, 0, 0, 0, 1, 0, 96]);
 const allow = { limit: async () => ({ success: true }) };
 const sample = { song_id: 'zGhsTVqj', file: 'Game MIDI/Sonic/Sonicboom.mid', href: SOURCE };
 
-function harness(audio = () => new Response(midi), items = [sample], browsePadding = 0) {
+function harness(audio = () => new Response(midi), items = [sample], browsePadding = 0, browseResponse) {
   const calls = [];
   let time = NOW;
   const env = {
@@ -28,6 +28,7 @@ function harness(audio = () => new Response(midi), items = [sample], browsePaddi
         const rows = items.map((item) => ({
           type: 'file', path: item.file, songId: item.song_id, href: item.href, size: item.size,
         }));
+        if (browseResponse) return browseResponse(rows);
         return browsePadding ? new Response(JSON.stringify(rows) + ' '.repeat(browsePadding)) : Response.json(rows);
       }
       return Response.json({ items, total: items.length });
@@ -39,8 +40,8 @@ function harness(audio = () => new Response(midi), items = [sample], browsePaddi
     calls,
     env,
     advance(ms) { time += ms; },
-    get(path, { origin = ORIGIN, headers, ...init } = {}) {
-      return worker.fetch(new Request(`https://test.workers.dev${path}`, { ...init, headers: headers ?? { Origin: origin } }), env);
+    get(path, { origin = ORIGIN, headers, context, ...init } = {}) {
+      return worker.fetch(new Request(`https://test.workers.dev${path}`, { ...init, headers: headers ?? { Origin: origin } }), env, context);
     },
   };
 }
@@ -152,6 +153,82 @@ test('refreshes an audio ticket from a large catalog directory', async () => {
   assert.deepEqual(new Uint8Array(await audio.arrayBuffer()), midi);
 });
 
+test('shares concurrent catalog requests for a folder and expires successful listings', async () => {
+  const second = { song_id: 'another', file: 'Game MIDI/Sonic/Another.mid', href: 'https://gifx.co/music/Game%20MIDI/Sonic/Another.mid' };
+  let release;
+  const loading = new Promise((resolve) => { release = resolve; });
+  let requested;
+  const started = new Promise((resolve) => { requested = resolve; });
+  const worker = harness(undefined, [sample, second], 0, async (rows) => {
+    requested();
+    await loading;
+    return Response.json(rows);
+  });
+  const lookup = (song, options) => worker.get(`/track?${new URLSearchParams({ id: song.song_id, path: song.file })}`, options);
+  const held = [];
+  const context = { waitUntil: (promise) => held.push(promise) };
+  const first = lookup(sample, { context });
+  await started;
+  const concurrent = lookup(second, { origin: SECOND_ORIGIN, context });
+  await new Promise((resolve) => setImmediate(resolve));
+  release();
+  const [a, b] = await Promise.all([first, concurrent].map(async (response) => (await response).json()));
+  assert.equal(held.length, 1, 'the leader owns the shared lookup lifetime');
+  await Promise.all(held);
+  assert.ok(a.ticket);
+  assert.ok(b.ticket);
+  assert.equal(worker.calls.length, 1);
+  assert.equal((await worker.get(`/audio?ticket=${b.ticket}`)).status, 400, 'shared folder data still gets origin-bound tickets');
+  assert.equal((await lookup(sample)).status, 200);
+  assert.equal(worker.calls.length, 1);
+
+  worker.env.SEARCH_LIMIT = { limit: async () => ({ success: false }) };
+  assert.equal((await lookup(sample)).status, 429, 'a cache hit still uses the configured rate limiter');
+  worker.env.SEARCH_LIMIT = allow;
+  worker.advance(121_000);
+  assert.equal((await lookup(sample)).status, 200);
+  assert.equal(worker.calls.length, 2);
+});
+
+test('evicts folder metadata when the cache entry limit is reached', async () => {
+  const songs = Array.from({ length: 17 }, (_, i) => ({
+    song_id: `song-${i}`, file: `Game MIDI/Folder ${i}/Song.mid`, href: `https://gifx.co/music/Game%20MIDI/Folder%20${i}/Song.mid`,
+  }));
+  const worker = harness(undefined, songs);
+  const lookup = (song) => worker.get(`/track?${new URLSearchParams({ id: song.song_id, path: song.file })}`);
+  for (const song of songs) assert.equal((await lookup(song)).status, 200);
+  assert.equal((await lookup(songs.at(-1))).status, 200);
+  assert.equal(worker.calls.length, 17);
+  assert.equal((await lookup(songs[0])).status, 200);
+  assert.equal(worker.calls.length, 18);
+});
+
+test('bounds total cached directory metadata independently of the entry count', async () => {
+  const songs = Array.from({ length: 3 }, (_, i) => ({
+    song_id: `song-${i}`, file: `Game MIDI/Folder ${i}/Song.mid`, href: `https://gifx.co/music/Game%20MIDI/Folder%20${i}/Song.mid`,
+  }));
+  const worker = harness(undefined, songs, 3 * 1024 * 1024);
+  const lookup = (song) => worker.get(`/track?${new URLSearchParams({ id: song.song_id, path: song.file })}`);
+  for (const song of songs) assert.equal((await lookup(song)).status, 200);
+  assert.equal((await lookup(songs[1])).status, 200);
+  assert.equal(worker.calls.length, 3);
+  assert.equal((await lookup(songs[0])).status, 200);
+  assert.equal(worker.calls.length, 4);
+});
+
+test('allows another catalog lookup after upstream throttling', async () => {
+  let limited = true;
+  const worker = harness(undefined, [sample], 0, (rows) => limited
+    ? new Response(null, { status: 429, headers: { 'Retry-After': '20' } }) : Response.json(rows));
+  const path = `/track?${new URLSearchParams({ id: sample.song_id, path: sample.file })}`;
+  const response = await worker.get(path);
+  assert.equal(response.status, 429);
+  assert.equal(response.headers.get('X-Rate-Limit-Source'), 'upstream');
+  limited = false;
+  assert.equal((await worker.get(path)).status, 200);
+  assert.equal(worker.calls.length, 2);
+});
+
 test('keeps catalog directory responses bounded when no length is declared', async () => {
   const worker = harness(undefined, [sample], 4 * 1024 * 1024);
   const path = `/track?id=${sample.song_id}&path=${encodeURIComponent(sample.file)}`;
@@ -160,7 +237,7 @@ test('keeps catalog directory responses bounded when no length is declared', asy
 });
 
 test('excludes audio with a known unusable size from search and exact lookup', async () => {
-  const maxBytes = 8 * 1024 * 1024;
+  const maxBytes = 4_000_000;
   const sized = (id, size) => ({
     song_id: id, file: `Game MIDI/Sonic/${id}.mid`, href: `https://gifx.co/music/Game%20MIDI/Sonic/${id}.mid`, size,
   });
@@ -199,6 +276,8 @@ test('enforces CORS, routes, methods, rates and query size', async () => {
   const retry = await worker.get('/search?q=Sonic');
   assert.equal(retry.status, 429);
   assert.equal(retry.headers.get('Retry-After'), '60');
+  assert.equal(retry.headers.get('X-Rate-Limit-Source'), 'worker');
+  assert.match(retry.headers.get('Access-Control-Expose-Headers'), /X-Rate-Limit-Source/i);
   assert.equal(worker.calls.length, 0);
 });
 
@@ -206,8 +285,8 @@ test('rejects upstream redirects, text responses and oversized audio', async () 
   for (const [status, response] of [
     [502, Response.redirect('https://unrelated.example/file.mid')],
     [502, new Response('<html>not an audio file</html>')],
-    [413, new Response(midi, { headers: { 'Content-Length': String(8 * 1024 * 1024 + 1) } })],
-    [413, new Response(new Uint8Array(8 * 1024 * 1024 + 1))],
+    [413, new Response(midi, { headers: { 'Content-Length': '4000001' } })],
+    [413, new Response(new Uint8Array(4_000_001))],
   ]) {
     const worker = harness(() => response);
     const ticket = await firstTicket(worker);
@@ -222,6 +301,7 @@ test('propagates upstream throttling without converting it into a generic error'
   const reply = await worker.get(`/audio?ticket=${ticket}`);
   assert.equal(reply.status, 429);
   assert.equal(reply.headers.get('Retry-After'), '20');
+  assert.equal(reply.headers.get('X-Rate-Limit-Source'), 'upstream');
 });
 
 test('serves the PDX bank an MDX song names, found case-insensitively in its folder', async () => {
@@ -233,7 +313,8 @@ test('serves the PDX bank an MDX song names, found case-insensitively in its fol
   const bank = { song_id: 'bank', file: 'X68000/Game/bank.pdx', href: 'https://gifx.co/music/X68000/Game/bank.pdx' };
   const worker = harness(() => new Response(worker.lastUrl?.endsWith('.pdx') ? pdxBytes : mdxBytes), [song, bank]);
   const originalGet = worker.get.bind(worker);
-  const ticket = await firstTicket(worker);
+  const track = await originalGet(`/track?${new URLSearchParams({ id: song.song_id, path: song.file })}`);
+  const { ticket } = await track.json();
   assert.ok(ticket, 'MDX songs are playable online');
   worker.lastUrl = 'x.mdx';
   assert.equal((await originalGet(`/audio?ticket=${encodeURIComponent(ticket)}`)).status, 200);
@@ -243,6 +324,7 @@ test('serves the PDX bank an MDX song names, found case-insensitively in its fol
   assert.deepEqual(new Uint8Array(await response.arrayBuffer()), pdxBytes);
   const fetched = worker.calls.at(-1).url.href;
   assert.equal(fetched, bank.href, 'the listing gives the real spelling');
+  assert.equal(worker.calls.filter(({ url }) => url.pathname === '/api/browse').length, 1);
   assert.equal((await originalGet(`/companion?ticket=${encodeURIComponent(ticket)}&name=../secret.pdx`)).status, 400);
   assert.equal((await originalGet(`/companion?ticket=${encodeURIComponent(ticket)}&name=other.mid`)).status, 400);
 });

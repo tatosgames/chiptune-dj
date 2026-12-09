@@ -8,6 +8,8 @@ from pathlib import Path
 import unicodedata
 from urllib.parse import urlsplit
 
+MAX_TRACK_BYTES = 4_000_000  # Same track limit as src/library/archive-index.mjs.
+
 
 def is_https(url: str) -> bool:
     parts = urlsplit(url)
@@ -30,6 +32,10 @@ def verify_catalog(catalog_path: Path) -> tuple[int, int]:
     seen_paths = set()
 
     bundled = [track for track in tracks if track.get("status") != "linked"]
+    for track in tracks:
+        size = track.get("bytes")
+        if type(size) is int and size > MAX_TRACK_BYTES:
+            raise ValueError(f"{track['id']}: track exceeds {MAX_TRACK_BYTES:,} bytes")
     for entry in [*bundled, *dependencies]:
         name = entry["file"]
         parts = name.split("/")
