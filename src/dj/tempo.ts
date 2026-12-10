@@ -23,7 +23,7 @@ export function perceivedBpm(bpm: number, speed: number, tickFactor = 1): number
 export interface TempoMatch {
   /** Tick duration multiplier to give the incoming deck (libxmp relative tempo factor). */
   factor: number;
-  /** True when the decks are close enough to beat-match; otherwise factor is 1 and we only crossfade. */
+  /** True when the decks are close enough to beat-match. Otherwise the incoming deck keeps its own tempo. */
   matched: boolean;
   /** 0.5, 1 or 2: the incoming track is matched at half, same or double time. */
   ratio: number;
@@ -46,7 +46,7 @@ export function matchTempo(outgoingRowRate: number, incomingRowRate: number, max
       best = { factor, matched: true, ratio };
     }
   }
-  if (Math.abs(best.factor - 1) > maxDeviation) return { factor: 1, matched: false, ratio: 1 };
+  if (best.factor < 1 - maxDeviation || best.factor > 1 + maxDeviation) return { factor: 1, matched: false, ratio: 1 };
   return best;
 }
 

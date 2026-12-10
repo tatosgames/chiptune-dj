@@ -686,17 +686,32 @@ describe('Player with Auto DJ', () => {
     expect(m.trims[0]).toBeCloseTo(10 ** (-6 / 20), 6);
   });
 
-  it('only crossfades when tempos are too far apart', async () => {
+  it.each([
+    { format: 'MIDI', bpm: 150, matched: true },
+    { format: 'MIDI', bpm: 151, matched: false },
+    { format: 'Protracker', bpm: 144, matched: true },
+    { format: 'Protracker', bpm: 145, matched: false },
+    { format: 'SPC', bpm: 100.8, matched: true },
+    { format: 'SPC', bpm: 141, matched: false },
+    { format: 'SPC', bpm: 126, matched: false, tempo: false },
+  ])('applies the incoming tempo limit for $format at $bpm BPM (matched: $matched)', async ({ format, bpm, matched, tempo = true }) => {
     const m = new FakeMixer();
-    m.bpmByLoad = [125, 160];
+    m.bpmByLoad = [120, bpm];
+    const grid = format !== 'SPC';
+    const analysis = grid ? undefined : {
+      ...analysisOf([1]),
+      beat: { bpm, periodMs: 60_000 / bpm, firstMs: 0, downbeatMs: 0, confidence: 0.8 },
+    };
+    m.metaByLoad = [META, { ...META, format, capabilities: { ...GRID_CAPABILITIES, grid, tempo }, analysis }];
     const p = new Player(m);
     p.setPlaylist(tracks);
     p.setAutoDj(true);
     await p.playIndex(0);
     await flush();
     m.emit({ type: 'pattern', deck: 0, pos: 17, contextTime: 30 });
-    expect(p.mix?.match.matched).toBe(false);
-    expect(m.last('tempo')).toMatchObject({ deck: 1, factor: 1 });
+    expect(p.mix?.match.matched).toBe(matched);
+    expect(m.last('tempo')?.deck).toBe(1);
+    expect(m.last('tempo')?.factor).toBeCloseTo(matched ? bpm / 120 : 1);
   });
 
   it('without Auto DJ the end of a song cuts to the next track', async () => {

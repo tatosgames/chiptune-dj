@@ -61,15 +61,21 @@ export interface AutoDjSettings {
   exitPatterns: number;
   /** Crossfade length in patterns of the outgoing track. */
   fadePatterns: number;
-  /** Largest tempo stretch accepted for beat matching (0.12 = 12%). Above it, Auto DJ only crossfades. */
-  maxDeviation: number;
+  /** Largest beat-duration adjustment for each incoming track family. */
+  maxDeviation: Readonly<Record<'midi' | 'tracker' | 'console', number>>;
   /** Seconds the incoming track takes to glide back to its own tempo after the mix. */
   settleSeconds: number;
   /** Transition style (src/dj/transitions.ts); 'auto' picks one per mix. */
   transition: TransitionMode;
 }
 
-export const DEFAULT_AUTODJ: AutoDjSettings = { exitPatterns: 4, fadePatterns: 2, maxDeviation: 0.12, settleSeconds: 8, transition: 'auto' };
+export const DEFAULT_AUTODJ: AutoDjSettings = {
+  exitPatterns: 4,
+  fadePatterns: 2,
+  maxDeviation: { midi: 0.25, tracker: 0.20, console: 0.16 },
+  settleSeconds: 8,
+  transition: 'auto',
+};
 
 export interface MixInfo {
   from: DeckId;
@@ -658,8 +664,14 @@ export class Player {
    * their tempo from the audio analysis; an incoming deck that cannot change speed is never stretched.
    */
   private tempoMatch(from: DeckId, to: DeckId): TempoMatch {
-    if (!capabilitiesOf(this.mixer.meta[to]).tempo) return { factor: 1, matched: false, ratio: 1 };
-    return matchTempo(this.beatRate(from), this.beatRate(to, 1), this.settings.maxDeviation);
+    const incoming = this.mixer.meta[to];
+    const capabilities = capabilitiesOf(incoming);
+    if (!capabilities.tempo) return { factor: 1, matched: false, ratio: 1 };
+    const limits = this.settings.maxDeviation;
+    let limit = limits.tracker;
+    if (!capabilities.grid) limit = limits.console;
+    else if (incoming?.format === 'MIDI') limit = limits.midi;
+    return matchTempo(this.beatRate(from), this.beatRate(to, 1), limit);
   }
 
   /** Beats per second a deck plays at its tempo factor (or at `factor`), 0 when unknown. */

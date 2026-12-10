@@ -1,5 +1,4 @@
 import { AppError } from '../errors';
-import { DEFAULT_AUTODJ } from '../dj/player';
 import { keyCompatibility } from '../dj/key';
 import type { TempoRange } from './midi-tempo';
 
@@ -50,6 +49,7 @@ const FAVORITES_TEXT_HEADER = FAVORITES_TEXT_COLUMNS.join('\t');
 export const FAVORITES_MAX_BYTES = 1024 * 1024;
 const FAVORITES_MAX_TRACKS = 5000;
 const SOURCES = new Set(['catalog', 'set', 'local', 'online']);
+const MATCHING_SONGS_MAX_DEVIATION = 0.12;
 
 export function isShortTrack(durationMs?: number): boolean {
   return typeof durationMs === 'number' && Number.isFinite(durationMs) && durationMs > 0 && durationMs < 20_000;
@@ -84,9 +84,9 @@ export function filterCollection(
       .filter(Boolean).join(' '));
     if (!words.every((word) => searchText.includes(word))) return [];
     const distance = reference === null ? 0 : track.bpm ? tempoDistance(reference, track.bpm) : Infinity;
-    if (distance > DEFAULT_AUTODJ.maxDeviation + Number.EPSILON) return [];
+    if (distance > MATCHING_SONGS_MAX_DEVIATION + Number.EPSILON) return [];
     // Matching songs, like djay: a harmonic key move is worth as much as a 12% tempo difference.
-    const score = reference === null ? 0 : distance + (1 - keyCompatibility(options.key ?? undefined, track.key)) * DEFAULT_AUTODJ.maxDeviation;
+    const score = reference === null ? 0 : distance + (1 - keyCompatibility(options.key ?? undefined, track.key)) * MATCHING_SONGS_MAX_DEVIATION;
     return [{ track, score }];
   });
   if (reference !== null) matching.sort((a, b) => a.score - b.score);

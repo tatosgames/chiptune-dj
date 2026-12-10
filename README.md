@@ -149,7 +149,7 @@ Mixer: gains, crossfade, limiter
   2. when A reaches its exit point (4 patterns before the end of the order list, yellow mark on the progress bar) or wraps around, B gets a tempo factor that matches A's row rate (also at half or double time) and waits;
   3. B starts exactly when A begins its next pattern; an equal-power crossfade lasts 2 patterns of A;
   4. B then glides back to its own tempo over 8 s and becomes the reference for the next mix.
-  If the tempos differ by more than 12%, Auto DJ only crossfades.
+  Auto DJ can adjust the incoming beat duration by up to ±25% for MIDI, ±20% for trackers, and ±16% for console tracks. It uses the decoder's tempo control to preserve pitch. The incoming track plays at its original tempo when the decoder lacks tempo control, either BPM is unknown, or the required adjustment exceeds its limit.
 - **Tempo:** tracker tempo is rows per second = `bpm / (2.5 × speed)`; displayed BPM assumes 4 rows per beat.
 
 Settings live in `DEFAULT_AUTODJ` (`src/dj/player.ts`): `exitPatterns`, `fadePatterns`, `maxDeviation`, `settleSeconds`.
