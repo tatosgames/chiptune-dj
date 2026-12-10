@@ -108,7 +108,7 @@ describe('Magic Mix selection', () => {
     for (const worker of workers) expect(worker.terminate).toHaveBeenCalledOnce();
   });
 
-  it('releases the failed ranking worker and keeps the previous draft available', async () => {
+  it('releases the failed ranking worker and ranks the same candidates locally', async () => {
     const workers = stubSelectionWorkers();
     const { mix, save } = setup();
     const previous = draft(64);
@@ -118,8 +118,10 @@ describe('Magic Mix selection', () => {
     workers[0].fail();
     await vi.waitFor(() => expect(mix.view().busy).toBe(false));
     expect(workers[0].terminate).toHaveBeenCalledOnce();
-    expect(mix.view()).toMatchObject({ tracks: previous, message: 'Magic Mix selection could not be completed.' });
-    expect(save).not.toHaveBeenCalled();
+    const selected = mix.view().tracks.map(({ id }) => id);
+    expect(selected).toHaveLength(64);
+    expect(selected.some((id) => previous.some((track) => track.id === id))).toBe(false);
+    expect(save).toHaveBeenCalledOnce();
   });
 
   it('sends cloneable ranking metadata when the current local track includes playback methods', async () => {
@@ -181,6 +183,33 @@ describe('Magic Mix selection', () => {
       tracks,
       message: 'Some tracks are still missing. Try again to continue.',
     });
+  });
+
+  it('resumes only missing downloads after going offline', async () => {
+    const { mix, downloads, online } = setup();
+    const tracks = draft(3);
+    const saved: string[] = [];
+    let reconnecting = false;
+    downloads.offlineIds.mockImplementation(() => [...saved]);
+    downloads.save.mockImplementation(async ({ id }, signal) => {
+      if (id === tracks[0].id || reconnecting) {
+        saved.push(id);
+        return;
+      }
+      await new Promise<void>((_resolve, reject) => signal?.addEventListener('abort', () => reject(signal.reason), { once: true }));
+    });
+    await mix.restore(tracks);
+    mix.action('download');
+    await vi.waitFor(() => expect(downloads.save).toHaveBeenCalledTimes(3));
+    online.mockReturnValue(false);
+    mix.connectionChanged();
+    expect(mix.view()).toMatchObject({ downloading: true, message: 'Waiting for a connection. Downloads will resume automatically.' });
+    reconnecting = true;
+    online.mockReturnValue(true);
+    mix.connectionChanged();
+    await vi.waitFor(() => expect(mix.view().downloading).toBe(false));
+    expect(downloads.save.mock.calls.slice(3).map(([{ id }]) => id)).toEqual([tracks[1].id, tracks[2].id]);
+    expect(mix.view().offline).toEqual(tracks.map(({ id }) => id));
   });
 
   it('reports the server retry delay while downloads are waiting', async () => {

@@ -7,7 +7,7 @@
 import { ConsoleEngine } from './console-engine';
 import { KEEP_MAX_BYTES, type EngineImage } from './engine-image';
 import { XmpEngine, type ModuleMeta } from './xmp-engine';
-import { toErrorInfo } from '../errors';
+import { AppError, toErrorInfo, type ErrorInfo } from '../errors';
 
 export interface OpenRequest {
   engine: 'console' | 'tracker' | 'midi';
@@ -27,6 +27,7 @@ export interface OpenRequest {
 export interface Opened {
   image: EngineImage;
   meta: ModuleMeta;
+  diagnostic?: ErrorInfo;
 }
 
 /** A kept instance is let go when no request follows within this time. */
@@ -62,15 +63,15 @@ export async function openTrack(request: OpenRequest): Promise<Opened> {
   if (request.engine === 'tracker') {
     const engine = take(module) as XmpEngine | null ?? await XmpEngine.create(module);
     const meta = engine.load(new Uint8Array(request.data), request.rate);
+    let diagnostic: ErrorInfo | undefined;
     try {
       meta.analysis = engine.analyze();
-    } catch (err) {
-      // Not fatal: the Auto DJ falls back to fixed exit points.
-      console.warn(toErrorInfo(err, 'open.analyze'));
+    } catch (cause) {
+      diagnostic = toErrorInfo(new AppError('UNEXPECTED', 'Track analysis failed', { cause }), 'open.analyze');
     }
     const image = engine.image();
     keep(module, engine, image.memory.byteLength);
-    return { image, meta };
+    return { image, meta, diagnostic };
   }
   let engine = take(module) as ConsoleEngine | null;
   if (engine) engine.retarget(request.format!, '', request.companions, request.subsong);

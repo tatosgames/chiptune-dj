@@ -51,6 +51,22 @@ describe('Updater', () => {
     expect(d.calls).toEqual(['apply']);
   });
 
+  it('keeps the update ready with a local message when activation fails', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    vi.spyOn(console, 'groupCollapsed').mockImplementation(() => {});
+    vi.spyOn(console, 'groupEnd').mockImplementation(() => {});
+    vi.spyOn(console, 'log').mockImplementation(() => {});
+    vi.spyOn(console, 'table').mockImplementation(() => {});
+    const applyUpdate = vi.fn().mockRejectedValueOnce(new Error('Worker disappeared')).mockResolvedValueOnce(undefined);
+    const u = new Updater(deps({ applyUpdate }));
+    u.downloaded();
+    await u.apply();
+    expect(u.state).toEqual({ kind: 'ready', message: 'Could not apply the update. Try again.' });
+    await u.apply();
+    expect(applyUpdate).toHaveBeenCalledTimes(2);
+    expect(u.state.kind).toBe('applying');
+  });
+
   it('stays quiet when offline', async () => {
     vi.spyOn(console, 'error').mockImplementation(() => {});
     const offline = deps({ fetchVersion: async () => Promise.reject(new TypeError('Failed to fetch')) });

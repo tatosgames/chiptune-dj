@@ -1,4 +1,5 @@
-import { AppError } from '../errors';
+import { AppError, networkErrorKind, retryOnce, type RetryResult } from '../errors';
+import { reportError } from '../error-center';
 import type { CollectionTrack } from './collection';
 import type { Library, LibraryTrack, MagicAudio } from './library';
 import type { OnlineDownloadOptions, OnlineLibrary } from './online';
@@ -21,6 +22,8 @@ interface Preparation {
   track: CollectionTrack;
   waiters: Set<Waiter>;
   running: boolean;
+  skipLocal: boolean;
+  savedError?: unknown;
   retryAt: { lookup: number; audio: number };
 }
 
@@ -94,6 +97,17 @@ export class MagicDownloads {
     return [...this.tracks].flatMap(([key, track]) => this.stored(track, key) ? [track.id] : []);
   }
 
+  async availableOffline(track: CollectionTrack): Promise<boolean> {
+    const key = keyOf(track);
+    if (this.ready.has(key)) return true;
+    const local = this.local(track.id);
+    if (local?.playable && await (local.availableOffline?.() ?? (local.source === 'local'))) return true;
+    try {
+      await this.offlineHydration;
+      return this.offline.has(key) || !this.offlineHydration && !!(await this.storage.readMagicAudio(key))?.data?.byteLength;
+    } catch { return false; }
+  }
+
   waitingForRateLimit(): boolean {
     const now = Date.now();
     return [...this.pending.values()].some(({ waiters, retryAt }) => waiters.size > 0 &&
@@ -111,13 +125,16 @@ export class MagicDownloads {
   async save(track: CollectionTrack, signal?: AbortSignal): Promise<void> {
     signal?.throwIfAborted();
     const key = keyOf(track);
-    if (this.stored(track, key)) return;
+    if (this.stored(track, key) && !this.offline.has(key)) return;
     const audio = await this.request(track, 'normal', signal, false);
     signal?.throwIfAborted();
     if (this.stored(track, key)) return;
     try {
       await this.storage.saveMagicAudio(key, audio);
     } catch (error) {
+      if (error instanceof DOMException && error.name === 'QuotaExceededError' && !this.ready.has(key)) {
+        this.remember(key, audio);
+      }
       throw new AppError('STORAGE_FAILED', 'This Magic Mix track could not be saved for offline playback', { cause: error });
     }
     this.offline.add(key);
@@ -132,10 +149,20 @@ export class MagicDownloads {
   private async request(track: CollectionTrack, priority: Priority, signal?: AbortSignal, keepReady = true): Promise<MagicAudio> {
     signal?.throwIfAborted();
     const key = keyOf(track);
+    let savedError: unknown;
     if (!this.ready.has(key) && (!this.offlineHydration || this.stored(track, key))) {
-      const stored = await this.readStored(track, key, priority === 'high' ? 'high' : 'low');
+      try {
+        const stored = await this.readStored(track, key, priority === 'high' ? 'high' : 'low');
+        if (stored) {
+          signal?.throwIfAborted();
+          return stored;
+        }
+      } catch (error) {
+        if (signal?.aborted || (typeof navigator !== 'undefined' && navigator.onLine === false)) throw error;
+        savedError = error;
+        if (this.offline.delete(key)) this.changed();
+      }
       signal?.throwIfAborted();
-      if (stored) return stored;
     }
     const cached = this.ready.get(key);
     if (cached) {
@@ -145,9 +172,11 @@ export class MagicDownloads {
     }
 
     return new Promise<MagicAudio>((resolve, reject) => {
-      const job = this.pending.get(key) ?? {
+      const job: Preparation = this.pending.get(key) ?? {
         track, waiters: new Set<Waiter>(), running: false, retryAt: { lookup: 0, audio: 0 },
+        skipLocal: !!savedError && this.local(track.id)?.source === 'local',
       };
+      job.savedError ??= savedError;
       const cancel = () => {
         job.waiters.delete(waiter);
         if (!job.waiters.size && !job.running) this.pending.delete(key);
@@ -186,8 +215,13 @@ export class MagicDownloads {
   private async run(key: string, job: Preparation): Promise<void> {
     try {
       const priority = urgent(job) ? 'high' : 'low';
-      const audio = await this.load(job, priority);
+      const { value: audio, retry } = await this.load(job, priority);
       if ([...job.waiters].some(({ keepReady }) => keepReady)) this.remember(key, audio);
+      if (job.waiters.size && (job.savedError || retry)) {
+        const where = job.savedError ? 'library.magicMix.savedAudio' : 'library.magicMix.trackDownload';
+        const alternative = job.savedError ? (retry ? 'online after retry' : 'online') : 'retry';
+        reportError(job.savedError ?? retry?.cause, where, { id: job.track.id, alternative }, 'recovered');
+      }
       for (const waiter of job.waiters) waiter.resolve(audio);
     } catch (error) {
       for (const waiter of job.waiters) waiter.reject(error);
@@ -204,8 +238,8 @@ export class MagicDownloads {
       await this.offlineHydration;
       if (this.offline.has(key) || !this.offlineHydration) {
         const saved = await this.storage.readMagicAudio(key);
-        if (saved) return saved;
-        if (this.offline.delete(key)) this.changed();
+        if (saved?.data?.byteLength) return saved;
+        if (this.offline.has(key)) throw new Error('Stored audio is missing or empty');
       }
     } catch (error) {
       if (this.offline.has(key)) {
@@ -219,12 +253,12 @@ export class MagicDownloads {
     }
   }
 
-  private async load(job: Preparation, priority: RequestPriority): Promise<MagicAudio> {
+  private async load(job: Preparation, priority: RequestPriority): Promise<RetryResult<MagicAudio>> {
     const { track } = job;
-    const local = this.local(track.id);
+    const local = job.skipLocal ? undefined : this.local(track.id);
     if (local?.playable) {
       const [data, companions] = await Promise.all([local.getData(priority), local.getCompanions?.(priority)]);
-      return { data, companions };
+      return { value: { data, companions } };
     }
     const options: OnlineDownloadOptions = {
       priority: () => job.waiters.size ? (urgent(job) ? 'playback' : 'background') : undefined,
@@ -234,24 +268,14 @@ export class MagicDownloads {
         this.changed();
       },
     };
-    let retried = false;
-    while (job.waiters.size) {
-      try {
-        const [data, companions] = await Promise.all([
-          this.online.download(track, options), this.online.companions(track, options),
-        ]);
+    if (!job.waiters.size) throw new AppError('NETWORK_FAILED', 'Magic Mix download cancelled');
+    return retryOnce(
+      async () => {
+        const [data, companions] = await Promise.all([this.online.download(track, options), this.online.companions(track, options)]);
         return { data, companions };
-      } catch (error) {
-        const status = error instanceof AppError ? error.details.status : undefined;
-        if (status === 413 || status === 422 || status === 429) throw error;
-        if (!retried && (error instanceof TypeError || (error instanceof AppError && error.code === 'NETWORK_FAILED'))) {
-          retried = true;
-        } else {
-          throw error;
-        }
-      }
-    }
-    throw new AppError('NETWORK_FAILED', 'Magic Mix download cancelled');
+      },
+      (error) => job.waiters.size > 0 && networkErrorKind(error) === 'transient',
+    );
   }
 
   private remember(key: string, audio: MagicAudio): void {

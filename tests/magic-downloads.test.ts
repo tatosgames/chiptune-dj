@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { AppError } from '../src/errors';
+import { errorHistory } from '../src/error-center';
 import type { CollectionTrack } from '../src/library/collection';
 import { MagicDownloads, type MagicAudio } from '../src/library/magic-downloads';
 import type { OnlineDownloadOptions } from '../src/library/online';
@@ -25,7 +26,40 @@ function deferred<T>() {
 }
 
 describe('Magic Mix audio downloads', () => {
-  it.each([413, 422])('does not retry a definitive size error (HTTP %s)', async (status) => {
+  it('fetches a verified online copy when a saved track cannot be read', async () => {
+    const disk = storage();
+    const song = track('song');
+    const key = JSON.stringify([song.id, song.ext]);
+    disk.saved.set(key, { data: new ArrayBuffer(4) });
+    disk.readMagicAudio.mockRejectedValueOnce(new DOMException('Unreadable', 'UnknownError'));
+    const data = new Uint8Array([14]).buffer;
+    const download = vi.fn(async () => data);
+    const downloads = new MagicDownloads(disk, { download, companions: async () => ({}) }, () => undefined, () => {});
+    await downloads.setTracks([song]);
+    expect(await downloads.prepare(song)).toMatchObject({ data });
+    expect(download).toHaveBeenCalledOnce();
+    expect(downloads.offlineIds()).toEqual([]);
+    expect(downloads.readyIds()).toEqual([song.id]);
+  });
+
+  it('reports one recovery when an unreadable copy is replaced after a network retry', async () => {
+    const disk = storage();
+    const song = track('unreadable-retry');
+    disk.saved.set(JSON.stringify([song.id, song.ext]), { data: new ArrayBuffer(4) });
+    disk.readMagicAudio.mockRejectedValueOnce(new DOMException('Unreadable', 'UnknownError'));
+    const data = new Uint8Array([14]).buffer;
+    const download = vi.fn(async () => data).mockRejectedValueOnce(new TypeError('Fetch failed'));
+    const downloads = new MagicDownloads(disk, { download, companions: async () => ({}) }, () => undefined, () => {});
+    await downloads.setTracks([song]);
+    expect(await downloads.prepare(song)).toMatchObject({ data });
+    expect(download).toHaveBeenCalledTimes(2);
+    expect(errorHistory().filter(({ details }) => details.id === song.id)).toEqual([
+      expect.objectContaining({ where: 'library.magicMix.savedAudio', outcome: 'recovered',
+        details: expect.objectContaining({ alternative: 'online after retry' }) }),
+    ]);
+  });
+
+  it.each([413, 422, 429])('leaves size errors and rate limits to the network layer (HTTP %s)', async (status) => {
     const source = {
       download: vi.fn(async () => { throw new AppError('NETWORK_FAILED', 'Unusable audio size', { details: { status } }); }),
       companions: vi.fn(async () => ({})),

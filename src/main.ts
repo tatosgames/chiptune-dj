@@ -8,6 +8,7 @@ import { icon } from './ui/icons';
 import { AppError } from './errors';
 import { installGlobalErrorHandlers, reportError } from './error-center';
 import { Updater } from './update/updater';
+import { activateWaitingWorker, registerOnReconnect, watchWaitingWorker } from './update/service-worker';
 import { mountUpdateUi } from './ui/update-ui';
 import { mountDebugOverlay } from './ui/debug-overlay';
 
@@ -31,10 +32,30 @@ function mountPlayer() {
   startBtn.append(icon('play'));
   startBtn.setAttribute('aria-label', 'Start audio');
   startBtn.disabled = true;
-  gate.append(startBtn);
+  const startError = document.createElement('div');
+  startError.className = 'error';
+  startError.hidden = true;
+  startError.setAttribute('role', 'status');
+  gate.append(startBtn, startError);
   document.body.append(gate);
 
-  const mixer = new Mixer();
+  function showStartError(error: unknown) {
+    startBtn.replaceChildren(icon('remove'));
+    const info = reportError(
+      error instanceof AppError ? error : new AppError('AUDIO_INIT_FAILED', 'Audio could not start in this browser', { cause: error }),
+      'main.init', {}, 'failed',
+    );
+    startError.textContent = info.message;
+    startError.hidden = false;
+  }
+
+  let mixer: Mixer;
+  try {
+    mixer = new Mixer();
+  } catch (error) {
+    showStartError(error);
+    return;
+  }
   const player = new Player(mixer, !benchmarkMode);
   const collection = benchmarkMode ? undefined : new LibraryController(new Library(), player, mixer);
 
@@ -81,10 +102,31 @@ function mountPlayer() {
   }
 
   // The context can be interrupted by the OS (calls, other apps); resume on the next touch.
-  if (!benchmarkMode) document.addEventListener('pointerdown', () => void mixer.unlock(), { passive: true });
+  if (!benchmarkMode) {
+    const networkChanged = () => player.networkChanged();
+    window.addEventListener('online', networkChanged);
+    window.addEventListener('offline', networkChanged);
+    document.addEventListener('pointerdown', () => {
+      if (gate.hidden) void mixer.unlock().catch(() => {
+        startBtn.setAttribute('aria-label', 'Resume');
+        gate.hidden = false;
+      });
+    }, { passive: true });
+  }
 
   startBtn.onclick = async () => {
-    await mixer.unlock();
+    try {
+      await mixer.unlock();
+      if (mixer.ctx.state !== 'running') throw new Error('Audio context is not running');
+    } catch (cause) {
+      const info = reportError(new AppError('AUDIO_INIT_FAILED', 'Tap Resume to enable audio', { cause }),
+        'main.unlock', { retry: 'user-gesture' }, 'deferred');
+      startBtn.setAttribute('aria-label', 'Resume');
+      startError.textContent = info.message;
+      startError.hidden = false;
+      return;
+    }
+    startError.hidden = true;
     gate.hidden = true;
     if (player.index < 0 && player.playlist.length) await player.playIndex(0);
   };
@@ -101,57 +143,41 @@ function mountPlayer() {
       }
       startBtn.disabled = false;
     } catch (err) {
-      startBtn.replaceChildren(icon('remove'));
-      const info = reportError(
-        err instanceof AppError ? err : new AppError('AUDIO_INIT_FAILED', 'Audio could not start in this browser', { cause: err }),
-        'main.init',
-      );
-      const msg = document.createElement('div');
-      msg.className = 'error';
-      msg.textContent = info.message;
-      gate.append(msg);
+      showStartError(err);
+      void mixer.close().catch(() => {});
     }
   })();
 
   // PWA updates (src/update/updater.ts): version.json is checked at start, every 15 minutes, when the app
   // returns to the foreground and when back online; the service worker downloads the new version in the
   // background and the top-bar update button applies it and reloads the app.
-  if ('serviceWorker' in navigator && !import.meta.env.DEV && !benchmarkMode) {
-    void import('virtual:pwa-register').then(({ registerSW }) => {
-      let registration: ServiceWorkerRegistration | undefined;
-      const updater = new Updater({
-        currentBuild: __BUILD_ID__,
-        async fetchVersion() {
-          const res = await fetch(`${import.meta.env.BASE_URL}version.json?t=${Date.now()}`, { cache: 'no-store' });
-          if (!res.ok) throw new Error(`HTTP ${res.status} ${res.statusText}`);
-          return res.json();
-        },
-        async requestDownload() {
-          if (registration && !registration.installing && !registration.waiting) await registration.update();
-        },
-        applyUpdate: async () => {
-          // A page not controlled yet (first visit) or a worker that already activated: a plain reload loads it.
-          if (!registration?.waiting || !navigator.serviceWorker.controller) {
-            location.reload();
-            return;
-          }
-          await updateSW(true); // tells the waiting worker to take over, then reloads
-          setTimeout(() => location.reload(), 3000); // safety net if the reload event never comes
-        },
-      });
-      const updateSW = registerSW({
-        immediate: true,
-        onNeedRefresh: () => updater.downloaded(),
-        onRegisteredSW(_url, reg) {
-          registration = reg;
-          updater.startAutoCheck();
-        },
-        onRegisterError: (err) => reportError(err, 'main.serviceWorker'),
-      });
-      // Inside the header's button group, so the bar keeps one line on a phone.
-      const actions = document.querySelector<HTMLElement>('.top-actions');
-      if (actions) mountUpdateUi(actions, updater);
-      Object.assign(window, { __djUpdater: updater });
-    });
-  }
+  if ('serviceWorker' in navigator && !import.meta.env.DEV && !benchmarkMode) mountUpdates(navigator.serviceWorker);
+}
+
+function mountUpdates(serviceWorkers: ServiceWorkerContainer) {
+  let registration: ServiceWorkerRegistration | undefined;
+  const updater = new Updater({
+    currentBuild: __BUILD_ID__,
+    async fetchVersion() {
+      const res = await fetch(`${import.meta.env.BASE_URL}version.json?t=${Date.now()}`, { cache: 'no-store' });
+      if (!res.ok) throw new Error(`HTTP ${res.status} ${res.statusText}`);
+      return res.json();
+    },
+    async requestDownload() {
+      if (registration && !registration.installing && !registration.waiting) await registration.update();
+    },
+    applyUpdate: async () => {
+      const waiting = registration?.waiting;
+      if (waiting) await activateWaitingWorker(waiting);
+      location.reload();
+    },
+  });
+  registerOnReconnect(() => serviceWorkers.register(`${import.meta.env.BASE_URL}sw.js`), (reg) => {
+    registration = reg;
+    watchWaitingWorker(reg, () => updater.downloaded());
+    updater.startAutoCheck();
+  }, { events: window, isOnline: () => navigator.onLine }, (message) => updater.unavailable(message));
+  const actions = document.querySelector<HTMLElement>('.top-actions');
+  if (actions) mountUpdateUi(actions, updater);
+  Object.assign(window, { __djUpdater: updater });
 }

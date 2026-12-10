@@ -8,7 +8,9 @@ import { reportError } from '../error-center';
  * 3. when it is fully downloaded, offer a one-click update and reload
  */
 
-type UpdateState = { kind: 'idle' | 'checking' | 'ready' | 'applying' };
+type UpdateState = { kind: 'idle' | 'checking' | 'applying' }
+  | { kind: 'ready'; message?: string }
+  | { kind: 'unavailable'; message: string };
 
 export interface UpdaterDeps {
   currentBuild: string;
@@ -49,7 +51,8 @@ export class Updater {
         await this.deps.requestDownload();
       }
     } catch (err) {
-      reportError(new AppError('NETWORK_FAILED', 'The new version could not be downloaded', { cause: err, details: { remote } }), 'updater.download');
+      reportError(new AppError('NETWORK_FAILED', 'The new version could not be downloaded', { cause: err, details: { remote } }),
+        'updater.download', { retry: 'next-update-check' }, 'deferred');
     } finally {
       // Only the waiting-worker event confirms success. An abandoned install can be retried.
       if (this.state === checking) this.set({ kind: 'idle' });
@@ -62,6 +65,10 @@ export class Updater {
     this.set({ kind: 'ready' });
   }
 
+  unavailable(message: string): void {
+    this.set({ kind: 'unavailable', message });
+  }
+
   async apply(): Promise<void> {
     if (this.state.kind !== 'ready') return;
     const ready = this.state;
@@ -69,8 +76,9 @@ export class Updater {
     try {
       await this.deps.applyUpdate();
     } catch (err) {
-      reportError(new AppError('UNEXPECTED', 'Could not apply the update. Try again.', { cause: err }), 'updater.apply');
-      this.set(ready);
+      const { message } = reportError(new AppError('UNEXPECTED', 'Could not apply the update. Try again.', { cause: err }),
+        'updater.apply', {}, 'failed');
+      this.set({ ...ready, message });
     }
   }
 

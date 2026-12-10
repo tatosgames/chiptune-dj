@@ -1,4 +1,4 @@
-import { toErrorInfo, type ErrorInfo } from './errors';
+import { toErrorInfo, type ErrorInfo, type ErrorOutcome } from './errors';
 
 /**
  * Main-thread error center: the one place every failure goes through.
@@ -25,9 +25,11 @@ export function errorHistory(): readonly ErrorInfo[] {
 function log(info: ErrorInfo) {
   const title = `[Chiptune DJ] ${info.code} in ${info.where}: ${info.message}`;
   const c = globalThis.console;
+  const write = info.outcome === 'recovered' || info.outcome === 'deferred' ? c.info : c.error;
   if (typeof c.groupCollapsed === 'function') {
     c.groupCollapsed(`%c${title}`, 'color:#ff5d73;font-weight:bold');
-    c.error(title);
+    write.call(c, title);
+    if (info.outcome) c.log('outcome:', info.outcome);
     c.log('code:', info.code);
     c.log('where:', info.where);
     c.log('time:', info.at);
@@ -41,13 +43,14 @@ function log(info: ErrorInfo) {
     }
     c.groupEnd();
   } else {
-    c.error(title, info);
+    write.call(c, title, info);
   }
 }
 
 /** Reports an error and returns its normalised form (use `.message` for the UI). */
-export function reportError(err: unknown, where: string, details: Record<string, unknown> = {}): ErrorInfo {
+export function reportError(err: unknown, where: string, details: Record<string, unknown> = {}, outcome?: ErrorOutcome): ErrorInfo {
   const info = toErrorInfo(err, where, details);
+  if (outcome) info.outcome = outcome;
   if (typeof __BUILD_ID__ !== 'undefined') info.details = { build: __BUILD_ID__, ...info.details };
   history.push(info);
   if (history.length > HISTORY_SIZE) history.shift();

@@ -1,4 +1,4 @@
-import { AppError } from '../errors';
+import { AppError, networkErrorKind } from '../errors';
 import { LibraryPreview } from '../audio/library-preview';
 import type { Mixer } from '../audio/mixer';
 import type { Player, Track } from '../dj/player';
@@ -17,6 +17,8 @@ import { MagicDownloads } from './magic-downloads';
 import { MAGIC_MIX_SIZE, MagicMix } from './magic-mix';
 import { hiddenArchiveCollections } from './archive-visibility';
 
+type CollectionEdit = (state: CollectionState) => CollectionState;
+
 export class LibraryController {
   readonly preview: LibraryPreview;
   /** Online tracks being saved and queued. */
@@ -25,6 +27,7 @@ export class LibraryController {
   private readonly online = new OnlineLibrary();
   private readonly archive = new LibraryArchive();
   private readonly local = new Map<string, LibraryTrack>();
+  private readonly sessionTracks = new Set<string>();
   private readonly downloads: MagicDownloads;
   private readonly magic: MagicMix;
   private catalog: LibraryTrack[] = [];
@@ -38,8 +41,14 @@ export class LibraryController {
   private archiveRequest: AbortController | null = null;
   private archivePage?: ArchivePage;
   private archiveError?: string;
-  private writes = Promise.resolve();
-  private shortTracksPending = false;
+  private readonly edits: CollectionEdit[] = [];
+  private writing = false;
+  private storageFailure?: unknown;
+  private storageRetry?: ReturnType<typeof setTimeout>;
+  private storageRead?: { state: boolean; files: boolean; failure: unknown; running: boolean };
+  private pendingShort?: Map<string, { durationMs: number; fileRevision?: string }>;
+  private retrySearch?: { query: string; error: unknown };
+  private retryBrowse?: { folder: number; page: number; filters?: ArchiveFilters; error: unknown };
   private referenceBpm: number | null = null;
   private referenceKey: number | null = null;
   private keys = loadNumericCache(KEY_CACHE, (key) => Number.isInteger(key) && key >= 0 && key < 24);
@@ -57,9 +66,8 @@ export class LibraryController {
     this.magic = new MagicMix(this.archive, this.downloads, {
       changed: () => this.render(),
       save: (tracks) => {
-        this.state = { ...this.state, magicMix: tracks };
+        this.editCollection((state) => ({ ...state, magicMix: tracks }));
         this.selectMix(tracks);
-        this.persist();
       },
       queuedIds: () => this.player.playlist.map(({ id }) => id),
       hiddenCollections: () => hiddenCollections,
@@ -108,6 +116,19 @@ export class LibraryController {
       this.downloads.playbackChanged();
       if (!this.preview.busy && this.updateReference()) this.render();
     });
+    if (typeof window !== 'undefined') {
+      window.addEventListener('offline', () => this.magic.connectionChanged());
+      window.addEventListener('online', () => {
+        this.magic.connectionChanged();
+        if (this.opened && this.retrySearch) void this.search(this.retrySearch.query, this.retrySearch);
+        if (this.opened && this.retryBrowse) {
+          const { folder, page, filters } = this.retryBrowse;
+          void this.browseArchive(folder, page, filters, this.retryBrowse);
+        }
+        if (this.edits.length && isTemporaryStorageError(this.storageFailure)) void this.flushEdits(false);
+        void this.retryStorageRead();
+      });
+    }
   }
 
   async init(): Promise<void> {
@@ -122,9 +143,15 @@ export class LibraryController {
     }
     const failed = [state, imported].find((result) => result.status === 'rejected');
     if (failed) {
-      this.showError(new AppError('STORAGE_FAILED', 'The app storage could not be read', {
+      const error = new AppError('STORAGE_FAILED', 'The app storage could not be read', {
         cause: failed.reason,
-      }), 'library.init');
+      });
+      if (isTemporaryStorageError(failed.reason)) {
+        this.storageRead = { state: state.status === 'rejected', files: imported.status === 'rejected', failure: error, running: false };
+        setTimeout(() => void this.retryStorageRead(), 500);
+      } else {
+        this.showError(error, 'library.init', 'failed');
+      }
     }
     const files = imported.status === 'fulfilled' ? imported.value : [];
     if (!this.state.queue.length && !this.state.queueCleared) {
@@ -134,8 +161,9 @@ export class LibraryController {
         const j = Math.floor(Math.random() * (i + 1));
         [candidates[i], candidates[j]] = [candidates[j], candidates[i]];
       }
-      this.state = { ...this.state, queue: candidates.slice(0, 4).map(({ id }) => id) };
-      if (this.stateLoaded) this.persist();
+      const queue = candidates.slice(0, 4).map(({ id }) => id);
+      if (this.stateLoaded) this.editCollection((state) => state.queue.length || state.queueCleared ? state : { ...state, queue });
+      else this.state = { ...this.state, queue };
     }
     this.updateFiles(files);
     try {
@@ -157,13 +185,12 @@ export class LibraryController {
 
   /** Empties the queue. The playing track keeps playing (the player keeps it) but is no longer queued. */
   clearQueue(): void {
-    this.state = { ...this.state, queue: [], queuedOnline: undefined, queueCleared: true };
-    this.persist();
+    this.editCollection((state) => ({ ...state, queue: [], queuedOnline: undefined, queueCleared: true }));
     this.syncQueue();
   }
 
   removeFromQueue(id: string): void {
-    this.saveQueue(this.state.queue.filter((entry) => entry !== id));
+    this.saveQueue((queue) => queue.filter((entry) => entry !== id));
   }
 
   async addFiles(files: File[]): Promise<void> {
@@ -172,6 +199,9 @@ export class LibraryController {
       const added = await this.library.addFiles(files);
       this.message = added ? `${added} ${added === 1 ? 'file' : 'files'} added.` : 'No files added.';
       const imported = await this.library.localTracks();
+      if (imported.some((track) => track.sessionOnly && known.get(track.id)?.fileRevision !== track.fileRevision)) {
+        this.message += ' Storage is full. Some files are available for this session only.';
+      }
       // Files added with "+" go straight into the queue and stay there.
       const fresh = imported.filter((track) => {
         const previous = known.get(track.id);
@@ -179,8 +209,7 @@ export class LibraryController {
         return (!previous || replacesShort) && track.playable && !this.isShort(track, track.fileRevision);
       }).map(({ id }) => id);
       if (fresh.length) {
-        this.state = { ...this.state, queue: [...new Set([...this.state.queue, ...fresh])] };
-        this.persist();
+        this.editCollection((state) => ({ ...state, queue: updateQueue(state.queue, fresh, 'append') }));
       }
       this.updateFiles(imported);
     } catch (error) {
@@ -190,6 +219,8 @@ export class LibraryController {
 
   private didClose(): void {
     this.opened = false;
+    this.retrySearch = undefined;
+    this.retryBrowse = undefined;
     this.onlineRequest?.abort();
     if (this.archiveRequest) {
       this.archiveRequest.abort();
@@ -212,6 +243,8 @@ export class LibraryController {
   }
 
   private updateFiles(imported: LibraryTrack[]): void {
+    this.sessionTracks.clear();
+    for (const track of imported) if (track.sessionOnly) this.sessionTracks.add(track.id);
     this.local.clear();
     for (const track of [...this.catalog, ...imported]) {
       const previous = this.local.get(track.id);
@@ -220,7 +253,8 @@ export class LibraryController {
         platform: track.platform ?? previous.platform,
         game: track.game ?? previous.game, description: track.description ?? previous.description,
         durationMs: track.durationMs ?? previous.durationMs,
-        getCompanions: previous.getCompanions ?? track.getCompanions,
+        getCompanions: track.source === 'local' ? track.getCompanions : previous.getCompanions ?? track.getCompanions,
+        availableOffline: track.availableOffline ?? previous.availableOffline,
       } : {
         ...track,
         ...(track.key === undefined && this.keys[track.id] !== undefined ? { key: this.keys[track.id] } : {}),
@@ -232,21 +266,25 @@ export class LibraryController {
   }
 
   private asPlayerTrack(
-    track: CollectionTrack & Pick<LibraryTrack, 'getCompanions' | 'fileRevision'>, getData: Track['getData'],
+    track: CollectionTrack & Pick<LibraryTrack, 'getCompanions' | 'fileRevision' | 'availableOffline'>, getData: Track['getData'],
   ): Track {
     return {
       id: track.id, name: track.name, ext: track.ext, bpm: track.bpm, getData, getCompanions: track.getCompanions,
       source: track.source === 'catalog' ? 'set' : track.source,
+      availableOffline: track.availableOffline,
       onDuration: (durationMs) => this.rememberShortDuration(track.id, durationMs, track.fileRevision),
     };
   }
 
   private asRemotePlayerTrack(track: CollectionTrack): Track {
-    const getAudio: NonNullable<Track['getAudio']> = async (priority) => {
-      const { data, companions } = await this.downloads.prepare(track, priority === 'high' ? 'high' : 'normal');
+    const getAudio: NonNullable<Track['getAudio']> = async (priority, signal) => {
+      const { data, companions } = await this.downloads.prepare(track, priority === 'high' ? 'high' : 'normal', signal);
       return [data, companions];
     };
-    return { ...this.asPlayerTrack(this.withMeasured(track), async (priority = 'high') => (await getAudio(priority))[0]), getAudio };
+    return {
+      ...this.asPlayerTrack(this.withMeasured(track), async (priority = 'high') => (await getAudio(priority))[0]),
+      getAudio, availableOffline: () => this.downloads.availableOffline(track),
+    };
   }
 
   private updateReference(): boolean {
@@ -302,18 +340,34 @@ export class LibraryController {
     if (fileRevision !== undefined) this.state.shortTrackRevisions = { ...this.state.shortTrackRevisions, [id]: fileRevision };
     this.selection.delete(id);
     this.magicSelection.delete(id);
-    if (this.shortTracksPending) return;
-    this.shortTracksPending = true;
+    if (this.pendingShort) {
+      this.pendingShort.set(id, { durationMs, fileRevision });
+      return;
+    }
+    this.pendingShort = new Map([[id, { durationMs, fileRevision }]]);
     // Let the player finish its deck-load callback before updating its playlist.
     queueMicrotask(() => {
-      this.shortTracksPending = false;
-      const queue = this.state.queue.filter((entry) => !isShortTrack(this.observedShortDuration(entry)));
-      if (queue.length !== this.state.queue.length) {
-        if (!queue.length) this.state = { ...this.state, queueCleared: true };
-        this.saveQueue(queue);
-      } else {
-        this.persist();
-      }
+      const measured = this.pendingShort!;
+      this.pendingShort = undefined;
+      this.editCollection((state) => {
+        const durations = { ...state.shortTrackDurations };
+        const revisions = { ...state.shortTrackRevisions };
+        for (const [id, { durationMs, fileRevision }] of measured) {
+          durations[id] = durationMs;
+          if (fileRevision !== undefined) revisions[id] = fileRevision;
+        }
+        const queue = state.queue.filter((entry) => !measured.has(entry));
+        const references = state.queuedOnline?.filter(({ id }) => queue.includes(id));
+        return {
+          ...state, shortTrackDurations: durations,
+          ...(Object.keys(revisions).length ? { shortTrackRevisions: revisions } : {}),
+          ...(queue.length !== state.queue.length ? {
+            queue, queuedOnline: references?.length ? references : undefined,
+            ...(!queue.length ? { queueCleared: true } : {}),
+          } : {}),
+        };
+      });
+      this.syncQueue();
       this.render();
     });
   }
@@ -384,10 +438,12 @@ export class LibraryController {
 
   private toggleLike(track: CollectionTrack): void {
     const matches = this.state.favorites.some(({ id }) => id === track.id);
-    const favorites = matches ? this.state.favorites.filter(({ id }) => id !== track.id)
-      : [...this.state.favorites, favoriteRecord(track)];
-    this.state = { ...this.state, favorites };
-    this.persist();
+    const record = favoriteRecord(track);
+    this.editCollection((state) => ({
+      ...state,
+      favorites: matches ? state.favorites.filter(({ id }) => id !== track.id)
+        : state.favorites.some(({ id }) => id === track.id) ? state.favorites : [...state.favorites, record],
+    }));
     this.render();
   }
 
@@ -411,7 +467,8 @@ export class LibraryController {
 
   private applySelection(mode: 'append' | 'replace', scope?: 'magic'): void {
     const current = this.player.track?.id;
-    const incoming = this.player.mix && !this.player.mix.seek ? this.player.playlist[this.player.index + 1]?.id : undefined;
+    const incoming = this.player.mix && !this.player.mix.seek
+      ? this.player.mix.trackId ?? this.player.playlist[this.player.index + 1]?.id : undefined;
     const magic = scope === 'magic';
     const draft = magic ? (this.state.magicMix ?? []).filter((track) =>
       track.playable && !track.unavailable && !this.isShort(track) &&
@@ -427,19 +484,21 @@ export class LibraryController {
       return;
     }
     const retained = magic && mode === 'replace' ? [current, incoming].filter((id): id is string => !!id) : [];
-    const queue = updateQueue(this.state.queue, [...retained, ...selected], mode);
     (magic ? this.magicSelection : this.selection).clear();
     this.message = 'Queue updated.';
-    this.saveQueue(queue, draft.filter(({ id }) => !this.local.get(id)?.playable));
+    this.saveQueue((queue) => updateQueue(queue, [...retained, ...selected], mode), draft.filter(({ id }) => !this.local.get(id)?.playable));
     this.render();
   }
 
-  private saveQueue(queue: string[], remote: CollectionTrack[] = []): void {
-    const ids = new Set(queue);
-    const references = new Map(this.state.queuedOnline?.filter(({ id }) => ids.has(id)).map((track) => [track.id, track]));
-    for (const track of remote) references.set(track.id, favoriteRecord(track));
-    this.state = { ...this.state, queue, queuedOnline: references.size ? [...references.values()] : undefined };
-    this.persist();
+  private saveQueue(update: (queue: string[]) => string[], remote: CollectionTrack[] = []): void {
+    const records = remote.map(favoriteRecord);
+    this.editCollection((state) => {
+      const queue = update(state.queue);
+      const ids = new Set(queue);
+      const references = new Map(state.queuedOnline?.filter(({ id }) => ids.has(id)).map((track) => [track.id, track]));
+      for (const track of records) references.set(track.id, track);
+      return { ...state, queue, queuedOnline: references.size ? [...references.values()] : undefined };
+    });
     this.syncQueue();
   }
 
@@ -466,7 +525,8 @@ export class LibraryController {
     void this.preview.play(this.asPlayerTrack({ ...track, getCompanions }, () => this.online.download(track)));
   }
 
-  private async search(query: string): Promise<void> {
+  private async search(query: string, retry?: { error: unknown }): Promise<void> {
+    this.retrySearch = undefined;
     this.onlineRequest?.abort();
     this.onlineRequest = null;
     this.message = '';
@@ -485,8 +545,13 @@ export class LibraryController {
       if (this.onlineRequest !== request || request.signal.aborted) return;
       this.results = result.items;
       this.onlineTotal = result.total;
+      if (retry) reportError(retry.error, 'library.search', { alternative: 'retry-on-reconnect' }, 'recovered');
     } catch (error) {
-      if (!request.signal.aborted) this.showError(error, 'library.search');
+      if (!request.signal.aborted) {
+        const deferred = !retry && networkErrorKind(error) !== undefined;
+        if (deferred) this.retrySearch = { query, error };
+        this.showError(error, 'library.search', deferred ? 'deferred' : 'failed');
+      }
     } finally {
       if (this.onlineRequest === request) {
         this.onlineRequest = null;
@@ -495,22 +560,30 @@ export class LibraryController {
     }
   }
 
-  private async browseArchive(folder: number, page: number, filters?: ArchiveFilters): Promise<void> {
+  private async browseArchive(folder: number, page: number, filters?: ArchiveFilters, retry?: { error: unknown }): Promise<void> {
+    this.retryBrowse = undefined;
     this.archiveRequest?.abort();
     const request = new AbortController();
     this.archiveRequest = request;
     const searching = filters && (filters.query.trim() || filters.format);
-    if (!searching) this.archivePage = undefined;
     this.archiveError = undefined;
     this.render();
     try {
       const result = searching
         ? await this.archive.search(filters, page, this.online.available, request.signal)
         : await this.archive.browse(folder, page, this.online.available, request.signal);
-      if (!request.signal.aborted) this.archivePage = result;
+      if (!request.signal.aborted) {
+        this.archivePage = result;
+        if (retry) reportError(retry.error, 'library.browse', { folder, page, alternative: 'retry-on-reconnect' }, 'recovered');
+      }
     } catch (error) {
-      if (!request.signal.aborted) this.archiveError = error instanceof AppError
-        ? error.message : 'The Chiptune.app catalog could not be loaded.';
+      if (!request.signal.aborted) {
+        const deferred = !retry && networkErrorKind(error) !== undefined;
+        if (deferred) this.retryBrowse = { folder, page, filters, error };
+        this.archiveError = reportError(error instanceof AppError ? error : new AppError(
+          'NETWORK_FAILED', 'The Chiptune.app catalog could not be loaded.', { cause: error },
+        ), 'library.browse', { folder, page, alternative: deferred ? 'last-valid-page' : undefined }, deferred ? 'deferred' : 'failed').message;
+      }
     } finally {
       if (this.archiveRequest === request) {
         this.archiveRequest = null;
@@ -525,13 +598,14 @@ export class LibraryController {
     this.importing.add(track.id);
     this.render();
     try {
+      let saved = true;
       if (!this.local.get(track.id)?.playable) {
         const data = await this.online.download(track);
-        await this.library.importOnline(track, data, await this.online.companions(track));
+        saved = await this.library.importOnline(track, data, await this.online.companions(track));
         this.updateFiles(await this.library.localTracks());
       }
-      this.message = 'Added to queue.';
-      this.saveQueue(updateQueue(this.state.queue, [track.id], 'append'));
+      this.message = saved ? 'Added to queue.' : 'Added to queue for this session. Storage is full.';
+      this.saveQueue((queue) => updateQueue(queue, [track.id], 'append'));
     } catch (error) {
       this.showError(error, 'library.onlineImport');
     } finally {
@@ -554,11 +628,12 @@ export class LibraryController {
     try {
       if (file.size > FAVORITES_MAX_BYTES) throw new AppError('CORRUPT_FILE', 'The favorites file is too large', { details: { sizeBytes: file.size, maxBytes: FAVORITES_MAX_BYTES } });
       const tracks = parseFavorites(await file.text());
-      const merged = new Map(this.state.favorites.map((track) => [track.id, track]));
-      for (const imported of tracks) if (!merged.has(imported.id)) merged.set(imported.id, imported);
-      this.state = { ...this.state, favorites: [...merged.values()] };
+      this.editCollection((state) => {
+        const merged = new Map(state.favorites.map((track) => [track.id, track]));
+        for (const imported of tracks) if (!merged.has(imported.id)) merged.set(imported.id, imported);
+        return { ...state, favorites: [...merged.values()] };
+      });
       this.message = 'Favorites imported.';
-      this.persist();
       this.render();
       this.screen.showFavorites();
     } catch (error) {
@@ -566,22 +641,103 @@ export class LibraryController {
     }
   }
 
-  private persist(): void {
-    if (!this.stateLoaded) {
-      this.showError(new AppError('STORAGE_FAILED', 'Changes are temporary because saved data could not be read'), 'library.saveCollection');
-      return;
-    }
-    const snapshot = this.state;
-    this.writes = this.writes.then(() => this.library.saveCollection(snapshot)).catch((error) => {
-      this.showError(error, 'library.saveCollection');
-    });
+  private editCollection(edit: CollectionEdit): void {
+    this.state = edit(this.state);
+    this.edits.push(edit);
+    if (this.storageRetry === undefined) void this.flushEdits(true);
   }
 
-  private showError(error: unknown, where: string): void {
-    const info = reportError(error, where);
+  private async retryStorageRead(): Promise<void> {
+    const retry = this.storageRead;
+    if (!retry || retry.running) return;
+    retry.running = true;
+    try {
+      const [state, files] = await Promise.all([
+        retry.state && !this.stateLoaded ? this.library.collectionState() : undefined,
+        retry.files ? this.library.localTracks() : undefined,
+      ]);
+      if (state && !this.stateLoaded) {
+        const starterQueue = this.edits.length ? [] : this.state.queue;
+        this.state = this.edits.reduce((value, edit) => edit(value), state);
+        this.stateLoaded = true;
+        if (starterQueue.length && !this.state.queue.length && !this.state.queueCleared) {
+          this.editCollection((value) => value.queue.length || value.queueCleared ? value : { ...value, queue: starterQueue });
+        }
+        if (this.state.magicMix?.length) {
+          this.selectMix(this.state.magicMix);
+          await this.magic.restore(this.state.magicMix);
+        }
+      }
+      if (files) this.updateFiles(files);
+      else {
+        this.syncQueue();
+        this.render();
+      }
+      this.storageRead = undefined;
+      reportError(retry.failure, 'library.init', { alternative: 'reopen-storage' }, 'recovered');
+      if (this.edits.length && this.storageRetry === undefined) void this.flushEdits(false);
+    } catch (error) {
+      this.storageRead = undefined;
+      this.showError(new AppError('STORAGE_FAILED', 'The app storage could not be read', { cause: error }), 'library.init', 'failed');
+    }
+  }
+
+  private async flushEdits(canRetry: boolean): Promise<void> {
+    if (this.writing || !this.edits.length) return;
+    this.writing = true;
+    const count = this.edits.length;
+    try {
+      const saved = await this.library.modifyCollection((baseline) => {
+        const edited = this.edits.slice(0, count).reduce((state, apply) => apply(state), baseline);
+        return { ...edited, queue: edited.queue.filter((id) => !this.sessionTracks.has(id)) };
+      });
+      this.edits.splice(0, count);
+      const previousQueue = this.state.queue;
+      this.state = this.edits.reduce((state, apply) => apply(state), saved);
+      if (this.sessionTracks.size) {
+        const queue = [...this.state.queue];
+        for (const [index, id] of previousQueue.entries()) {
+          if (!this.sessionTracks.has(id) || queue.includes(id)) continue;
+          const anchor = previousQueue.slice(index + 1).find((next) => queue.includes(next));
+          queue.splice(anchor ? queue.indexOf(anchor) : queue.length, 0, id);
+        }
+        this.state = { ...this.state, queue };
+      }
+      this.stateLoaded = true;
+      if (this.storageFailure) {
+        reportError(this.storageFailure, 'library.saveCollection', { alternative: 'replay-edits' }, 'recovered');
+        this.storageFailure = undefined;
+      }
+      if (previousQueue.length !== this.state.queue.length || previousQueue.some((id, i) => id !== this.state.queue[i])) this.syncQueue();
+      this.render();
+    } catch (error) {
+      this.storageFailure ??= error;
+      if (canRetry && isTemporaryStorageError(error)) {
+        this.storageRetry = setTimeout(() => {
+          this.storageRetry = undefined;
+          void this.flushEdits(false);
+        }, 500);
+      } else {
+        this.showError(new AppError('STORAGE_FAILED', 'Changes are available for this session. They could not be saved.', {
+          cause: error,
+        }), 'library.saveCollection', 'deferred');
+      }
+      return;
+    } finally {
+      this.writing = false;
+    }
+    if (this.edits.length) void this.flushEdits(true);
+  }
+
+  private showError(error: unknown, where: string, outcome?: 'deferred' | 'failed'): void {
+    const info = reportError(error, where, undefined, outcome);
     this.message = info.message;
     this.render();
   }
+}
+
+function isTemporaryStorageError(error: unknown): boolean {
+  return error instanceof DOMException && ['AbortError', 'InvalidStateError', 'UnknownError'].includes(error.name);
 }
 
 const KEY_CACHE = 'chiptune-dj.keys';

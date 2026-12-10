@@ -22,6 +22,8 @@ export interface ErrorCause {
   stack?: string;
 }
 
+export type ErrorOutcome = 'recovered' | 'deferred' | 'failed';
+
 export interface ErrorInfo {
   code: ErrorCode;
   /** Short English sentence shown in the UI. */
@@ -31,6 +33,7 @@ export interface ErrorInfo {
   /** Technical context for the console: file name, size, header bytes, engine codes... */
   details: Record<string, unknown>;
   cause?: ErrorCause;
+  outcome?: ErrorOutcome;
   /** ISO timestamp. */
   at: string;
 }
@@ -53,6 +56,31 @@ export class AppError extends Error {
     const e = new AppError(info.code, info.message, { details: info.details, where: info.where });
     (e as { info?: ErrorInfo }).info = info;
     return e;
+  }
+}
+
+/** Classifies failures at a network boundary. A rate limit has its own recovery policy. */
+export function networkErrorKind(error: unknown): 'transient' | 'rate-limited' | undefined {
+  if (error instanceof TypeError || (error instanceof DOMException &&
+    (error.name === 'NetworkError' || error.name === 'TimeoutError'))) return 'transient';
+  if (!(error instanceof AppError) || error.code !== 'NETWORK_FAILED' || error.details.retryExhausted === true) return;
+  const { status } = error.details;
+  if (status === 429) return 'rate-limited';
+  if (status === undefined || status === 408 || (typeof status === 'number' && status >= 500 && status < 600)) return 'transient';
+}
+
+export interface RetryResult<T> {
+  value: T;
+  retry?: { cause: unknown };
+}
+
+/** Carries the first failure to the caller so it can report the outcome after recovery. */
+export async function retryOnce<T>(run: () => Promise<T>, shouldRetry: (error: unknown) => boolean): Promise<RetryResult<T>> {
+  try {
+    return { value: await run() };
+  } catch (cause) {
+    if (!shouldRetry(cause)) throw cause;
+    return { value: await run(), retry: { cause } };
   }
 }
 

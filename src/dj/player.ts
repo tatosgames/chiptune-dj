@@ -1,6 +1,7 @@
 import { capabilitiesOf, onGrid } from '../audio/deck-engine';
 import { loopSeconds } from '../audio/time-loop';
 import { reportError } from '../error-center';
+import { AppError, networkErrorKind } from '../errors';
 import type { DeckId, DeckState, MixerCommand, MixerEvent, Quantize, TrackLoadOptions } from '../audio/protocol';
 import type { ModuleMeta } from '../audio/xmp-engine';
 import type { TempoRange } from '../library/midi-tempo';
@@ -31,6 +32,10 @@ export interface MixerPort {
   /** Measures a track that has no note analysis from its audio (src/audio/mixer.ts). Optional: tests leave it out. */
   analyzeAudio?(data: ArrayBuffer, ext?: string, companions?: Record<string, ArrayBuffer>, subsong?: number,
     slot?: DeckId): Promise<TrackAnalysis | undefined>;
+  onPlaybackFault?(handler: (event: Extract<MixerEvent, { type: 'error' }>) => void): void;
+  recoverProcessor?(): Promise<void>;
+  restorePosition?(deck: DeckId, info: NonNullable<DeckState['info']>): Promise<boolean>;
+  unlock?(): Promise<void>;
 }
 
 export interface Track {
@@ -43,8 +48,10 @@ export interface Track {
   getData(priority?: RequestPriority): Promise<ArrayBuffer>;
   getCompanions?(priority?: RequestPriority): Promise<Record<string, ArrayBuffer>>;
   /** Prepared remote tracks share a single download for audio and companion files. */
-  getAudio?(priority: RequestPriority): Promise<TrackBytes>;
-  /** Allow a queued remote track to load at the end if it missed the crossfade window. */
+  getAudio?(priority: RequestPriority, signal?: AbortSignal): Promise<TrackBytes>;
+  /** True when audio and all required companion files can be read without the network. */
+  availableOffline?(): boolean | Promise<boolean>;
+  /** Give a queued remote track playback priority even with Auto DJ turned off. */
   waitAtEnd?: boolean;
   /** Receives the decoded duration when it applies to the whole file. */
   onDuration?(durationMs: number): void;
@@ -52,8 +59,17 @@ export interface Track {
 
 type TrackBytes = [ArrayBuffer, Record<string, ArrayBuffer> | undefined];
 
-async function readTrack(track: Track, priority: RequestPriority): Promise<TrackBytes> {
-  return track.getAudio?.(priority) ?? Promise.all([track.getData(priority), track.getCompanions?.(priority)]);
+async function readTrack(track: Track, priority: RequestPriority, signal?: AbortSignal): Promise<TrackBytes> {
+  return track.getAudio?.(priority, signal) ?? Promise.all([track.getData(priority), track.getCompanions?.(priority)]);
+}
+
+function online(): boolean {
+  return typeof navigator === 'undefined' || navigator.onLine !== false;
+}
+
+function isTemporaryTrackError(error: unknown): boolean {
+  if (error instanceof AppError && error.code === 'ENGINE_INIT_FAILED') return error.details.retryExhausted !== true;
+  return networkErrorKind(error) === 'transient' && online();
 }
 
 export interface AutoDjSettings {
@@ -83,6 +99,8 @@ export interface MixInfo {
   match: TempoMatch;
   phase: 'loading' | 'waiting' | 'fading';
   seek?: { order: number; row: number };
+  /** The prepared successor may be farther along in the queue than the next row. */
+  trackId?: string;
   /** Outgoing order to loop once it is reached, when its outro is shorter than the crossfade (-1: none). */
   extendOrder?: number;
   /** Transition being played. */
@@ -102,6 +120,8 @@ export interface PlayerView {
   mix: MixInfo | null;
   nextReady: boolean;
   error: string | null;
+  needsResume: boolean;
+  awaitingNext: boolean;
 }
 
 const SETTLE_STEPS = 24;
@@ -133,10 +153,23 @@ export class Player {
   private deckTrack: [string | null, string | null] = [null, null];
   /** Song chosen in multi-song files (NSF, GBS, SID...), by track id, kept across sessions. */
   private subsongs: ReturnType<typeof loadSubsongs>;
-  private nextLoadToken = 0;
-  private nextPrefetch: { id: string; bytes: Promise<TrackBytes>; preparing: boolean } | null = null;
+  private nextPrefetch: { id: string; bytes: Promise<TrackBytes>; controller: AbortController } | null = null;
+  private nextPreparation: AbortController | null = null;
+  private preparedNextId: string | null = null;
+  private nextExhausted = false;
+  private successorFaults = new Set<string>();
+  private failedSuccessors = new Set<string>();
+  private waitingAtEnd = false;
+  private waitingForNetwork = false;
+  private retryTrackId: string | null = null;
   private currentLoadToken = 0;
+  private currentPreparation?: AbortController;
   private loading = false;
+  private recovering = false;
+  private processorRecovery?: Promise<void>;
+  private processorUnavailable = false;
+  private recoveredTrackId: string | null = null;
+  private needsResume = false;
   private fadeInDeck: DeckId | null = null;
   private readonly clock: PlayerClock;
   private listeners = new Set<() => void>();
@@ -147,6 +180,7 @@ export class Player {
     this.subsongs = persistMeasurements ? loadSubsongs() : new Map();
     this.clock = new PlayerClock(mixer.ctx);
     mixer.on((ev) => this.onMixerEvent(ev));
+    mixer.onPlaybackFault?.((event) => void this.recoverPlayback(event));
   }
 
   get idle(): DeckId {
@@ -154,7 +188,7 @@ export class Player {
   }
 
   get playing(): boolean {
-    return this.mixer.state[this.active].playing;
+    return !this.processorUnavailable && this.mixer.state[this.active].playing;
   }
 
   get track(): Track | null {
@@ -176,6 +210,8 @@ export class Player {
       mix: this.mix,
       nextReady: this.nextReady,
       error: this.error,
+      needsResume: this.needsResume,
+      awaitingNext: this.waitingAtEnd || this.recovering,
     };
   }
 
@@ -199,10 +235,11 @@ export class Player {
       this.queuedPlaylist = [...tracks];
       return;
     }
-    const oldNext = this.tracks[this.nextIndex()]?.id;
+    const previous = this.tracks.slice(this.index + 1);
     this.assignPlaylist([...tracks], this.track);
-    if (oldNext !== this.tracks[this.nextIndex()]?.id) {
-      this.invalidateNext();
+    const next = this.tracks.slice(this.index + 1);
+    if (previous.length !== next.length || previous.some(({ id }, index) => id !== next[index].id)) {
+      this.invalidateNext(true);
       void this.preloadNext();
     }
     this.changed();
@@ -232,16 +269,26 @@ export class Player {
   async playIndex(i: number): Promise<void> {
     const track = this.tracks[i];
     if (!track) return;
-    const prefetched = this.nextPrefetch?.id === track.id ? this.nextPrefetch.bytes : undefined;
+    const previous = this.track;
+    const prefetched = this.nextPrefetch?.id === track.id ? this.nextPrefetch : undefined;
+    if (prefetched) this.nextPrefetch = null;
     const fadeIn = !this.playing || this.fadeInDeck !== null || this.clock.pending('pause');
     this.clock.cancel('pause');
     this.fadeInDeck = null;
     const token = ++this.currentLoadToken;
+    this.currentPreparation?.abort();
+    const controller = this.currentPreparation = prefetched?.controller ?? new AbortController();
     this.loading = true;
+    this.recovering = false;
+    this.recoveredTrackId = null;
+    this.retryTrackId = null;
+    this.needsResume = false;
+    this.successorFaults.clear();
+    this.failedSuccessors.clear();
     this.invalidateNext();
     this.cancelMix(track);
     this.clock.cancel('settle');
-    this.mixer.send({ type: 'pause', deck: this.idle });
+    if (!this.processorUnavailable) this.mixer.send({ type: 'pause', deck: this.idle });
     this.mixer.setDeckGain(this.active, 1);
     this.mixer.setDeckGain(this.idle, 0);
     this.index = this.tracks.findIndex((item) => item.id === track.id);
@@ -249,13 +296,12 @@ export class Player {
     this.error = null;
     this.changed();
     try {
-      const [data, companions] = await (prefetched?.catch((error: unknown) => {
-        if (token !== this.currentLoadToken) throw error;
-        return readTrack(track, 'high');
-      }) ?? readTrack(track, 'high'));
-      if (token !== this.currentLoadToken) return;
-      const meta = await this.loadDeck(this.active, track, data, companions);
-      if (token !== this.currentLoadToken) return;
+      const current = () => token === this.currentLoadToken;
+      if (this.processorUnavailable) await this.rebuildProcessor();
+      const result = await this.prepareTrack(this.active, track, current, prefetched?.bytes, controller.signal);
+      if (!current() || !result) return;
+      const { meta, retry } = result;
+      if (retry) reportError(retry.error, 'player.playIndex', { track: track.name, alternative: 'retry' }, 'recovered');
       this.resetChannels(meta.channels);
       if (fadeIn) {
         this.mixer.fadeTransport(0, 0);
@@ -266,18 +312,41 @@ export class Player {
     } catch (err) {
       if (token !== this.currentLoadToken) return;
       if (fadeIn && this.playing) this.mixer.fadeTransport(1, this.transportFadeSeconds());
-      const info = reportError(err, 'player.playIndex', { track: track.name, source: track.source, ext: track.ext });
+      const info = reportError(err, 'player.playIndex', { track: track.name, source: track.source, ext: track.ext }, 'failed');
+      this.retryTrackId = track.id;
+      if (previous && this.playing && this.mixer.state[this.active].loaded &&
+        this.deckTrack[this.active] === trackKey(previous.id, this.subsongs.get(previous.id))) {
+        this.assignPlaylist(this.tracks, previous);
+      }
       this.error = `${track.name}: ${info.message}`;
       this.changed();
       return;
     } finally {
-      if (token === this.currentLoadToken) this.loading = false;
+      if (token === this.currentLoadToken) {
+        this.currentPreparation = undefined;
+        this.loading = false;
+      }
     }
     void this.preloadNext();
   }
 
   togglePlay(): void {
+    if (this.waitingAtEnd || this.recovering) {
+      this.stop();
+      return;
+    }
     if (this.loading) return;
+    if (this.needsResume) {
+      void this.resume();
+      return;
+    }
+    if (!this.playing && this.retryTrackId) {
+      const retry = this.tracks.findIndex(({ id }) => id === this.retryTrackId);
+      if (retry >= 0) {
+        void this.playIndex(retry);
+        return;
+      }
+    }
     if (this.index < 0) {
       void this.playIndex(0);
       return;
@@ -287,6 +356,7 @@ export class Player {
       this.mixer.fadeTransport(1, this.transportFadeSeconds());
       void this.preloadNext();
     } else if (this.playing) {
+      this.invalidateNext();
       const end = this.mixer.fadeTransport(0, this.transportFadeSeconds());
       this.clock.run('pause', (now) => {
         if (now < end) return end;
@@ -303,15 +373,22 @@ export class Player {
 
   /** Interrupts pending loads and transitions before starting a new playback session. */
   stop(): void {
+    if (this.waitingAtEnd) this.error = null;
     this.currentLoadToken++;
+    this.currentPreparation?.abort();
+    this.currentPreparation = undefined;
     this.loading = false;
+    this.recovering = false;
+    this.needsResume = false;
     this.fadeInDeck = null;
     this.clock.cancel('pause');
     this.clock.cancel('settle');
     this.cancelMix();
     this.invalidateNext();
-    this.mixer.send({ type: 'pause', deck: 0 });
-    this.mixer.send({ type: 'pause', deck: 1 });
+    if (!this.processorUnavailable) {
+      this.mixer.send({ type: 'pause', deck: 0 });
+      this.mixer.send({ type: 'pause', deck: 1 });
+    }
     this.mixer.fadeTransport(0, 0);
     this.changed();
   }
@@ -488,10 +565,16 @@ export class Player {
     return this.index + 1 < this.tracks.length ? this.index + 1 : -1;
   }
 
-  private invalidateNext() {
+  private invalidateNext(preserveEnd = false) {
+    this.nextPreparation?.abort();
+    this.nextPreparation = null;
+    this.nextPrefetch?.controller.abort();
     this.nextReady = false;
+    this.preparedNextId = null;
     this.nextPrefetch = null;
-    this.nextLoadToken++;
+    this.nextExhausted = false;
+    this.waitingForNetwork = false;
+    if (!preserveEnd) this.waitingAtEnd = false;
   }
 
   /** Loads a track on a deck with its volume matching: known loudness applies at once, unknown is measured. */
@@ -506,6 +589,29 @@ export class Player {
       track.onDuration?.(meta.durationMs);
     }
     return meta;
+  }
+
+  private async prepareTrack(deck: DeckId, track: Track, current: () => boolean,
+    bytes?: Promise<TrackBytes>, signal?: AbortSignal): Promise<{ meta: ModuleMeta; retry?: { error: unknown } } | undefined> {
+    let data: TrackBytes | undefined;
+    let retry: { error: unknown } | undefined;
+    while (current()) {
+      try {
+        data ??= await (bytes ?? readTrack(track, 'high', signal));
+        if (!current()) return;
+        if (this.processorRecovery) await this.processorRecovery;
+        if (!current()) return;
+        const meta = await this.loadDeck(deck, track, ...data);
+        if (current()) return { meta, retry };
+        return;
+      } catch (error) {
+        if (!current()) return;
+        const rebuilding = error instanceof AppError && error.code === 'AUDIO_PROCESSOR_CRASHED' && this.processorRecovery;
+        if (retry || (!rebuilding && !isTemporaryTrackError(error))) throw error;
+        retry = { error };
+        bytes = undefined;
+      }
+    }
   }
 
   /** Songs in the live track's file and the one playing (from 0); one song for most formats. */
@@ -576,51 +682,272 @@ export class Player {
     this.changed();
   }
 
-  private async preloadNext(): Promise<void> {
-    if (!this.playing || this.clock.pending('pause') || this.mixer.ctx.state !== 'running' ||
-      this.mix || this.loading || this.index < 0) return;
+  networkChanged(): void {
+    if (!this.autoDj || this.mix || this.nextReady || this.loading) return;
+    this.invalidateNext(true);
+    void this.preloadNext();
+  }
+
+  private warmTrack(track: Track, priority: RequestPriority) {
+    if (this.nextPrefetch?.id === track.id) return this.nextPrefetch;
+    this.nextPrefetch?.controller.abort();
+    const controller = new AbortController();
+    const bytes = readTrack(track, priority, controller.signal);
+    // The following transition or a manual Next may reuse this promise.
+    void bytes.catch(() => {});
+    return this.nextPrefetch = { id: track.id, bytes, controller };
+  }
+
+  private async preloadNext(fault?: { track: string; error: unknown }): Promise<void> {
+    if ((!this.playing && !this.waitingAtEnd) || this.clock.pending('pause') || this.mixer.ctx.state !== 'running' ||
+      this.mix || this.loading || this.index < 0 || this.nextReady || this.nextPreparation || this.nextExhausted) return;
     const track = this.tracks[this.nextIndex()];
     if (!track) return;
-    if (this.nextPrefetch?.id !== track.id) {
-      const bytes = readTrack(track, this.autoDj || track.waitAtEnd ? 'high' : 'low');
-      // Manual playback can reuse the bytes. A background failure must not stop the live track.
-      void bytes.catch(() => {});
-      this.nextPrefetch = { id: track.id, bytes, preparing: false };
+    if (!this.autoDj) {
+      if (online()) this.warmTrack(track, track.waitAtEnd ? 'high' : 'low');
+      return;
     }
-    const prefetch = this.nextPrefetch;
-    // Manual playback warms the bytes. Auto DJ also needs the idle deck ready to mix.
-    if (!this.autoDj || prefetch.preparing) return;
-    prefetch.preparing = true;
+
+    const preparation = this.nextPreparation = new AbortController();
+    const current = () => !preparation.signal.aborted;
     const deck = this.idle;
-    const token = ++this.nextLoadToken;
+    const failures: { track: string; error: unknown }[] = fault ? [fault] : [];
     try {
-      const [data, companions] = await prefetch.bytes;
-      if (token !== this.nextLoadToken) return;
-      if (!this.playing || this.clock.pending('pause') || this.mixer.ctx.state !== 'running') {
-        prefetch.preparing = false;
-        return;
+      for (const candidate of this.tracks.slice(this.index + 1)) {
+        if (this.failedSuccessors.has(candidate.id)) continue;
+        try {
+          if (!online() && !(await (candidate.availableOffline?.() ?? candidate.source === 'local'))) {
+            if (!current()) return;
+            this.waitingForNetwork = true;
+            failures.push({ track: candidate.name, error: new AppError('NETWORK_FAILED', 'Track is unavailable offline') });
+            continue;
+          }
+          if (!current()) return;
+          const warmed = this.warmTrack(candidate, 'high');
+          const result = await this.prepareTrack(deck, candidate, current, warmed.bytes, warmed.controller.signal);
+          if (!current() || !result) return;
+          if (result.retry) failures.push({ track: candidate.name, error: result.retry.error });
+          this.mixer.setDeckGain(deck, 0);
+          this.preparedNextId = candidate.id;
+          this.nextReady = true;
+          this.waitingForNetwork = false;
+          this.cueIntro(deck);
+          this.reportPreload(failures, 'recovered', {
+            alternative: result.retry && failures.length === 1 ? 'retry track' : 'prepare later track', next: candidate.name,
+          });
+          if (this.waitingAtEnd) this.startPreparedAfterEnd();
+          return;
+        } catch (error) {
+          if (!current()) return;
+          failures.push({ track: candidate.name, error });
+        }
       }
-      await this.loadDeck(deck, track, data, companions);
-      if (token !== this.nextLoadToken) return;
-      this.mixer.setDeckGain(deck, 0);
-      this.nextReady = true;
-      this.cueIntro(deck);
-    } catch (err) {
-      if (token !== this.nextLoadToken) return;
-      const info = reportError(err, 'player.preloadNext', { track: track.name, source: track.source, ext: track.ext });
-      this.error = `${track.name}: ${info.message}`;
+      this.nextExhausted = true;
+      this.reportPreload(failures, this.waitingForNetwork ? 'deferred' : 'failed',
+        { alternative: this.waitingForNetwork ? 'wait for connection' : 'finish current track' });
+      if (this.waitingAtEnd) this.updateEndStatus();
+    } finally {
+      if (this.nextPreparation === preparation) {
+        this.nextPreparation = null;
+        this.changed();
+      }
     }
+  }
+
+  private reportPreload(failures: { track: string; error: unknown }[], outcome: 'recovered' | 'deferred' | 'failed',
+    details: Record<string, unknown>) {
+    if (!failures.length) return;
+    reportError(failures[0].error, 'player.preloadNext', {
+      ...details, track: failures[0].track,
+      attempts: failures.map(({ track, error }) => ({ track, message: error instanceof Error ? error.message : String(error) })),
+    }, outcome);
+  }
+
+  private startPreparedAfterEnd() {
+    const trackId = this.preparedNextId;
+    if (trackId === null || this.clock.pending('pause')) return;
+    const index = this.tracks.findIndex(({ id }) => id === trackId);
+    if (index < 0) return;
+    this.mixer.send({ type: 'unload', deck: this.active });
+    this.active = this.idle;
+    this.index = index;
+    this.successorFaults.clear();
+    this.failedSuccessors.clear();
+    this.releaseRetainedTrack();
+    this.invalidateNext();
+    this.error = null;
+    this.mixer.setDeckGain(this.active, 1);
+    this.resetChannels(this.mixer.meta[this.active]?.channels ?? 0);
+    this.mixer.fadeTransport(0, 0);
+    this.fadeInDeck = this.active;
+    this.mixer.send({ type: 'play', deck: this.active });
+    this.emitTrackChange();
     this.changed();
+    void this.preloadNext();
+  }
+
+  private updateEndStatus() {
+    if (this.waitingForNetwork) this.error = 'Waiting for a connection to play the next track.';
+    else {
+      this.waitingAtEnd = false;
+      this.error = this.nextIndex() >= 0 ? 'No subsequent track could be played.' : null;
+    }
+  }
+
+  private waitForSuccessor() {
+    const next = this.tracks[this.nextIndex()];
+    this.mixer.send({ type: 'pause', deck: this.active });
+    if (!next) return;
+    this.waitingAtEnd = true;
+    if (this.nextReady) this.startPreparedAfterEnd();
+    else if (this.nextExhausted) this.updateEndStatus();
+    else void this.preloadNext();
+    this.changed();
+  }
+
+  private recoverPendingSelection(fault: AppError, processor: boolean): void {
+    if (!processor || !this.mixer.recoverProcessor) {
+      reportError(fault, 'player.recoverPlayback', { alternative: 'keep requested track load' }, 'deferred');
+      return;
+    }
+    if (this.processorRecovery) return;
+    void this.rebuildProcessor().then(
+      () => reportError(fault, 'player.recoverPlayback', { alternative: 'rebuild processor for requested track' }, 'recovered'),
+      (error: unknown) => reportError(fault, 'player.recoverPlayback', { alternative: 'rebuild processor for requested track',
+        failedWith: error instanceof Error ? error.message : String(error) }, 'failed'),
+    );
+  }
+
+  private rebuildProcessor(): Promise<void> {
+    if (this.processorRecovery) return this.processorRecovery;
+    const recovery = this.processorRecovery = this.mixer.recoverProcessor?.()
+      ?? Promise.reject(new AppError('AUDIO_PROCESSOR_CRASHED', 'The audio processor cannot be restarted'));
+    void recovery.then(
+      () => { this.processorUnavailable = false; this.processorRecovery = undefined; },
+      () => { this.processorRecovery = undefined; },
+    );
+    return recovery;
+  }
+
+  private async resume() {
+    const token = this.currentLoadToken;
+    try {
+      await this.mixer.unlock?.();
+      if (token !== this.currentLoadToken || !this.needsResume || this.mixer.ctx.state !== 'running') return;
+      this.needsResume = false;
+      this.error = null;
+      this.mixer.send({ type: 'play', deck: this.active });
+      this.mixer.fadeTransport(1, this.transportFadeSeconds());
+      this.changed();
+      void this.preloadNext();
+    } catch (error) {
+      if (token !== this.currentLoadToken) return;
+      this.error = reportError(error, 'player.resume', { track: this.track?.name }, 'failed').message;
+      this.changed();
+    }
+  }
+
+  private async recoverPlayback(event: Extract<MixerEvent, { type: 'error' }>) {
+    const track = this.track;
+    const fault = AppError.fromInfo(event.error);
+    const processor = event.error.where === 'mixer.processor';
+    if (processor) this.processorUnavailable = true;
+    if (this.recovering) return;
+    if (this.loading) {
+      this.recoverPendingSelection(fault, processor);
+      return;
+    }
+    if (!processor && event.deck !== this.active) {
+      const incomingId = this.mix?.trackId ?? this.preparedNextId;
+      this.cancelMix();
+      this.invalidateNext(true);
+      if (incomingId && this.autoDj && this.playing) {
+        if (this.successorFaults.has(incomingId)) this.failedSuccessors.add(incomingId);
+        this.successorFaults.add(incomingId);
+        void this.preloadNext({ track: this.tracks.find(({ id }) => id === incomingId)?.name ?? incomingId, error: fault });
+      } else {
+        reportError(fault, 'player.recoverPlayback', { alternative: 'keep current deck' }, 'recovered');
+        void this.preloadNext();
+      }
+      return;
+    }
+    if (!track || this.recoveredTrackId === track.id) {
+      if (processor) {
+        this.cancelMix();
+        this.invalidateNext();
+        this.clock.cancel('pause');
+        this.clock.cancel('settle');
+        this.fadeInDeck = null;
+      }
+      this.error = reportError(fault, 'player.recoverPlayback', { track: track?.name }, 'failed').message;
+      this.retryTrackId = track?.id ?? null;
+      if (!processor && this.autoDj) this.waitForSuccessor();
+      this.changed();
+      return;
+    }
+
+    const deck = this.active;
+    const { info, loopOrder, loopPattern } = this.mixer.state[deck];
+    const wasPlaying = this.mixer.state[deck].playing && !this.clock.pending('pause');
+    const token = ++this.currentLoadToken;
+    const controller = this.currentPreparation = new AbortController();
+    const current = () => token === this.currentLoadToken;
+    this.recovering = true;
+    this.loading = true;
+    this.recoveredTrackId = track.id;
+    this.clock.cancel('pause');
+    this.clock.cancel('settle');
+    this.cancelMix();
+    this.invalidateNext();
+    this.changed();
+    try {
+      if (processor) await this.rebuildProcessor();
+      if (!current()) return;
+      const bytes = await readTrack(track, 'high', controller.signal);
+      if (!current()) return;
+      await this.loadDeck(deck, track, ...bytes);
+      if (!current()) return;
+      this.mixer.setDeckGain(deck, 1);
+      this.mixer.send({ type: 'muteMask', deck, muted: this.effectiveMutes() });
+      const restored = info && this.mixer.restorePosition ? await this.mixer.restorePosition(deck, info).catch(() => false) : false;
+      if (!current()) return;
+      if (restored && loopPattern && loopOrder >= 0) {
+        this.mixer.send({ type: 'loopPattern', deck, enabled: true, order: loopOrder });
+      }
+      this.needsResume = wasPlaying && this.mixer.ctx.state !== 'running';
+      if (wasPlaying) this.mixer.fadeTransport(0, 0);
+      if (wasPlaying && !this.needsResume) {
+        this.fadeInDeck = deck;
+        this.mixer.send({ type: 'play', deck });
+      }
+      this.error = null;
+      reportError(fault, 'player.recoverPlayback', { track: track.name,
+        alternative: restored ? 'restore playback position' : 'restart track' }, this.needsResume ? 'deferred' : 'recovered');
+    } catch (error) {
+      if (!current()) return;
+      this.error = reportError(fault, 'player.recoverPlayback', { track: track.name,
+        alternative: 'reload track', failedWith: error instanceof Error ? error.message : String(error) }, 'failed').message;
+      this.retryTrackId = track.id;
+      this.waitingAtEnd = this.autoDj && wasPlaying && !processor && this.nextIndex() >= 0;
+    } finally {
+      if (current()) {
+        this.currentPreparation = undefined;
+        this.loading = false;
+        this.recovering = false;
+        this.changed();
+        void this.preloadNext();
+      }
+    }
   }
 
   /** Starts the incoming deck in sync with the live one, tempo-matched when the BPMs are close enough. */
   startMix(quantize: Quantize = 'pattern'): void {
-    if (this.mix || !this.nextReady || this.clock.pending('pause')) return;
+    if (this.mix || !this.nextReady || this.preparedNextId === null || this.clock.pending('pause')) return;
     const from = this.active;
     const to = this.idle;
     const match = this.tempoMatch(from, to);
     const kind = this.transitionFor(from, to, match.matched);
-    this.mix = { from, to, match, phase: 'waiting', kind };
+    this.mix = { from, to, match, phase: 'waiting', kind, trackId: this.preparedNextId };
     // Channel swap: the incoming deck starts with every channel muted and they come in one by one.
     if (kind === 'swap') this.setAllMuted(to, true);
     const intro = this.mixer.meta[to]?.analysis?.intro.start;
@@ -760,7 +1087,11 @@ export class Player {
     // The fade has finished on the audio clock. Release the decoder without touching the echo tail.
     this.mixer.send({ type: 'unload', deck: mix.from });
     this.active = mix.to;
-    if (!mix.seek) this.index = this.nextIndex() >= 0 ? this.index + 1 : this.index;
+    if (mix.trackId !== undefined) {
+      this.index = this.tracks.findIndex(({ id }) => id === mix.trackId);
+      this.successorFaults.clear();
+      this.failedSuccessors.clear();
+    }
     this.mix = null;
     this.invalidateNext();
     this.applyQueuedPlaylist(this.track, outgoing?.id);
@@ -800,11 +1131,11 @@ export class Player {
     this.clock.cancel('fade');
     this.clock.cancel('swap');
     if (this.mix) {
-      if (this.mix.kind === 'swap') {
+      if (!this.processorUnavailable && this.mix.kind === 'swap') {
         this.mixer.send({ type: 'muteMask', deck: this.mix.from, muted: this.effectiveMutes() });
         this.setAllMuted(this.mix.to, false);
       }
-      this.mixer.send({ type: 'pause', deck: this.mix.to });
+      if (!this.processorUnavailable) this.mixer.send({ type: 'pause', deck: this.mix.to });
       this.mixer.setDeckGain(this.mix.from, 1);
       this.mixer.setDeckGain(this.mix.to, 0);
       this.mix = null;
@@ -870,8 +1201,11 @@ export class Player {
         break;
       case 'ended':
         if (ev.deck !== this.active || this.clock.pending('pause') || this.mix || this.loading) break;
-        if (this.autoDj && this.nextReady) this.startMix('beat');
-        else if (!this.autoDj || this.track?.waitAtEnd || this.tracks[this.nextIndex()]?.waitAtEnd) {
+        if (this.autoDj) {
+          if (this.waitingAtEnd) break;
+          if (this.nextReady) this.startMix('beat');
+          else this.waitForSuccessor();
+        } else {
           const ni = this.nextIndex();
           if (ni >= 0) void this.playIndex(ni);
           else this.mixer.send({ type: 'pause', deck: this.active });

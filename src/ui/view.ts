@@ -117,6 +117,9 @@ export class View {
     this.build();
     player.onChange(() => this.update());
     onError((info) => {
+      if (info.outcome === 'recovered' || info.outcome === 'deferred') return;
+      if (info.where === 'player.preloadNext') return;
+      if (!/^(?:player\.|mixer\.(?:processor|stream|seek)$|worklet\.render$)/.test(info.where)) return;
       const track = typeof info.details.track === 'string' ? `${info.details.track}: ` : '';
       this.lastError = `${track}${info.message}`;
       this.update();
@@ -344,12 +347,14 @@ export class View {
     const info = s.info;
 
     this.autoBtn.setAttribute('aria-pressed', String(v.autoDj));
-    const playIcon = v.playing ? 'pause' : 'play';
+    const playIcon = v.playing || v.awaitingNext ? 'pause' : 'play';
     if (playIcon !== this.shownPlayIcon) {
       this.shownPlayIcon = playIcon;
       this.playBtn.replaceChildren(icon(playIcon));
-      this.playBtn.setAttribute('aria-label', v.playing ? 'Pause' : 'Play');
     }
+    const playLabel = v.needsResume ? 'Resume'
+      : v.awaitingNext ? 'Cancel automatic playback' : v.playing ? 'Pause' : 'Play';
+    this.playBtn.setAttribute('aria-label', playLabel);
     this.loopBtn.setAttribute('aria-pressed', String(s.loopPattern));
     this.loopBtn.setAttribute('aria-label', !onGrid(meta) ? 'Loop two bars' : 'Loop pattern');
     this.backBtn.disabled = this.forwardBtn.disabled = !capabilitiesOf(meta).seek;

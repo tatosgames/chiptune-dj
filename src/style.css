@@ -280,6 +280,7 @@ button:disabled { opacity: 0.35; cursor: default; transform: none; }
 .clear-confirm { font-size: 14px; font-weight: 600; white-space: nowrap; }
 
 .error { color: var(--mute); font-size: 13px; min-height: 1em; }
+.update-status { color: var(--mute); font-size: 13px; }
 
 .gate {
   position: fixed;

@@ -47,7 +47,9 @@ const MAX_CACHED_BYTES = 16 * 1024 * 1024;
 export interface LibraryTrack extends CollectionTrack {
   getData: Track['getData'];
   getCompanions?: Track['getCompanions'];
+  availableOffline?: Track['availableOffline'];
   fileRevision?: string;
+  sessionOnly?: boolean;
 }
 
 /** Whether a file with this extension can be played (src/formats/registry.ts). */
@@ -55,12 +57,30 @@ export function supportedFormat(ext: string): boolean {
   return playableExtension(ext);
 }
 
-function openDb(name: string, version: number, upgrade: (db: IDBDatabase, transaction: IDBTransaction) => void): Promise<IDBDatabase> {
+function openDb(
+  name: string, version: number, upgrade: (db: IDBDatabase, transaction: IDBTransaction) => void, disconnected: () => void,
+): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
     const req = indexedDB.open(name, version);
-    req.onupgradeneeded = () => upgrade(req.result, req.transaction!);
+    let blocked = false;
+    req.onblocked = () => {
+      blocked = true;
+      reject(new DOMException('The storage connection is blocked by another tab', 'InvalidStateError'));
+    };
+    req.onupgradeneeded = () => {
+      if (blocked) req.transaction?.abort();
+      else upgrade(req.result, req.transaction!);
+    };
     req.onsuccess = () => {
-      req.result.onversionchange = () => req.result.close();
+      if (blocked) {
+        req.result.close();
+        return;
+      }
+      req.result.onclose = disconnected;
+      req.result.onversionchange = () => {
+        req.result.close();
+        disconnected();
+      };
       resolve(req.result);
     };
     req.onerror = () => reject(req.error);
@@ -145,9 +165,24 @@ export class Library {
   private readonly cache = new Map<string, { audio: MagicAudio; bytes: number }>();
   private readonly pending = new Map<string, Promise<MagicAudio>>();
   private cacheBytes = 0;
+  private readonly sessionFiles = new Map<string, StoredFile>();
+
+  private connect(
+    slot: 'db' | 'magicDb', name: string, version: number, upgrade: (db: IDBDatabase, transaction: IDBTransaction) => void,
+  ): Promise<IDBDatabase> {
+    if (this[slot]) return this[slot];
+    const disconnected = () => {
+      if (this[slot] === connection) this[slot] = null;
+    };
+    const connection = openDb(name, version, upgrade, disconnected).catch((error: unknown) => {
+      disconnected();
+      throw error;
+    });
+    return this[slot] = connection;
+  }
 
   private database(): Promise<IDBDatabase> {
-    this.db ??= openDb(DB_NAME, 3, (db, transaction) => {
+    return this.connect('db', DB_NAME, 3, (db, transaction) => {
       if (!db.objectStoreNames.contains(STORE)) db.createObjectStore(STORE, { keyPath: 'id' });
       if (!db.objectStoreNames.contains(STATE_STORE)) db.createObjectStore(STATE_STORE);
       if (db.objectStoreNames.contains(METADATA_STORE)) return;
@@ -161,13 +196,11 @@ export class Library {
         cursor.continue();
       };
     });
-    return this.db;
   }
 
   private magicDatabase(): Promise<IDBDatabase> {
     // Keep older open clients on the existing collection schema.
-    this.magicDb ??= openDb(MAGIC_DB_NAME, 1, (db) => { db.createObjectStore(MAGIC_AUDIO_STORE); });
-    return this.magicDb;
+    return this.connect('magicDb', MAGIC_DB_NAME, 1, (db) => { db.createObjectStore(MAGIC_AUDIO_STORE); });
   }
 
   async setTracks(): Promise<LibraryTrack[]> {
@@ -182,6 +215,7 @@ export class Library {
         source: 'set' as const,
         ext: extOf(t.file),
         playable: supportedFormat(extOf(t.file)),
+        availableOffline: () => this.assetAvailable(`set:${t.file}`, catalogFileUrl(base, t.file)),
         getData: async (priority) =>
           this.fetchAudio(`set:${t.file}`, catalogFileUrl(base, t.file), 'The bundled track could not be loaded', priority),
       }));
@@ -239,6 +273,11 @@ export class Library {
           bpm: track.bpm ?? (estimate ? { min: estimate, max: estimate } : undefined),
           estimated: !!estimate && !track.bpm,
           key: keys[file]?.key,
+          availableOffline: async () => await this.assetAvailable(id, url) && (await Promise.all(
+            (companionPaths ?? []).map((path) =>
+              knownCompanions.has(path) && path.startsWith(file.slice(0, file.lastIndexOf('/') + 1)) &&
+              this.assetAvailable(`companion:${catalogFileUrl(base, path)}`, catalogFileUrl(base, path))),
+          )).every(Boolean),
           ...(typeof track.duration_ms === 'number' && Number.isFinite(track.duration_ms) && track.duration_ms > 0
             ? { durationMs: track.duration_ms } : {}),
           getData: async (priority) => this.fetchAudio(id, url, 'This track could not be downloaded', priority),
@@ -268,7 +307,8 @@ export class Library {
 
   async localTracks(): Promise<LibraryTrack[]> {
     const db = await this.database();
-    const files = await tx<FileMetadata[]>(db, 'readonly', (s) => s.getAll(), METADATA_STORE);
+    const stored = await tx<FileMetadata[]>(db, 'readonly', (s) => s.getAll(), METADATA_STORE);
+    const files = [...stored.filter(({ id }) => !this.sessionFiles.has(id)), ...[...this.sessionFiles.values()].map(fileMetadata)];
     files.sort((a, b) => a.addedAt - b.addedAt);
     const libraries = new Map<string, string>();
     const librariesByLowercase = new Map<string, string>();
@@ -281,39 +321,50 @@ export class Library {
     }
     return files.flatMap(({ id, track, companions }) => track ? [{
       ...track,
-      getData: async () => (await this.storedAudio(db, id)).data,
+      sessionOnly: this.sessionFiles.has(id) || undefined,
+      getData: async () => (await this.storedAudio(id)).data,
+      availableOffline: async () => {
+        if (!companions || companions === 'stored') return true;
+        try {
+          await this.localCompanions(id, companions, libraries, librariesByLowercase);
+          return true;
+        } catch { return false; }
+      },
       getCompanions: companions ? async () => {
-        const audio = await this.storedAudio(db, id);
-        if (companions === 'stored') return audio.companions ?? {};
-        return resolveCompanions(audio.data, async (path) => {
-          const name = path.slice(path.lastIndexOf('/') + 1);
-          const key = companions === 'psf' ? libraries.get(name)
-            : librariesByLowercase.get(name.toLowerCase());
-          if (key === undefined && companions === 'psf') {
-            throw new AppError('CORRUPT_FILE', `Add the companion file ${name} to play this track`, { details: { path } });
-          }
-          return key === undefined ? undefined : (await this.storedAudio(db, key)).data;
-        });
+        if (companions === 'stored') return (await this.storedAudio(id)).companions ?? {};
+        return this.localCompanions(id, companions, libraries, librariesByLowercase);
       } : undefined,
     }] : []);
   }
 
-  private storedAudio(db: IDBDatabase, id: string): Promise<MagicAudio> {
+  private async localCompanions(
+    id: string, kind: 'psf' | 'pdx', libraries: Map<string, string>, librariesByLowercase: Map<string, string>,
+  ): Promise<Record<string, ArrayBuffer>> {
+    const { data } = await this.storedAudio(id);
+    return resolveCompanions(data, async (path) => {
+      const name = path.slice(path.lastIndexOf('/') + 1);
+      const key = kind === 'psf' ? libraries.get(name) : librariesByLowercase.get(name.toLowerCase());
+      if (key === undefined && kind === 'psf') {
+        throw new AppError('CORRUPT_FILE', `Add the companion file ${name} to play this track`, { details: { path } });
+      }
+      return key === undefined ? undefined : (await this.storedAudio(key)).data;
+    });
+  }
+
+  private storedAudio(id: string): Promise<MagicAudio> {
     return this.cached(`stored:${id}`, async () => {
-      const row = await tx<StoredFile | undefined>(db, 'readonly', (s) => s.get(id));
+      const row = this.sessionFiles.get(id) ?? await tx<StoredFile | undefined>(await this.database(), 'readonly', (s) => s.get(id));
       if (!row) throw new AppError('STORAGE_FAILED', 'This file is no longer in the app storage');
       return { data: row.data, companions: row.companions };
     });
   }
 
-  async importOnline(track: CollectionTrack, data: ArrayBuffer, companions?: Record<string, ArrayBuffer>): Promise<void> {
-    const db = await this.database();
+  async importOnline(track: CollectionTrack, data: ArrayBuffer, companions?: Record<string, ArrayBuffer>): Promise<boolean> {
     const record = {
       ...track, ticket: undefined, source: 'local' as const, playable: true,
     };
     const file = { id: track.id, name: track.name, size: data.byteLength, addedAt: Date.now(), data, track: record, companions };
-    await writeFile(db, file);
-    this.invalidateAudio(`stored:${track.id}`);
+    return this.writeAvailableFile(file, 'library.onlineImport');
   }
 
   async collectionState(): Promise<CollectionState> {
@@ -325,6 +376,28 @@ export class Library {
   async saveCollection(state: CollectionState): Promise<void> {
     const db = await this.database();
     await tx(db, 'readwrite', (s) => s.put(state, 'state'), STATE_STORE);
+  }
+
+  /** Replays this tab's operations on the current durable state in one read/write transaction. */
+  async modifyCollection(apply: (state: CollectionState) => CollectionState): Promise<CollectionState> {
+    const db = await this.database();
+    return new Promise((resolve, reject) => {
+      const transaction = db.transaction(STATE_STORE, 'readwrite');
+      const store = transaction.objectStore(STATE_STORE);
+      const request = store.get('state');
+      let updated: CollectionState;
+      request.onsuccess = () => {
+        try {
+          updated = apply(request.result ?? EMPTY_COLLECTION_STATE);
+          store.put(updated, 'state');
+        } catch (error) {
+          transaction.abort();
+          reject(error);
+        }
+      };
+      transaction.onabort = () => reject(transaction.error);
+      transaction.oncomplete = () => resolve(updated);
+    });
   }
 
   async magicAudioKeys(): Promise<string[]> {
@@ -343,7 +416,6 @@ export class Library {
   }
 
   async addFiles(files: FileList | File[]): Promise<number> {
-    const db = await this.database();
     let added = 0;
     for (const file of Array.from(files)) {
       try {
@@ -352,8 +424,7 @@ export class Library {
           id: `local:${file.name}:${file.size}`, name: file.name, size: file.size, addedAt: Date.now() + added, data,
           fileRevision: crypto.getRandomValues(new Uint32Array(2)).join('-'),
         };
-        await writeFile(db, row);
-        this.invalidateAudio(`stored:${row.id}`);
+        await this.writeAvailableFile(row, 'library.addFiles');
       } catch (err) {
         reportError(new AppError('STORAGE_FAILED', `${file.name} could not be saved in the app`, { cause: err, details: { fileName: file.name, sizeBytes: file.size } }), 'library.addFiles');
         continue;
@@ -361,6 +432,29 @@ export class Library {
       added++;
     }
     return added;
+  }
+
+  private async writeAvailableFile(file: StoredFile, where: string): Promise<boolean> {
+    try {
+      await writeFile(await this.database(), file);
+      this.sessionFiles.delete(file.id);
+      this.invalidateAudio(`stored:${file.id}`);
+      return true;
+    } catch (error) {
+      if (!(error instanceof DOMException) || error.name !== 'QuotaExceededError') throw error;
+      const size = (row: StoredFile) => Object.values(row.companions ?? {}).reduce(
+        (bytes, data) => bytes + data.byteLength, row.data.byteLength,
+      );
+      let total = size(file);
+      for (const row of this.sessionFiles.values()) if (row.id !== file.id) total += size(row);
+      if (total > MAX_CACHED_BYTES) throw error;
+      this.sessionFiles.set(file.id, file);
+      this.invalidateAudio(`stored:${file.id}`);
+      reportError(new AppError('STORAGE_FAILED', 'Storage is full. This file is available for this session.', {
+        cause: error, details: { fileName: file.name, sizeBytes: file.size },
+      }), where, { alternative: 'session' }, 'recovered');
+      return false;
+    }
   }
 
   private async fetchAudio(id: string, url: string, message: string, priority: RequestPriority = 'high'): Promise<ArrayBuffer> {
@@ -372,6 +466,15 @@ export class Library {
       return { data: await response.arrayBuffer() };
     });
     return audio.data;
+  }
+
+  private async assetAvailable(id: string, url: string): Promise<boolean> {
+    if (this.cache.has(id)) return true;
+    if (typeof caches === 'undefined') return false;
+    try {
+      const cached = await caches.match(url, { ignoreSearch: true });
+      return !!cached?.ok && !cached.headers.get('Content-Type')?.startsWith('text/html');
+    } catch { return false; }
   }
 
   private invalidateAudio(id: string): void {

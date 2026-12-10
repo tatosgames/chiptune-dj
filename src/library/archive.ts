@@ -1,4 +1,5 @@
-import { AppError } from '../errors';
+import { AppError, networkErrorKind } from '../errors';
+import { reportError } from '../error-center';
 import { chiptunePage, isShortTrack, type CollectionTrack } from './collection';
 import { archiveAudioSizeAllowed, archiveBucket, archiveFileName, archivePlayableSource, archiveSourceUrl, archiveTitlePrefix, archiveTrackTitle, archiveWords } from './archive-index.mjs';
 import { archiveGameKey, archivePlatform, PLATFORM_SOURCES } from './archive-platforms';
@@ -87,19 +88,45 @@ export class LibraryArchive {
     const groups = Math.min(chunks, MAGIC_MIX_SAMPLE_CHUNKS);
     const prefixes = manifest.search?.titleOrder ? await this.readTitlePrefixes(snapshot, signal) : '';
     const sampled = new Map<string, CollectionTrack>();
+    const initial = Array.from({ length: groups }, (_, group) => {
+      const from = Math.floor(group * chunks / groups);
+      const to = Math.floor((group + 1) * chunks / groups);
+      return from + Math.floor(Math.random() * (to - from));
+    });
+    const attempted = new Set(initial);
+    const failed: number[] = [];
+    const replacements: { from: number; to: number }[] = [];
+    let firstError: unknown;
+    const readChunk = (id: number) => this.read<ArchiveEntry[]>(`${snapshot}/entries-${id}.json`, signal);
 
     // Sample one chunk per evenly spaced part of the archive. Adjacent chunks often contain the same games.
     for (let start = 0; start < groups; start += 4) {
       signal.throwIfAborted();
-      const batch = await Promise.all(Array.from({ length: Math.min(4, groups - start) }, async (_, i) => {
-        const group = start + i;
-        const from = Math.floor(group * chunks / groups);
-        const to = Math.floor((group + 1) * chunks / groups);
-        const id = from + Math.floor(Math.random() * (to - from));
-        return { id, entries: await this.read<ArchiveEntry[]>(`${snapshot}/entries-${id}.json`, signal) };
+      const batch = await Promise.all(initial.slice(start, start + 4).map(async (id) => {
+        try {
+          return { id, entries: await readChunk(id) };
+        } catch (error) {
+          signal.throwIfAborted();
+          firstError ??= error;
+          failed.push(id);
+          if (networkErrorKind(error) === 'transient') {
+            try { return { id, entries: await readChunk(id) }; } catch { signal.throwIfAborted(); }
+          }
+          let substitute = (id + 1) % chunks;
+          while (substitute !== id && attempted.has(substitute)) substitute = (substitute + 1) % chunks;
+          if (substitute === id) return;
+          attempted.add(substitute);
+          try {
+            const entries = await readChunk(substitute);
+            replacements.push({ from: id, to: substitute });
+            return { id: substitute, entries };
+          } catch { signal.throwIfAborted(); }
+        }
       }));
       signal.throwIfAborted();
-      for (const { id, entries } of batch) {
+      for (const chunk of batch) {
+        if (!chunk) continue;
+        const { id, entries } = chunk;
         for (const [offset, entry] of entries.entries()) {
           if (entry.type !== 'file' || sampled.has(entry.id) || !archiveFileAllowed(entry) ||
             isHiddenArchivePath(entry.path, hiddenCollections)) continue;
@@ -108,6 +135,10 @@ export class LibraryArchive {
         }
       }
     }
+    if (!sampled.size && firstError) throw firstError;
+    if (firstError) reportError(firstError, 'library.magicMix.sample', {
+      failed, replacements, candidates: sampled.size, alternative: 'available-chunks',
+    }, 'recovered');
     return [...sampled.values()];
   }
 

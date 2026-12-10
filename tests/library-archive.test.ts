@@ -23,6 +23,23 @@ function setup(assets: Record<string, unknown>) {
 afterEach(() => vi.unstubAllGlobals());
 
 describe('published library archive', () => {
+  it('retries a transient entry chunk once and keeps the remaining visible candidates', async () => {
+    const { fetcher, archive, signal, paths } = setup({
+      'manifest.json': { ...manifest, chunks: { entries: 2, folders: 1 } },
+      'entries-0.json': [track],
+      'entries-1.json': [{ ...track, id: 'alternate' }],
+    });
+    const fixture = fetcher.getMockImplementation()!;
+    let attempts = 0;
+    fetcher.mockImplementation(async (url) => {
+      if (url.endsWith('entries-0.json') && attempts++ === 0) return new Response(null, { status: 503 });
+      return fixture(url);
+    });
+    const candidates = await archive.sampleMagicMix(signal);
+    expect(candidates.map(({ id }) => id)).toEqual(['chiptune:song', 'chiptune:alternate']);
+    expect(paths().filter((path) => path === 'entries-0.json')).toHaveLength(2);
+  });
+
   it('samples from visible Browse collections even when the archive uses their original names', async () => {
     const entries = [
       { ...track, id: 'hidden-midi', path: 'Demo MIDI/Game/Song.mid', ext: 'mid', sourceUrl: 1 },

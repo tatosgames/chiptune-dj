@@ -31,34 +31,49 @@ interface MagicMixHost {
 export const MAGIC_MIX_SIZE = 64;
 const PRELOAD_SIZE = 8;
 
+interface DownloadBatch {
+  offline: boolean;
+  tracks: CollectionTrack[];
+  completed: Set<string>;
+  fullMix: boolean;
+  controller?: AbortController;
+  interruption?: unknown;
+}
+
 async function rankTracks(request: MagicSelectionRequest): Promise<CollectionTrack[]> {
+  const { candidates, count, anchor, excluded } = request;
   if (typeof Worker === 'undefined') {
-    const { candidates, count, anchor, excluded } = request;
     return selectMagicTracks(candidates, count, anchor, excluded);
   }
-  const worker = new Worker(new URL('./magic-selection-worker.ts', import.meta.url), { type: 'module' });
+  let worker: Worker | undefined;
   try {
+    const active = worker = new Worker(new URL('./magic-selection-worker.ts', import.meta.url), { type: 'module' });
     return await new Promise<CollectionTrack[]>((resolve, reject) => {
-      worker.onmessage = ({ data }: MessageEvent<CollectionTrack[]>) => resolve(data);
-      worker.onerror = (event) => {
+      active.onmessage = ({ data }: MessageEvent<CollectionTrack[]>) => resolve(data);
+      active.onerror = (event) => {
         event.preventDefault();
         reject(new AppError('UNEXPECTED', 'Magic Mix selection could not be completed.', {
           details: { message: event.message },
         }));
       };
-      worker.onmessageerror = () => reject(new AppError('UNEXPECTED', 'Magic Mix selection could not be completed.'));
+      active.onmessageerror = () => reject(new AppError('UNEXPECTED', 'Magic Mix selection could not be completed.'));
       // The current track can carry local playback methods in addition to its metadata.
-      worker.postMessage({ ...request, anchor: request.anchor && favoriteRecord(request.anchor) });
+      active.postMessage({ ...request, anchor: request.anchor && favoriteRecord(request.anchor) });
     });
+  } catch (error) {
+    const tracks = selectMagicTracks(candidates, count, anchor, excluded);
+    if (tracks.length < count) throw error;
+    reportError(error, 'library.magicMix.rank', { alternative: 'local-ranking' }, 'recovered');
+    return tracks;
   } finally {
-    worker.terminate();
+    worker?.terminate();
   }
 }
 
 export class MagicMix {
   private tracks: CollectionTrack[] = [];
   private busy = false;
-  private batch?: { controller: AbortController; offline: boolean };
+  private batch?: DownloadBatch;
   private message = '';
 
   constructor(
@@ -69,6 +84,7 @@ export class MagicMix {
   ) {}
 
   async restore(tracks: CollectionTrack[]): Promise<void> {
+    this.cancelBatch(false);
     this.tracks = tracks.slice(0, MAGIC_MIX_SIZE);
     await this.downloads.setTracks(this.tracks);
   }
@@ -107,6 +123,16 @@ export class MagicMix {
     }
   }
 
+  connectionChanged(): void {
+    const batch = this.batch;
+    if (!batch) return;
+    if (this.host.online()) {
+      if (!batch.controller) void this.download(batch);
+    } else {
+      this.waitForConnection(batch, new AppError('NETWORK_FAILED', 'Connection to the download source was lost.'));
+    }
+  }
+
   private async generate(): Promise<void> {
     if (this.busy) return;
     if (!this.host.online()) {
@@ -142,14 +168,31 @@ export class MagicMix {
     }
   }
 
-  private async runBatch(offline: boolean, selected?: ReadonlySet<string>): Promise<void> {
+  private runBatch(offline: boolean, selected?: ReadonlySet<string>): void {
     if (this.batch || this.busy) return;
     const eligible = this.eligibleTracks();
     const scoped = selected ? eligible.filter(({ id }) => selected.has(id)) : eligible;
     const tracks = offline ? scoped : scoped.slice(0, PRELOAD_SIZE);
     if (!tracks.length) return;
-    const controller = new AbortController();
-    const batch = this.batch = { controller, offline };
+    const batch = this.batch = { offline, tracks, completed: new Set<string>(), fullMix: tracks.length === eligible.length };
+    this.message = '';
+    this.host.changed();
+    if (this.host.online()) void this.download(batch);
+    else this.waitForConnection(batch, new AppError('NETWORK_FAILED', 'The download source is offline.'));
+  }
+
+  private waitForConnection(batch: DownloadBatch, error: unknown): void {
+    batch.interruption ??= error;
+    batch.controller?.abort();
+    batch.controller = undefined;
+    this.message = 'Waiting for a connection. Downloads will resume automatically.';
+    this.host.changed();
+  }
+
+  private async download(batch: DownloadBatch): Promise<void> {
+    const { offline, tracks, completed, fullMix } = batch;
+    const controller = batch.controller = new AbortController();
+    const pending = tracks.filter(({ id }) => !completed.has(id));
     this.message = '';
     this.host.changed();
     const prepare = (track: CollectionTrack) => offline
@@ -158,10 +201,11 @@ export class MagicMix {
     try {
       let next = 0;
       const run = async () => {
-        while (next < tracks.length && !controller.signal.aborted) {
-          const track = tracks[next++];
+        while (next < pending.length && !controller.signal.aborted) {
+          const track = pending[next++];
           try {
             await prepare(track);
+            if (!controller.signal.aborted) completed.add(track.id);
           } catch (error) {
             if (controller.signal.aborted) return;
             if (!this.host.online() || (error instanceof AppError && error.code === 'STORAGE_FAILED')) throw error;
@@ -175,16 +219,21 @@ export class MagicMix {
       const count = tracks.filter(({ id }) => available.has(id)).length;
       if (offline) {
         this.message = count < tracks.length ? 'Some tracks are still missing. Try again to continue.'
-          : tracks.length === eligible.length ? 'Mix saved for offline listening.' : 'Selection saved for offline listening.';
+          : fullMix ? 'Mix saved for offline listening.' : 'Selection saved for offline listening.';
       } else {
         this.message = count === tracks.length ? 'Upcoming tracks ready.' : `${count} of ${tracks.length} upcoming tracks ready.`;
       }
+      if (batch.interruption) {
+        reportError(batch.interruption, 'library.magicMix.download', { alternative: 'resume-missing-tracks', ready: count }, 'recovered');
+      }
     } catch (error) {
       if (!controller.signal.aborted) {
-        this.message = reportError(error, `library.magicMix.${offline ? 'download' : 'preload'}`).message;
+        if (!this.host.online()) this.waitForConnection(batch, error);
+        else this.message = reportError(error, `library.magicMix.${offline ? 'download' : 'preload'}`,
+          { ready: completed.size }, 'failed').message;
       }
     } finally {
-      if (this.batch === batch) {
+      if (this.batch === batch && batch.controller === controller) {
         this.cancelBatch(false);
         this.host.changed();
       }
@@ -193,7 +242,7 @@ export class MagicMix {
 
   private cancelBatch(notify = true): void {
     if (!this.batch) return;
-    this.batch.controller.abort();
+    this.batch.controller?.abort();
     this.batch = undefined;
     if (notify) {
       this.message = 'Download paused.';

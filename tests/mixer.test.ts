@@ -6,12 +6,16 @@ import { createContext, DEFAULT_SAMPLE_RATE, Mixer, requestedSampleRate } from '
 import type { MixerCommand, MixerEvent } from '../src/audio/protocol';
 import type { ModuleMeta } from '../src/audio/xmp-engine';
 import { AppError, toErrorInfo } from '../src/errors';
+import { reportError } from '../src/error-center';
 
 vi.mock('../src/error-center', () => ({ reportError: vi.fn() }));
 
 type LoadCommand = Extract<MixerCommand, { type: 'load' }>;
 
-async function setupMixer(streaming = false, hint?: AudioContextLatencyCategory) {
+const wasmBytes = Uint8Array.of(0, 97, 115, 109, 1, 0, 0, 0);
+
+async function setupMixer(streaming = false, hint?: AudioContextLatencyCategory,
+  fetchAsset = async (_url: string) => new Response(wasmBytes, { headers: { 'Content-Type': 'application/wasm' } })) {
   const contextOptions = vi.fn();
   const closeContext = vi.fn(async () => {});
   const param = () => ({ value: 0, cancelScheduledValues() {}, setValueAtTime() {} });
@@ -43,13 +47,17 @@ async function setupMixer(streaming = false, hint?: AudioContextLatencyCategory)
     },
   };
   let processorError: ((event: Event) => void) | undefined;
+  const workletCreated = vi.fn();
   const emit = (data: MixerEvent) => port.onmessage?.({ data });
   vi.stubGlobal('AudioWorkletNode', class {
     port = port;
     connect() {}
     disconnect() {}
     set onprocessorerror(handler: (event: Event) => void) { processorError = handler; }
-    constructor() { queueMicrotask(() => emit({ type: 'ready' })); }
+    constructor() {
+      workletCreated();
+      queueMicrotask(() => emit({ type: 'ready' }));
+    }
   });
   const workers: TestWorker[] = [];
   class TestWorker {
@@ -81,9 +89,7 @@ async function setupMixer(streaming = false, hint?: AudioContextLatencyCategory)
   }
   vi.stubGlobal('Worker', streaming ? TestWorker : undefined);
   vi.stubGlobal('crossOriginIsolated', streaming);
-  vi.stubGlobal('fetch', async () => new Response(Uint8Array.of(0, 97, 115, 109, 1, 0, 0, 0), {
-    headers: { 'Content-Type': 'application/wasm' },
-  }));
+  vi.stubGlobal('fetch', fetchAsset);
   const mixer = new Mixer(hint);
   await mixer.init();
   const load = (deck: 0 | 1, companions?: Record<string, ArrayBuffer>) => mixer.load(deck, new Uint8Array(readFileSync(new URL(
@@ -99,7 +105,7 @@ async function setupMixer(streaming = false, hint?: AudioContextLatencyCategory)
     emit({ type: 'loaded', deck, id, meta });
     return meta;
   };
-  return { mixer, loads, commands, workers, TestWorker, port, emit, load, loaded, metadata, contextOptions, closeContext,
+  return { mixer, loads, commands, workers, TestWorker, port, emit, load, loaded, metadata, contextOptions, closeContext, workletCreated,
     crash: () => processorError?.(new Event('processorerror')) };
 }
 
@@ -108,6 +114,87 @@ afterEach(() => {
 });
 
 describe('Mixer load lifecycle', () => {
+  it('compiles a valid WASM response served with a fallback MIME type', async () => {
+    vi.mocked(reportError).mockClear();
+    const fetchAsset = vi.fn(async () => new Response(wasmBytes, { headers: { 'Content-Type': 'application/octet-stream' } }));
+    const { mixer } = await setupMixer(false, undefined, fetchAsset);
+    expect(reportError).toHaveBeenCalledWith(expect.any(AppError), 'mixer.loadWasm',
+      expect.objectContaining({ alternative: 'buffered compile' }), 'recovered');
+    await mixer.close();
+  });
+
+  it('records one successful recovery when a WASM fetch retries and requires buffered compilation', async () => {
+    vi.mocked(reportError).mockClear();
+    let attempts = 0;
+    const fetchAsset = async (url: string) => {
+      if (url.endsWith('xmp.wasm') && ++attempts === 1) return new Response(null, { status: 503 });
+      return new Response(wasmBytes, { headers: { 'Content-Type': 'application/octet-stream' } });
+    };
+    const { mixer } = await setupMixer(false, undefined, fetchAsset);
+    expect(attempts).toBe(2);
+    expect(reportError).toHaveBeenCalledExactlyOnceWith(expect.any(AppError), 'mixer.loadWasm',
+      expect.objectContaining({ alternative: 'retry and buffered compile' }), 'recovered');
+    await mixer.close();
+  });
+
+  it('does not report a retried download as recovered when its WASM bytes are invalid', async () => {
+    vi.mocked(reportError).mockClear();
+    let attempts = 0;
+    await expect(setupMixer(false, undefined, async () => ++attempts === 1
+      ? new Response(null, { status: 503 }) : new Response('invalid wasm'))).rejects.toBeInstanceOf(WebAssembly.CompileError);
+    expect(attempts).toBe(2);
+    expect(reportError).not.toHaveBeenCalled();
+  });
+
+  it('keeps the deck usable after a failed SoundFont download and retries on reconnect', async () => {
+    vi.mocked(reportError).mockClear();
+    const browser = new EventTarget();
+    vi.stubGlobal('window', browser);
+    let attempts = 0;
+    const { mixer, commands } = await setupMixer(false, undefined, async (url) => {
+      if (url.endsWith('.sf2') && ++attempts < 3) throw new TypeError('Network unavailable');
+      return new Response(wasmBytes, { headers: { 'Content-Type': 'application/wasm' } });
+    });
+    expect(attempts).toBe(2);
+    expect(commands.filter(({ type }) => type === 'soundfont')).toHaveLength(0);
+    expect(reportError).toHaveBeenCalledExactlyOnceWith(expect.any(AppError), 'mixer.loadSoundFont',
+      expect.objectContaining({ alternative: 'non-MIDI playback' }), 'deferred');
+    browser.dispatchEvent(new Event('online'));
+    await vi.waitFor(() => expect(commands.filter(({ type }) => type === 'soundfont')).toHaveLength(1));
+    browser.dispatchEvent(new Event('online'));
+    expect(attempts).toBe(3);
+    await mixer.close();
+  });
+
+  it('rebuilds the worklet in the existing audio context and forwards the crash to its recovery owner', async () => {
+    vi.mocked(reportError).mockClear();
+    const { mixer, crash, workletCreated, contextOptions, port, loads, load, loaded } = await setupMixer();
+    const fault = vi.fn();
+    mixer.onPlaybackFault(fault);
+    const before = load(0);
+    await vi.waitFor(() => expect(loads).toHaveLength(1));
+    loaded(loads[0]);
+    await before;
+    crash();
+    expect(fault).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+      error: expect.objectContaining({ where: 'mixer.processor' }),
+    }));
+    expect(reportError).not.toHaveBeenCalled();
+    expect(mixer.meta[0]).not.toBeNull();
+    const recovery = mixer.recoverProcessor();
+    expect(mixer.recoverProcessor()).toBe(recovery);
+    await recovery;
+    expect(mixer.meta).toEqual([null, null]);
+    expect(port.close).toHaveBeenCalledOnce();
+    expect(contextOptions).toHaveBeenCalledOnce();
+    expect(workletCreated).toHaveBeenCalledTimes(2);
+    const after = load(0);
+    await vi.waitFor(() => expect(loads).toHaveLength(2));
+    loaded(loads[1]);
+    await after;
+    await mixer.close();
+  });
+
   it('lets a benchmark use an interactive context and releases the active deck worker', async () => {
     const { mixer, loads, workers, port, load, loaded, metadata, contextOptions, closeContext } = await setupMixer(true, 'interactive');
     const pending = load(0);
@@ -146,6 +233,53 @@ describe('Mixer load lifecycle', () => {
       imageBytes: 8, workletReadyMs: expect.any(Number), usedOpenWorker: true,
     }));
     stop();
+  });
+
+  it('reopens the original bytes in the worklet when adopting an engine image fails', async () => {
+    vi.mocked(reportError).mockClear();
+    const { mixer, loads, workers, loaded, metadata, emit } = await setupMixer(true);
+    const file = new URL('../public/song/spc/SNS - Madden NFL 96 - BPM ND.spc', import.meta.url);
+    const bytes = Uint8Array.from(readFileSync(file)).buffer;
+    const pending = mixer.load(0, bytes, 'Madden NFL 96', { ext: 'SPC' });
+    await vi.waitFor(() => expect(workers[0]?.requests).toHaveLength(1));
+    workers[0].openImage(workers[0].requests[0].id, metadata());
+    await vi.waitFor(() => expect(loads).toHaveLength(1));
+    expect(loads[0].opened).toBeDefined();
+    const err = toErrorInfo(new AppError('ENGINE_INIT_FAILED', 'Image failed', { details: { stage: 'image-adoption' } }), 'worklet.load');
+    emit({ type: 'error', deck: 0, id: loads[0].id, error: err });
+    await vi.waitFor(() => expect(loads).toHaveLength(2));
+    expect(loads[1].opened).toBeUndefined();
+    expect(loads[1].data.byteLength).toBe(bytes.byteLength);
+    loaded(loads[1]);
+    expect(await pending).toBe(mixer.meta[0]);
+    expect(reportError).toHaveBeenCalledWith(expect.any(AppError), 'mixer.adopt',
+      expect.objectContaining({ alternative: 'worklet' }), 'recovered');
+    await mixer.close();
+  });
+
+  it('only retries the current console seek and adopts its result from the replacement worker', async () => {
+    vi.mocked(reportError).mockClear();
+    const { mixer, workers, commands, loads, load, metadata, emit } = await setupMixer(true);
+    const pending = load(0);
+    await vi.waitFor(() => expect(workers[0]?.requests).toHaveLength(1));
+    const meta = { ...metadata(), capabilities: { ...GRID_CAPABILITIES, grid: false, instantSeek: false } };
+    workers[0].open(workers[0].requests[0].id, meta);
+    await vi.waitFor(() => expect(loads).toHaveLength(1));
+    emit({ type: 'loaded', deck: 0, id: loads[0].id, meta });
+    await pending;
+
+    mixer.send({ type: 'jump', deck: 0, order: 0, row: 0.3, quantize: 'now' });
+    await vi.waitFor(() => expect(workers[1]?.requests).toHaveLength(1));
+    mixer.send({ type: 'jump', deck: 0, order: 0, row: 0.8, quantize: 'now' });
+    await vi.waitFor(() => expect(workers[2]?.requests).toHaveLength(1));
+    workers[2].crash();
+    await vi.waitFor(() => expect(workers[3]?.requests).toHaveLength(1));
+    workers[1].openImage(workers[1].requests[0].id, meta);
+    workers[3].openImage(workers[3].requests[0].id, meta);
+    await vi.waitFor(() => expect(commands.filter(({ type }) => type === 'adopt')).toHaveLength(1));
+    expect(reportError).toHaveBeenCalledExactlyOnceWith(expect.any(AppError), 'mixer.seek',
+      expect.objectContaining({ ms: 800, alternative: 'new worker' }), 'recovered');
+    await mixer.close();
   });
 
   it('decorates successful loads before notifying listeners and discards stale loudness', async () => {

@@ -222,6 +222,7 @@ class DjMixerProcessor extends AudioWorkletProcessor {
     switch (cmd.type) {
       case 'load': {
         const bytes = new Uint8Array(cmd.data);
+        let adoptingImage = false;
         try {
           d.playing = false;
           d.loaded = false;
@@ -251,6 +252,7 @@ class DjMixerProcessor extends AudioWorkletProcessor {
           }
           if (cmd.opened && engine.adopt) {
             // Opened in a Web Worker: copy its memory in over the next quanta (process), then report it loaded.
+            adoptingImage = true;
             engine.adopt(cmd.opened.image, false, sampleRate);
             d.pendingLoad = { id: cmd.id, meta: cmd.opened.meta, measure: !!cmd.measure, name: cmd.name };
             break;
@@ -269,19 +271,25 @@ class DjMixerProcessor extends AudioWorkletProcessor {
           this.failLoad(cmd.deck, cmd.id, err, {
             fileName: cmd.name ?? '(unknown)',
             detected: cmd.console?.format ?? (engine instanceof MidiEngine ? 'MIDI' : 'tracker module (libxmp)'),
+            ...(adoptingImage ? { stage: 'image-adoption' } : {}),
             ...describeBytes(bytes),
           });
         }
         break;
       }
-      case 'adopt':
+      case 'adopt': {
         // A seek made in a Web Worker; stale when the deck has another track by now.
         if (!d.loaded || d.loadId !== cmd.id || !engine.adopt) break;
         // A cue that comes too late would move a deck already in the mix.
         if (cmd.whileIdle && (d.playing || d.pendingStart)) break;
-        engine.adopt(cmd.image, true);
-        d.seeking = true;
+        try {
+          engine.adopt(cmd.image, true);
+          d.seeking = true;
+        } catch (error) {
+          this.failSeek(cmd.deck, error);
+        }
         break;
+      }
       case 'play':
         if (!d.loaded) break;
         if (engine.kind === 'console' && engine.ended) {
@@ -426,27 +434,52 @@ class DjMixerProcessor extends AudioWorkletProcessor {
         }
         this.sendState(id, true);
       } catch (err) {
-        if (d.pendingLoad) this.failLoad(id, d.pendingLoad.id, err, { fileName: d.pendingLoad.name ?? '(unknown)' });
-        else {
-          d.playing = false;
-          d.seeking = false;
-          d.pendingStart = null;
-          this.emit({ type: 'error', deck: id, error: toErrorInfo(err, 'worklet.adopt', { deck: id === 0 ? 'A' : 'B' }) });
-        }
+        if (d.pendingLoad) this.failLoad(id, d.pendingLoad.id, err, {
+          fileName: d.pendingLoad.name ?? '(unknown)', stage: 'image-adoption',
+        });
+        else this.failSeek(id, err);
       }
     }
   }
 
+  private failSeek(deck: DeckId, cause: unknown): void {
+    this.failPlayback(deck, cause, 'worklet.adopt', 'The deck could not adopt the seek position');
+  }
+
+  private failPlayback(deck: DeckId, cause: unknown, where = 'worklet.process',
+    message = 'Playback stopped because of an engine error'): void {
+    const d = this.decks[deck];
+    d.playing = false;
+    d.loaded = false;
+    d.seeking = false;
+    d.aheadFrames = 0;
+    d.pendingStart = null;
+    d.dropConsole();
+    const error = new AppError('AUDIO_PROCESSOR_CRASHED', message, { cause });
+    this.emit({ type: 'error', deck, error: toErrorInfo(error, where, {
+      deck: deck === 0 ? 'A' : 'B', engine: d.engine?.kind ?? 'none', order: d.lastPos, row: d.lastRow,
+    }) });
+    this.sendState(deck, true);
+  }
+
   /** Ends a measurement ahead: reports the loudness (when enough was heard) and rewinds the deck to a fresh start. */
-  private finishAhead(id: DeckId) {
+  private finishAhead(id: DeckId, measurementFailure?: { cause: unknown }) {
     const d = this.decks[id];
     d.aheadFrames = 0;
     // Reported: done. Too little heard (the deck was started early): measure the rest live instead.
     d.meter = this.reportLoudness(id, 3) ? null : new LoudnessMeter(sampleRate);
     const engine = d.engine;
-    if (!engine?.restart) return;
-    engine.restart();
-    if (d.tempoFactor !== 1) engine.setTempoRelative(d.tempoFactor);
+    try {
+      engine?.restart?.();
+      if (engine?.restart && d.tempoFactor !== 1) engine.setTempoRelative(d.tempoFactor);
+    } catch (error) {
+      this.failPlayback(id, error);
+      return;
+    }
+    if (measurementFailure) {
+      const error = new AppError('UNEXPECTED', 'Track volume will be measured during playback', measurementFailure);
+      this.emit({ type: 'error', deck: id, error: toErrorInfo(error, 'worklet.measureLoudness') });
+    }
     d.lastPos = -1;
     d.lastRow = -1;
     d.lastLoopCount = 0;
@@ -475,10 +508,10 @@ class DjMixerProcessor extends AudioWorkletProcessor {
         d.meter.add(left, right, n);
         d.aheadFrames -= n;
       }
-    } catch (err) {
+    } catch (cause) {
       // The measurement is optional: report why it stopped, then measure live if the deck is played.
-      d.aheadFrames = 0;
-      this.emit({ type: 'error', deck: id, error: toErrorInfo(err, 'worklet.measureLoudness') });
+      this.finishAhead(id, { cause });
+      return;
     }
     if (d.aheadFrames <= 0) this.finishAhead(id);
   }
@@ -676,16 +709,9 @@ class DjMixerProcessor extends AudioWorkletProcessor {
           }
         } catch (err) {
           // Stop only the failing deck; the other keeps playing and the error reaches the console with context.
-          d.playing = false;
-          d.dropConsole();
           out[0].fill(0, offset, offset + n);
           out[1].fill(0, offset, offset + n);
-          const error = toErrorInfo(
-            new AppError('AUDIO_PROCESSOR_CRASHED', 'Playback stopped because of an engine error', { cause: err }),
-            'worklet.process',
-            { deck: id === 0 ? 'A' : 'B', engine: d.engine?.kind ?? 'none', head: Array.from(d.engine?.head() ?? []) },
-          );
-          this.emit({ type: 'error', deck: id, error });
+          this.failPlayback(id, err);
         }
       }
     }

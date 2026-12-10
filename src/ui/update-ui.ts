@@ -7,9 +7,15 @@ export function mountUpdateUi(group: HTMLElement, updater: Updater): void {
   button.type = 'button';
   button.className = 'icon-btn update-btn';
   button.onclick = () => void updater.apply();
-  group.insertBefore(button, group.lastElementChild);
+  const status = document.createElement('span');
+  status.className = 'update-status';
+  status.setAttribute('role', 'status');
+  const autoDj = group.lastElementChild;
+  group.insertBefore(status, autoDj);
+  group.insertBefore(button, autoDj);
 
-  const render = ({ kind }: Updater['state']) => {
+  const render = (state: Updater['state']) => {
+    const { kind } = state;
     const applying = kind === 'applying';
     const ready = kind === 'ready';
     button.hidden = !ready && !applying;
@@ -21,6 +27,8 @@ export function mountUpdateUi(group: HTMLElement, updater: Updater): void {
     button.setAttribute('aria-label', label);
     button.title = label;
     button.replaceChildren(icon(applying ? 'refresh' : 'download'));
+    status.textContent = state.kind === 'ready' || state.kind === 'unavailable' ? state.message ?? '' : '';
+    status.hidden = !status.textContent;
   };
   updater.onChange(render);
   render(updater.state);

@@ -1,5 +1,6 @@
 import type { TrackAnalysis } from '../dj/analysis';
 import { reportError } from '../error-center';
+import { AppError } from '../errors';
 import type { DeckId } from './protocol';
 
 export type AnalysisSlot = DeckId | 'preview';
@@ -76,13 +77,15 @@ export class AudioAnalysisQueue {
     const { input } = job;
     const timeout = setTimeout(() => {
       controller.abort();
-      reportError(new Error('Audio analysis timed out'), 'mixer.analyzeAudio', { ext: input.ext });
+      reportError(new AppError('UNEXPECTED', 'Audio analysis timed out'), 'mixer.analyzeAudio',
+        { ext: input.ext, alternative: 'fixed exit cue' }, 'recovered');
     }, TIMEOUT_MS);
     let analysis: TrackAnalysis | undefined;
     try {
       analysis = await this.analyze(input, controller.signal);
     } catch (error) {
-      if (!controller.signal.aborted) reportError(error, 'mixer.analyzeAudio', { ext: input.ext });
+      if (!controller.signal.aborted) reportError(error, 'mixer.analyzeAudio',
+        { ext: input.ext, alternative: 'fixed exit cue' }, 'recovered');
     } finally {
       clearTimeout(timeout);
       for (const [slot, request] of this.slots) {

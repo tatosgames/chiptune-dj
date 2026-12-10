@@ -6,7 +6,7 @@ import type { ModuleMeta } from './xmp-engine';
 import { AppError } from '../errors';
 import { Mixer } from './mixer';
 
-type PreviewMixer = Pick<Mixer, 'init' | 'unlock' | 'on' | 'send' | 'load' | 'close'> & {
+type PreviewMixer = Pick<Mixer, 'init' | 'unlock' | 'on' | 'send' | 'load' | 'close'> & Partial<Pick<Mixer, 'onPlaybackFault'>> & {
   ctx: Pick<AudioContext, 'state' | 'suspend'>;
 };
 
@@ -110,6 +110,9 @@ export class LibraryPreview {
       initialized: false,
       ready: mixer.init().then(() => { engine.initialized = true; }),
     };
+    mixer.onPlaybackFault?.(({ error }) => {
+      if (this.engine === engine && this.id !== null) void this.fail(AppError.fromInfo(error), true);
+    });
     mixer.on((event) => {
       if (this.engine !== engine || this.id === null) return;
       if (event.type === 'ended' && event.deck === 0 && !this.loading) void this.stop();
@@ -119,7 +122,7 @@ export class LibraryPreview {
         const bpm = deckBpm(pending.meta, event.state.info, 1);
         this.onMeasured(pending.id, { bpm: bpm > 0 ? Math.round(bpm * 10) / 10 : undefined, key: pending.meta.analysis?.key?.key });
       }
-      if (event.type === 'error' && event.id === undefined && event.error.code === 'AUDIO_PROCESSOR_CRASHED') {
+      if (!mixer.onPlaybackFault && event.type === 'error' && event.id === undefined && event.error.code === 'AUDIO_PROCESSOR_CRASHED') {
         void this.fail(AppError.fromInfo(event.error), true);
       }
     });

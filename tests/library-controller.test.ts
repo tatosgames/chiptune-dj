@@ -36,6 +36,7 @@ function setup() {
   const next = catalogTrack('next');
   const other = catalogTrack('other');
   const offline = new Map<string, MagicAudio>();
+  let durable: CollectionState | undefined;
   const library = {
     addFiles: vi.fn(async () => 1),
     setTracks: vi.fn(async () => []),
@@ -43,6 +44,12 @@ function setup() {
     localTracks: vi.fn(async (): Promise<LibraryTrack[]> => []),
     collectionState: vi.fn(async (): Promise<CollectionState> => ({ favorites: [], queue: [current.id, next.id] })),
     saveCollection: vi.fn<(state: CollectionState) => Promise<void>>(async () => {}),
+    modifyCollection: vi.fn(async (apply: (state: CollectionState) => CollectionState) => {
+      const current = durable ?? await library.collectionState.mock.results[0].value;
+      const next = apply(current);
+      await library.saveCollection(next);
+      return durable = next;
+    }),
     magicAudioKeys: vi.fn(async () => [...offline.keys()]),
     readMagicAudio: vi.fn(async (key: string) => offline.get(key)),
   };
@@ -54,10 +61,43 @@ function setup() {
   };
   const mixer = { state: [{ loaded: false }] };
   const controller = new LibraryController(library as unknown as Library, player as unknown as Player, mixer as unknown as Mixer);
-  return { controller, library, player, current, next, other, offline, actions: view.actions! };
+  return {
+    controller, library, player, current, next, other, offline, actions: view.actions!,
+    get durable() { return durable; },
+    set durable(state) { durable = state; },
+  };
 }
 
 describe('library controller', () => {
+  it('replays edits over the durable state after a temporary storage failure', async () => {
+    const app = setup();
+    const { controller, library, current, next, other, actions } = app;
+    await controller.init();
+    library.modifyCollection.mockRejectedValueOnce(new DOMException('Connection closed', 'InvalidStateError'));
+    controller.removeFromQueue(current.id);
+    actions.onLike(next);
+    // Another tab writes while this tab's connection is unavailable.
+    app.durable = { favorites: [other], queue: [current.id, next.id, other.id] };
+    await vi.waitFor(() => expect(app.durable).toEqual({
+      favorites: [other, expect.objectContaining({ id: next.id })],
+      queue: [next.id, other.id], queuedOnline: undefined,
+    }));
+    expect(library.modifyCollection).toHaveBeenCalledTimes(2);
+  });
+
+  it('restores favorites and queue after a temporary initial storage read failure', async () => {
+    const { controller, library, player, next, other } = setup();
+    library.collectionState.mockRejectedValueOnce(new DOMException('Connection closed', 'InvalidStateError'));
+    library.collectionState.mockResolvedValue({ favorites: [other], queue: [next.id] });
+    await controller.init();
+    controller.open({} as HTMLElement);
+    await vi.waitFor(() => {
+      expect(player.setPlaylist.mock.lastCall?.[0].map(({ id }) => id)).toEqual([next.id]);
+      expect(view.render).toHaveBeenLastCalledWith(expect.objectContaining({ favorites: [other] }));
+    });
+    expect(library.collectionState).toHaveBeenCalledTimes(2);
+  });
+
   it('omits metadata-only releases from Tracks while preserving saved credits', async () => {
     const { controller, library, current, next } = setup();
     const linked = {

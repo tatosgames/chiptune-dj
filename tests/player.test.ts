@@ -4,6 +4,8 @@ import type { DeckId, DeckState, MixerCommand, MixerEvent } from '../src/audio/p
 import type { FrameInfo, ModuleMeta } from '../src/audio/xmp-engine';
 import { finishAnalysis, type RawStep, type TrackAnalysis } from '../src/dj/analysis';
 import { Player, type MixerPort, type Track } from '../src/dj/player';
+import { AppError, toErrorInfo } from '../src/errors';
+import { onError } from '../src/error-center';
 
 function info(over: Partial<FrameInfo> = {}): FrameInfo {
   return {
@@ -30,7 +32,11 @@ class FakeMixer implements MixerPort {
   bpmByLoad: number[] = [];
   analysisByLoad: (TrackAnalysis | undefined)[] = [];
   metaByLoad: (ModuleMeta | undefined)[] = [];
+  recoverProcessor = vi.fn(async () => {});
+  restorePosition = vi.fn(async (_deck: DeckId, _position: FrameInfo) => true);
+  unlock = vi.fn(async () => { this.resumeClock(); });
   private fn: ((ev: MixerEvent) => void) | null = null;
+  private fault: ((ev: Extract<MixerEvent, { type: 'error' }>) => void) | null = null;
 
   constructor() {
     const clock = this;
@@ -55,6 +61,13 @@ class FakeMixer implements MixerPort {
   on(fn: (ev: MixerEvent) => void) {
     this.fn = fn;
     return () => {};
+  }
+  onPlaybackFault(fn: (ev: Extract<MixerEvent, { type: 'error' }>) => void) {
+    this.fault = fn;
+  }
+  failPlayback(deck: DeckId, where: string) {
+    this.fault?.({ type: 'error', deck, error: toErrorInfo(new AppError('AUDIO_PROCESSOR_CRASHED', 'Audio engine fault'), where) });
+    this.state[deck].playing = false;
   }
   emit(ev: MixerEvent) {
     if (ev.type === 'state') this.state[ev.deck] = ev.state;
@@ -203,6 +216,205 @@ describe('Player with Auto DJ', () => {
 
     mixer.emit({ type: 'ended', deck: player.active, contextTime: 75 });
     expect(mixer.state[player.active].playing).toBe(false);
+  });
+
+  it('queues the actual prepared track when a permanently invalid successor is skipped', async () => {
+    const mixer = new FakeMixer();
+    const player = new Player(mixer);
+    const getInvalidData = vi.fn(async () => { throw new AppError('CORRUPT_FILE', 'Invalid track'); });
+    player.setPlaylist([tracks[0], { ...tracks[1], getData: getInvalidData }, tracks[2]]);
+    player.setAutoDj(true);
+    await player.playIndex(0);
+    await flush();
+    await flush();
+
+    expect(getInvalidData).toHaveBeenCalledTimes(1);
+    expect(player.nextReady).toBe(true);
+    player.startMix('now');
+    mixer.emit({ type: 'started', deck: 1, contextTime: mixer.ctx.currentTime });
+    vi.advanceTimersByTime(35_000);
+
+    expect(player.track?.id).toBe('c');
+    expect(player.playlist.map(({ id }) => id)).toEqual(['a', 'b', 'c']);
+  });
+
+  it('uses the first verified offline successor and leaves prior entries in the queue', async () => {
+    const network = { onLine: false };
+    vi.stubGlobal('navigator', network);
+    try {
+      const mixer = new FakeMixer();
+      const player = new Player(mixer);
+      const remote = { ...tracks[1], source: 'online' as const, getData: vi.fn(tracks[1].getData) };
+      const available = { ...tracks[2], availableOffline: async () => true };
+      player.setPlaylist([tracks[0], remote, available]);
+      player.setAutoDj(true);
+      await player.playIndex(0);
+      await flush();
+      await flush();
+      expect(player.nextReady).toBe(true);
+      player.startMix('now');
+      mixer.emit({ type: 'started', deck: 1, contextTime: mixer.ctx.currentTime });
+      vi.advanceTimersByTime(35_000);
+
+      expect(remote.getData).not.toHaveBeenCalled();
+      expect(player.track?.id).toBe('c');
+      expect(player.playlist[1].id).toBe('b');
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it.each([false, true])('resumes its offline wait on reconnect only if not stopped (stopped: %s)', async (stopped) => {
+    const network = { onLine: false };
+    vi.stubGlobal('navigator', network);
+    try {
+      const mixer = new FakeMixer();
+      const player = new Player(mixer);
+      const remote = { ...tracks[1], source: 'online' as const, getData: vi.fn(tracks[1].getData) };
+      player.setPlaylist([tracks[0], remote]);
+      player.setAutoDj(true);
+      await player.playIndex(0);
+      mixer.emit({ type: 'ended', deck: 0, contextTime: 50 });
+      expect(player.playing).toBe(false);
+      if (stopped) player.stop();
+
+      network.onLine = true;
+      player.networkChanged();
+      await flush();
+      await flush();
+      expect(remote.getData).toHaveBeenCalledTimes(stopped ? 0 : 1);
+      expect(player.track?.id).toBe(stopped ? 'a' : 'b');
+      expect(player.playing).toBe(!stopped);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('tries a transient successor failure once and logs the successful retry', async () => {
+    const mixer = new FakeMixer();
+    const player = new Player(mixer);
+    const download = vi.fn(tracks[1].getData)
+      .mockRejectedValueOnce(new AppError('NETWORK_FAILED', 'Busy', { details: { status: 503 } }));
+    player.setPlaylist([tracks[0], { ...tracks[1], getData: download }, tracks[2]]);
+    player.setAutoDj(true);
+    const errors = vi.fn();
+    const unsubscribe = onError(errors);
+    try {
+      await player.playIndex(0);
+      await flush();
+      await flush();
+    } finally {
+      unsubscribe();
+    }
+
+    expect(download).toHaveBeenCalledTimes(2);
+    expect(errors).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ where: 'player.preloadNext', outcome: 'recovered' }));
+    expect(player.nextReady).toBe(true);
+    player.startMix('now');
+    expect(player.mix?.trackId).toBe('b');
+  });
+
+  it('rebuilds the worklet after a playback fault and restores deck position once', async () => {
+    const mixer = new FakeMixer();
+    const player = new Player(mixer);
+    player.setPlaylist(tracks);
+    await player.playIndex(0);
+    const position = info({ row: 33, pos: 4, timeMs: 33_200 });
+    mixer.state[0].info = position;
+    mixer.failPlayback(0, 'mixer.processor');
+    await flush();
+    await flush();
+
+    expect(mixer.recoverProcessor).toHaveBeenCalledTimes(1);
+    expect(mixer.restorePosition).toHaveBeenCalledExactlyOnceWith(0, position);
+    expect(player.track?.id).toBe('a');
+    expect(player.playing).toBe(true);
+    mixer.failPlayback(0, 'mixer.processor');
+    await flush();
+    expect(mixer.recoverProcessor).toHaveBeenCalledTimes(1);
+    expect(player.error).toBe('Audio engine fault');
+    player.togglePlay();
+    await flush();
+    await flush();
+    expect(mixer.recoverProcessor).toHaveBeenCalledTimes(2);
+    expect(player.playing).toBe(true);
+  });
+
+  it('preserves a manual selection when the old active deck crashes during download', async () => {
+    const mixer = new FakeMixer();
+    const player = new Player(mixer);
+    const selected = deferredTrack();
+    const download = vi.fn(() => selected.promise);
+    player.setPlaylist([tracks[0], tracks[1], { ...tracks[2], getData: download }]);
+    await player.playIndex(0);
+    const selection = player.playIndex(2);
+    mixer.failPlayback(0, 'worklet.process');
+    selected.resolve(new ArrayBuffer(8));
+    await selection;
+
+    expect(download).toHaveBeenCalledTimes(1);
+    expect(mixer.restorePosition).not.toHaveBeenCalled();
+    expect(player.track?.id).toBe('c');
+    expect(player.playing).toBe(true);
+  });
+
+  it('cancels a stale transition when the active deck fails during its crossfade', async () => {
+    const mixer = new FakeMixer();
+    const player = new Player(mixer);
+    player.setPlaylist(tracks);
+    player.setAutoDj(true);
+    await player.playIndex(0);
+    await flush();
+    player.startMix('now');
+    mixer.emit({ type: 'started', deck: 1, contextTime: mixer.ctx.currentTime });
+    expect(player.mix?.phase).toBe('fading');
+
+    mixer.failPlayback(0, 'worklet.process');
+    await flush();
+    await flush();
+    vi.advanceTimersByTime(35_000);
+
+    expect(player.mix).toBeNull();
+    expect(player.active).toBe(0);
+    expect(player.track?.id).toBe('a');
+    expect(player.playing).toBe(true);
+    expect(mixer.restorePosition).toHaveBeenCalledTimes(1);
+    expect(player.playlist.map(({ id }) => id)).toEqual(['a', 'b', 'c']);
+  });
+
+  it('does not resume playback late if transport is stopped during recovery', async () => {
+    const mixer = new FakeMixer();
+    const player = new Player(mixer);
+    const restoring = deferredTrack();
+    mixer.recoverProcessor.mockImplementationOnce(async () => { await restoring.promise; });
+    player.setPlaylist(tracks);
+    await player.playIndex(0);
+    mixer.failPlayback(0, 'mixer.processor');
+    player.stop();
+    restoring.resolve(new ArrayBuffer(8));
+    await flush();
+
+    expect(mixer.restorePosition).not.toHaveBeenCalled();
+    expect(player.playing).toBe(false);
+  });
+
+  it('waits for Resume after recovery if the audio context is suspended', async () => {
+    const mixer = new FakeMixer();
+    const player = new Player(mixer);
+    player.setPlaylist(tracks);
+    await player.playIndex(0);
+    mixer.freezeClock();
+    mixer.failPlayback(0, 'worklet.process');
+    await flush();
+    await flush();
+
+    expect(player.view().needsResume).toBe(true);
+    expect(player.playing).toBe(false);
+    player.togglePlay();
+    await flush();
+    expect(mixer.unlock).toHaveBeenCalledTimes(1);
+    expect(player.view().needsResume).toBe(false);
+    expect(player.playing).toBe(true);
   });
 
   it('only warms the next queued file while playing and reuses an in-flight preload for manual Next', async () => {
