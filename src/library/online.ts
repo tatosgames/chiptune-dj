@@ -1,5 +1,6 @@
 import { AppError } from '../errors';
 import { namesCompanions } from '../formats/registry';
+import { ByteLru } from './byte-lru';
 import { chiptunePage, type CollectionTrack } from './collection';
 import { titleFromFile } from './library';
 import { companionReferences, resolveCompanions } from './psf-companions';
@@ -62,13 +63,11 @@ export class OnlineLibrary {
     lookup: { backgroundAt: 0, retryAt: 0 },
     audio: { backgroundAt: 0, retryAt: 0 },
   };
-  private readonly recentAudio = new Map<string, ArrayBuffer>();
+  private readonly recentAudio = new ByteLru<string, ArrayBuffer>(RECENT_AUDIO_LIMIT, RECENT_AUDIO_BYTES, (data) => data.byteLength);
   private readonly pendingAudio = new Map<string, SharedJob<ArrayBuffer>>();
-  private recentAudioBytes = 0;
   private readonly tickets = new Map<string, Ticket>();
-  private readonly companionCache = new Map<string, ArrayBuffer>();
+  private readonly companionCache = new ByteLru<string, ArrayBuffer>(COMPANION_LIMIT, COMPANION_BYTES, (data) => data.byteLength);
   private readonly pendingCompanions = new Map<string, SharedJob<ArrayBuffer | undefined>>();
-  private companionBytes = 0;
 
   constructor(options: OnlineOptions = {}) {
     this.base = (options.base ?? import.meta.env.VITE_LIBRARY_WORKER_URL)?.trim().replace(/\/+$/, '');
@@ -77,6 +76,11 @@ export class OnlineLibrary {
   }
 
   get available(): boolean { return !!this.base; }
+
+  cacheStats(buffers: Set<ArrayBuffer>) {
+    const collect = (buffer: ArrayBuffer) => buffers.add(buffer);
+    return { audio: this.recentAudio.stats(collect), companions: this.companionCache.stats(collect) };
+  }
 
   async search(query: string, signal?: AbortSignal): Promise<{ items: CollectionTrack[]; total: number }> {
     return this.searchTracks(query, undefined, signal);
@@ -106,15 +110,11 @@ export class OnlineLibrary {
   async download(track: CollectionTrack, options?: OnlineDownloadOptions): Promise<ArrayBuffer> {
     const key = audioKey(track);
     const cached = this.recentAudio.get(key);
-    if (cached) {
-      this.recentAudio.delete(key);
-      this.recentAudio.set(key, cached);
-      return cached.slice(0);
-    }
+    if (cached) return cached.slice(0);
 
     const data = await this.share(this.pendingAudio, key, options, async (consumers) => {
       const data = await this.fetchAudio(track, key, consumers);
-      this.rememberAudio(key, data);
+      this.recentAudio.set(key, data);
       return data;
     });
     // The preview mixer transfers ownership of its buffer to the AudioWorklet.
@@ -182,17 +182,6 @@ export class OnlineLibrary {
     }
   }
 
-  private rememberAudio(key: string, data: ArrayBuffer): void {
-    if (data.byteLength > RECENT_AUDIO_BYTES) return;
-    this.recentAudio.set(key, data);
-    this.recentAudioBytes += data.byteLength;
-    for (const [oldest, buffer] of this.recentAudio) {
-      if (this.recentAudio.size <= RECENT_AUDIO_LIMIT && this.recentAudioBytes <= RECENT_AUDIO_BYTES) break;
-      this.recentAudio.delete(oldest);
-      this.recentAudioBytes -= buffer.byteLength;
-    }
-  }
-
   /** Whether a track needs files from its folder besides itself (PSF libraries, an MDX PDX bank). */
   hasCompanions(track: CollectionTrack): boolean {
     return namesCompanions(track.ext);
@@ -215,11 +204,7 @@ export class OnlineLibrary {
     // The Worker resolves names against the ticketed folder. With no verified folder keep the lookup track-specific.
     const key = JSON.stringify([folder ?? [audio], path]);
     const cached = this.companionCache.get(key);
-    if (cached) {
-      this.companionCache.delete(key);
-      this.companionCache.set(key, cached);
-      return cached;
-    }
+    if (cached) return cached;
 
     return this.share(this.pendingCompanions, key, options, async (consumers) => {
       let ticket = knownTicket ?? await this.refreshTicket(track, consumers);
@@ -247,15 +232,7 @@ export class OnlineLibrary {
         });
       }
       const bytes = await response.arrayBuffer();
-      if (this.ticketFolder(ticket) === folder && bytes.byteLength <= COMPANION_BYTES) {
-        this.companionCache.set(key, bytes);
-        this.companionBytes += bytes.byteLength;
-        for (const [oldest, old] of this.companionCache) {
-          if (this.companionCache.size <= COMPANION_LIMIT && this.companionBytes <= COMPANION_BYTES) break;
-          this.companionCache.delete(oldest);
-          this.companionBytes -= old.byteLength;
-        }
-      }
+      if (this.ticketFolder(ticket) === folder) this.companionCache.set(key, bytes);
       return bytes;
     });
   }

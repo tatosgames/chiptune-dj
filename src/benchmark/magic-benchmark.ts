@@ -1,6 +1,6 @@
 import type { Player, Track } from '../dj/player';
 import type { CollectionTrack } from '../library/collection';
-import type { MagicAudio } from '../library/library';
+import type { Library, MagicAudio } from '../library/library';
 import { MagicDownloads } from '../library/magic-downloads';
 import { MagicMix, MAGIC_MIX_SIZE } from '../library/magic-mix';
 import { OnlineLibrary } from '../library/online';
@@ -8,6 +8,7 @@ import type { BenchmarkFixture } from './fixtures';
 
 interface MagicBenchmark {
   player: Player;
+  library: Library;
   fixtures: BenchmarkFixture[];
   start(track: Track): Promise<unknown>;
   signal: AbortSignal;
@@ -16,12 +17,10 @@ interface MagicBenchmark {
   progress(fraction: number): void;
 }
 
-export async function runMagicBenchmark({ player, fixtures, start, signal, data, status, progress }: MagicBenchmark): Promise<void> {
+export async function runMagicBenchmark({ player, library, fixtures, start, signal, data, status, progress }: MagicBenchmark): Promise<void> {
   const xm = fixtures.find(({ format }) => format === 'XM')?.track;
   const gsf = fixtures.find(({ format }) => format === 'MINIGSF')?.track;
   if (!xm || !gsf) throw new Error('Missing Magic Mix audio fixtures');
-  const [xmBytes, gsfBytes, banks] = await Promise.all([xm.getData(), gsf.getData(), gsf.getCompanions?.()]);
-  if (!banks || !Object.keys(banks).length) throw new Error('Missing shared MiniGSF companion fixture');
 
   const tracks: CollectionTrack[] = Array.from({ length: MAGIC_MIX_SIZE }, (_, index) => {
     const ext = index < 2 ? 'MINIGSF' : 'XM';
@@ -67,6 +66,23 @@ export async function runMagicBenchmark({ player, fixtures, start, signal, data,
     magicAudioKeys: async () => [], readMagicAudio: async (key) => saved.get(key),
     saveMagicAudio: async (key, audio) => { saved.set(key, audio); },
   }, online, () => undefined, () => {}, () => player.playing);
+  const snapshot = (phase: 'cold' | 'crossfade' | 'downloaded' | 'stopped' | 'replayed', cycle?: number) => {
+    const buffers = new Set<ArrayBuffer>();
+    const caches = {
+      library: library.cacheStats(buffers),
+      ...online.cacheStats(buffers),
+      magicMix: downloads.cacheStats(buffers),
+    };
+    let uniqueBytes = 0;
+    for (const buffer of buffers) uniqueBytes += buffer.byteLength;
+    const logicalBytes = Object.values(caches).reduce((total, cache) => total + cache.bytes, 0);
+    return { phase, cycle, caches, logicalBytes, uniqueBytes, uniqueBuffers: buffers.size };
+  };
+  const cacheSnapshots = [snapshot('cold')];
+  data.cacheSnapshots = cacheSnapshots;
+
+  const [xmBytes, gsfBytes, banks = {}] = await Promise.all([xm.getData(), gsf.getData(), gsf.getCompanions?.()]);
+  if (!Object.keys(banks).length) throw new Error('Missing shared MiniGSF companion fixture');
   const mix = new MagicMix({ sampleMagicMix: async () => tracks }, downloads, {
     changed() {}, save() {}, measured: (track) => track, reference: () => undefined,
     online: () => true, queuedIds: () => [],
@@ -99,6 +115,7 @@ export async function runMagicBenchmark({ player, fixtures, start, signal, data,
     if (player.mix?.phase === 'fading' && crossfadeAt === undefined) {
       crossfadeAt = performance.now();
       savedAtCrossfade = saved.size;
+      cacheSnapshots.push(snapshot('crossfade'));
     }
     if (crossfadeAt !== undefined && player.track?.id === incoming.id && !player.mix) completedAt ??= performance.now();
     downloads.playbackChanged();
@@ -130,11 +147,23 @@ export async function runMagicBenchmark({ player, fixtures, start, signal, data,
     }
     if (requests.companion !== Object.keys(banks).length) throw new Error('Shared companions were requested more than once');
     if (saved.size !== tracks.length) throw new Error('Magic Mix did not save every fixture');
+    downloadFinished ??= performance.now();
+    cacheSnapshots.push(snapshot('downloaded'));
   } finally {
     clearInterval(showProgress);
     unsubscribe();
     mix.action('cancel');
     Object.assign(data, { requests, savedTracks: saved.size, expectedTracks: tracks.length,
       injected429: limitedAt === undefined ? 0 : 1, totalDownloadMs: Math.round((downloadFinished ?? performance.now()) - started) });
+  }
+
+  // Replay the local fixture after recording the download and crossfade timings.
+  for (let cycle = 1; cycle <= 2; cycle++) {
+    signal.throwIfAborted();
+    player.stop();
+    await wait(() => !player.playing, 3000, 'Player did not stop before cache replay');
+    cacheSnapshots.push(snapshot('stopped', cycle));
+    await start(xm);
+    cacheSnapshots.push(snapshot('replayed', cycle));
   }
 }

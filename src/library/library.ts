@@ -1,9 +1,10 @@
 import { AppError } from '../errors';
 import { reportError } from '../error-center';
-import type { TrackAudio, TrackAudioSource } from '../audio/track-audio';
+import { collectTrackAudioBuffers, trackAudioByteLength, type TrackAudio, type TrackAudioSource } from '../audio/track-audio';
 import { detectFormat, isCompanionExtension, playableExtension } from '../formats/registry';
 import { readTags } from '../formats/tags';
 import { archiveAudioSizeAllowed } from './archive-index.mjs';
+import { ByteLru } from './byte-lru';
 import { chiptunePage, EMPTY_COLLECTION_STATE, type CollectionState, type CollectionTrack } from './collection';
 import { readMidiTempo } from './midi-tempo';
 import { companionReferences, resolveCompanions } from './psf-companions';
@@ -156,9 +157,8 @@ function writeFile(db: IDBDatabase, file: StoredFile): Promise<void> {
 export class Library {
   private db: Promise<IDBDatabase> | null = null;
   private magicDb: Promise<IDBDatabase> | null = null;
-  private readonly cache = new Map<string, { audio: MagicAudio; bytes: number }>();
+  private readonly cache = new ByteLru<string, MagicAudio>(MAX_CACHED_FILES, MAX_CACHED_BYTES, trackAudioByteLength);
   private readonly pending = new Map<string, Promise<MagicAudio>>();
-  private cacheBytes = 0;
   private readonly sessionFiles = new Map<string, StoredFile>();
 
   private connect(
@@ -436,11 +436,8 @@ export class Library {
       return true;
     } catch (error) {
       if (!(error instanceof DOMException) || error.name !== 'QuotaExceededError') throw error;
-      const size = (row: StoredFile) => Object.values(row.companions ?? {}).reduce(
-        (bytes, data) => bytes + data.byteLength, row.data.byteLength,
-      );
-      let total = size(file);
-      for (const row of this.sessionFiles.values()) if (row.id !== file.id) total += size(row);
+      let total = trackAudioByteLength(file);
+      for (const row of this.sessionFiles.values()) if (row.id !== file.id) total += trackAudioByteLength(row);
       if (total > MAX_CACHED_BYTES) throw error;
       this.sessionFiles.set(file.id, file);
       this.invalidateAudio(`stored:${file.id}`);
@@ -472,21 +469,13 @@ export class Library {
   }
 
   private invalidateAudio(id: string): void {
-    const entry = this.cache.get(id);
-    if (entry) {
-      this.cacheBytes -= entry.bytes;
-      this.cache.delete(id);
-    }
+    this.cache.delete(id);
     this.pending.delete(id);
   }
 
   private async cached(id: string, load: () => Promise<MagicAudio>): Promise<MagicAudio> {
-    const entry = this.cache.get(id);
-    if (entry) {
-      this.cache.delete(id);
-      this.cache.set(id, entry);
-      return entry.audio;
-    }
+    const cached = this.cache.get(id);
+    if (cached) return cached;
     const pending = this.pending.get(id);
     if (pending) return pending;
 
@@ -494,22 +483,14 @@ export class Library {
     this.pending.set(id, request);
     try {
       const audio = await request;
-      if (this.pending.get(id) === request) this.rememberAudio(id, audio);
+      if (this.pending.get(id) === request) this.cache.set(id, audio);
       return audio;
     } finally {
       if (this.pending.get(id) === request) this.pending.delete(id);
     }
   }
 
-  private rememberAudio(id: string, audio: MagicAudio): void {
-    const bytes = Object.values(audio.companions ?? {}).reduce((total, file) => total + file.byteLength, audio.data.byteLength);
-    if (bytes > MAX_CACHED_BYTES) return;
-    this.cache.set(id, { audio, bytes });
-    this.cacheBytes += bytes;
-    for (const [oldest, entry] of this.cache) {
-      if (this.cache.size <= MAX_CACHED_FILES && this.cacheBytes <= MAX_CACHED_BYTES) break;
-      this.cache.delete(oldest);
-      this.cacheBytes -= entry.bytes;
-    }
+  cacheStats(buffers: Set<ArrayBuffer>) {
+    return this.cache.stats((audio) => collectTrackAudioBuffers(audio, buffers));
   }
 }

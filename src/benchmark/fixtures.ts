@@ -138,9 +138,9 @@ function fileFixture(
   };
 }
 
-export async function loadBenchmarkFixtures(): Promise<{ samples: BenchmarkFixture[]; missingFormats: string[] }> {
+export async function loadBenchmarkFixtures(library = new Library()): Promise<{ samples: BenchmarkFixture[]; missingFormats: string[] }> {
   const assets = new Map<string, string>();
-  const catalog = new Map((await new Library().catalogTracks((id, url) => assets.set(id, url)))
+  const catalog = new Map((await library.catalogTracks((id, url) => assets.set(id, url)))
     .filter((track) => track.playable).map((track) => [track.id, track]));
   const samples = bundled.flatMap(({ id, format, profile, renderAhead }): BenchmarkFixture[] => {
     const track = catalog.get(`chiptune:${id}`);

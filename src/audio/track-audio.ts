@@ -3,6 +3,15 @@ export interface TrackAudio {
   companions?: Record<string, ArrayBuffer>;
 }
 
+export function trackAudioByteLength({ data, companions }: TrackAudio): number {
+  return Object.values(companions ?? {}).reduce((total, buffer) => total + buffer.byteLength, data.byteLength);
+}
+
+export function collectTrackAudioBuffers({ data, companions }: TrackAudio, buffers: Set<ArrayBuffer>): void {
+  buffers.add(data);
+  if (companions) for (const buffer of Object.values(companions)) buffers.add(buffer);
+}
+
 export interface TrackAudioSource {
   getData(priority?: RequestPriority): Promise<ArrayBuffer>;
   getCompanions?(priority?: RequestPriority): Promise<Record<string, ArrayBuffer>>;

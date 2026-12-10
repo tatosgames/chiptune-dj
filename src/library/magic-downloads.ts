@@ -1,6 +1,7 @@
 import { AppError, networkErrorKind, retryOnce, type RetryResult } from '../errors';
 import { reportError } from '../error-center';
-import { readTrackAudio, trackAudioAvailableOffline } from '../audio/track-audio';
+import { collectTrackAudioBuffers, readTrackAudio, trackAudioAvailableOffline, trackAudioByteLength } from '../audio/track-audio';
+import { ByteLru } from './byte-lru';
 import type { CollectionTrack } from './collection';
 import type { Library, LibraryTrack, MagicAudio } from './library';
 import type { OnlineDownloadOptions, OnlineLibrary } from './online';
@@ -33,10 +34,6 @@ const MAX_READY = 8;
 const MAX_READY_BYTES = 32 * 1024 * 1024;
 const keyOf = (track: CollectionTrack) => JSON.stringify([track.id, track.ext.toUpperCase()]);
 
-function sizeOf(audio: MagicAudio): number {
-  return audio.data.byteLength + Object.values(audio.companions ?? {}).reduce((sum, bytes) => sum + bytes.byteLength, 0);
-}
-
 function copyAudio(audio: MagicAudio): MagicAudio {
   return {
     data: audio.data.slice(0),
@@ -53,11 +50,10 @@ function urgent(job: Preparation): boolean {
 /** Shared audio preparation for Magic Mix previews, offline saves and queued remote tracks. */
 export class MagicDownloads {
   private readonly pending = new Map<string, Preparation>();
-  private readonly ready = new Map<string, { audio: MagicAudio; size: number }>();
+  private readonly ready = new ByteLru<string, MagicAudio>(MAX_READY, MAX_READY_BYTES, trackAudioByteLength);
   private readonly offline = new Set<string>();
   private tracks = new Map<string, CollectionTrack>();
   private offlineHydration?: Promise<void>;
-  private readyBytes = 0;
   private wasPlaying = false;
 
   constructor(
@@ -73,6 +69,10 @@ export class MagicDownloads {
     if (playing === this.wasPlaying) return;
     this.wasPlaying = playing;
     this.pump();
+  }
+
+  cacheStats(buffers: Set<ArrayBuffer>) {
+    return this.ready.stats((audio) => collectTrackAudioBuffers(audio, buffers));
   }
 
   async setTracks(tracks: readonly CollectionTrack[]): Promise<void> {
@@ -166,11 +166,7 @@ export class MagicDownloads {
       signal?.throwIfAborted();
     }
     const cached = this.ready.get(key);
-    if (cached) {
-      this.ready.delete(key);
-      this.ready.set(key, cached);
-      return cached.audio;
-    }
+    if (cached) return cached;
 
     return new Promise<MagicAudio>((resolve, reject) => {
       const job: Preparation = this.pending.get(key) ?? {
@@ -278,19 +274,6 @@ export class MagicDownloads {
   }
 
   private remember(key: string, audio: MagicAudio): void {
-    const size = sizeOf(audio);
-    if (size > MAX_READY_BYTES) return;
-    this.ready.set(key, { audio, size });
-    this.readyBytes += size;
-    for (const oldest of this.ready.keys()) {
-      if (this.ready.size <= MAX_READY && this.readyBytes <= MAX_READY_BYTES) break;
-      this.forget(oldest);
-    }
-    this.changed();
-  }
-
-  private forget(key: string): void {
-    this.readyBytes -= this.ready.get(key)?.size ?? 0;
-    this.ready.delete(key);
+    if (this.ready.set(key, audio)) this.changed();
   }
 }

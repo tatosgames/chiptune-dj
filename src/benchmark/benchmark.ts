@@ -394,16 +394,18 @@ export function mountBenchmark(view: BenchmarkView): void {
       telemetry.start({ recording: recordAudio, diagnostics: true });
       player.settings = { ...DEFAULT_AUTODJ, transition: 'fade', fadePatterns: 1 };
       player.setNormalize(true);
-      coverage = await bounded(loadBenchmarkFixtures(), signal, 'Sample manifest timed out');
+      const fixtureLibrary = new Library();
+      coverage = await bounded(loadBenchmarkFixtures(fixtureLibrary), signal, 'Sample manifest timed out');
       assert(coverage.samples.length, 'No benchmark samples are available');
       if (magicOnly) {
         ui.progress.start(1);
         const { runMagicBenchmark } = await import('./magic-benchmark');
         notes.push('Magic Mix uses repeatable HTTP fixtures and a simulated 429. Playback and crossfades run on the device.');
+        notes.push('Cache snapshots cover the four app audio caches. Logical bytes count every entry. Unique bytes count each ArrayBuffer object once per snapshot.');
         const fixtures = coverage.samples;
         coverage = undefined;
         await runCase('Magic Mix · 64 offline tracks while Auto DJ plays', (data) =>
-          runMagicBenchmark({ player, fixtures, start, signal, data, status: (text) => {
+          runMagicBenchmark({ player, library: fixtureLibrary, fixtures, start, signal, data, status: (text) => {
             if (ui.status.textContent !== text) ui.status.textContent = text;
           },
             progress: ui.progress.partial }));
