@@ -5,6 +5,7 @@ import { onGrid } from './deck-engine';
 import type { ModuleMeta } from './xmp-engine';
 import { AppError } from '../errors';
 import { Mixer } from './mixer';
+import { readTrackAudio } from './track-audio';
 
 type PreviewMixer = Pick<Mixer, 'init' | 'unlock' | 'on' | 'send' | 'load' | 'close'> & Partial<Pick<Mixer, 'onPlaybackFault'>> & {
   ctx: Pick<AudioContext, 'state' | 'suspend'>;
@@ -22,6 +23,7 @@ export class LibraryPreview {
   loading = false;
   busy = false;
   private revision = 0;
+  private preparation: AbortController | null = null;
   private engine: PreviewEngine | null = null;
   private stopping: Promise<void> | null = null;
 
@@ -39,6 +41,8 @@ export class LibraryPreview {
 
   async play(track: Track): Promise<void> {
     const revision = ++this.revision;
+    this.preparation?.abort();
+    const preparation = this.preparation = new AbortController();
     this.main.cancelAudioAnalysis?.('preview');
     this.busy = true;
     this.loading = true;
@@ -51,8 +55,8 @@ export class LibraryPreview {
       // Request both context changes in the original touch/click, before any fetch finishes.
       const mainPaused = this.main.suspendForPreview();
       const previewUnlocked = engine.mixer.unlock();
-      const [[data, companions]] = await Promise.all([
-        track.getAudio?.('high') ?? Promise.all([track.getData(), track.getCompanions?.()]),
+      const [{ data, companions }] = await Promise.all([
+        readTrackAudio(track, 'high', preparation.signal),
         mainPaused, previewUnlocked, engine.ready,
       ]);
       if (revision !== this.revision) return;
@@ -67,6 +71,8 @@ export class LibraryPreview {
       this.onChange();
     } catch (error) {
       if (revision === this.revision) await this.fail(error);
+    } finally {
+      if (this.preparation === preparation) this.preparation = null;
     }
   }
 
@@ -93,6 +99,7 @@ export class LibraryPreview {
     if (this.id === null && this.stopping) return this.stopping;
     this.main.cancelAudioAnalysis?.('preview');
     const revision = ++this.revision;
+    this.preparation?.abort();
     this.id = null;
     this.loading = false;
     this.onChange();

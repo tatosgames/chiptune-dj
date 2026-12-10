@@ -1,6 +1,7 @@
 import { AppError } from '../errors';
 import { LibraryPreview } from '../audio/library-preview';
 import type { Mixer } from '../audio/mixer';
+import type { TrackAudioSource } from '../audio/track-audio';
 import type { Player, Track } from '../dj/player';
 import { deckBpm } from '../dj/tempo';
 import { LibraryView } from '../ui/library-view';
@@ -241,8 +242,8 @@ export class LibraryController {
       const entry = this.local.get(id);
       const remote = queuedOnline.get(id);
       if (this.isShort(entry) || this.isShort(remote)) return [];
-      if (entry?.playable) return [this.asPlayerTrack(entry, entry.getData)];
-      return remote ? [{ ...this.asRemotePlayerTrack(remote), waitAtEnd: true }] : [];
+      if (entry?.playable) return [this.asPlayerTrack(entry, entry)];
+      return remote ? [{ ...this.playbackTrack(remote, true), waitAtEnd: true }] : [];
     });
     this.player.setPlaylist(tracks);
   }
@@ -271,25 +272,42 @@ export class LibraryController {
   }
 
   private asPlayerTrack(
-    track: CollectionTrack & Pick<LibraryTrack, 'getCompanions' | 'fileRevision' | 'availableOffline'>, getData: Track['getData'],
+    track: CollectionTrack & Pick<LibraryTrack, 'fileRevision'>,
+    { getData, getCompanions, getAudio, availableOffline }: TrackAudioSource,
   ): Track {
     return {
-      id: track.id, name: track.name, ext: track.ext, bpm: track.bpm, getData, getCompanions: track.getCompanions,
+      id: track.id, name: track.name, ext: track.ext, bpm: track.bpm, getData, getCompanions, getAudio,
       source: track.source === 'catalog' ? 'set' : track.source,
-      availableOffline: track.availableOffline,
+      availableOffline,
       onDuration: (durationMs) => this.rememberShortDuration(track.id, durationMs, track.fileRevision),
     };
   }
 
-  private asRemotePlayerTrack(track: CollectionTrack): Track {
-    const getAudio: NonNullable<Track['getAudio']> = async (priority, signal) => {
+  private onlineAudioSource(track: CollectionTrack): TrackAudioSource {
+    return {
+      getData: () => this.online.download(track),
+      getCompanions: this.online.hasCompanions(track) ? () => this.online.companions(track) : undefined,
+    };
+  }
+
+  private playbackTrack(track: CollectionTrack, scheduled = false): Track {
+    const local = this.local.get(track.id);
+    if (local?.playable) return this.asPlayerTrack(local, local);
+    const sameTrack = (entry: CollectionTrack) =>
+      entry.id === track.id && entry.ext === track.ext && entry.description === track.description;
+    if (!scheduled && !this.state.magicMix?.some(sameTrack) && !this.state.queuedOnline?.some(sameTrack)) {
+      return this.asPlayerTrack(track, this.onlineAudioSource(track));
+    }
+
+    const getAudio: NonNullable<TrackAudioSource['getAudio']> = async (priority, signal) => {
       const { data, companions } = await this.downloads.prepare(track, priority === 'high' ? 'high' : 'normal', signal);
       return [data, companions];
     };
-    return {
-      ...this.asPlayerTrack(this.withMeasured(track), async (priority = 'high') => (await getAudio(priority))[0]),
-      getAudio, availableOffline: () => this.downloads.availableOffline(track),
-    };
+    return this.asPlayerTrack(this.withMeasured(track), {
+      getData: async (priority = 'high') => (await getAudio(priority))[0],
+      getAudio,
+      availableOffline: () => this.downloads.availableOffline(track),
+    });
   }
 
   private updateReference(): boolean {
@@ -516,18 +534,7 @@ export class LibraryController {
     if (track.unavailable || !track.playable || this.isShort(track) || (!local && track.source !== 'online')) return;
     this.message = '';
     this.updateReference();
-    if (local?.playable) {
-      void this.preview.play(this.asPlayerTrack(local, local.getData));
-      return;
-    }
-    const sameTrack = (entry: CollectionTrack) =>
-      entry.id === track.id && entry.ext === track.ext && entry.description === track.description;
-    if (this.state.magicMix?.some(sameTrack) || this.state.queuedOnline?.some(sameTrack)) {
-      void this.preview.play(this.asRemotePlayerTrack(track));
-      return;
-    }
-    const getCompanions = this.online.hasCompanions(track) ? () => this.online.companions(track) : undefined;
-    void this.preview.play(this.asPlayerTrack({ ...track, getCompanions }, () => this.online.download(track)));
+    void this.preview.play(this.playbackTrack(track));
   }
 
   private async search(query: string, retry?: { error: unknown }): Promise<void> {
@@ -593,8 +600,10 @@ export class LibraryController {
     try {
       let saved = true;
       if (!this.local.get(track.id)?.playable) {
-        const data = await this.online.download(track);
-        saved = await this.library.importOnline(track, data, await this.online.companions(track));
+        const source = this.onlineAudioSource(track);
+        const data = await source.getData('high');
+        const companions = await source.getCompanions?.('high') ?? {};
+        saved = await this.library.importOnline(track, data, companions);
         this.updateFiles(await this.library.localTracks());
       }
       this.message = saved ? 'Added to queue.' : 'Added to queue for this session. Storage is full.';

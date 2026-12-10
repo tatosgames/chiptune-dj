@@ -116,6 +116,31 @@ describe('isolated library preview', () => {
     expect(main.resumeFromPreview).not.toHaveBeenCalled();
   });
 
+  it('passes playback priority to standalone audio and companion reads', async () => {
+    const { preview, mixer } = setup();
+    const data = new ArrayBuffer(8);
+    const companions = { 'bank.pdx': new ArrayBuffer(4) };
+    const getData = vi.fn(async () => data);
+    const getCompanions = vi.fn(async () => companions);
+    await preview.play({ ...track('a', getData), getCompanions });
+    expect(getData).toHaveBeenCalledWith('high');
+    expect(getCompanions).toHaveBeenCalledWith('high');
+    expect(mixer.load).toHaveBeenCalledWith(0, data, 'a', { ext: 'MOD', companions });
+  });
+
+  it('cancels the scheduled preview read when another track supersedes it', async () => {
+    const { preview, mixer, onError } = setup();
+    let finish!: (value: [ArrayBuffer, undefined]) => void;
+    const getAudio = vi.fn<NonNullable<Track['getAudio']>>(() => new Promise((resolve) => { finish = resolve; }));
+    const pending = preview.play({ ...track('slow'), getAudio });
+    await preview.play(track('fast'));
+    finish([new ArrayBuffer(8), undefined]);
+    await pending;
+    expect(getAudio.mock.calls[0]).toEqual(['high', expect.objectContaining({ aborted: true })]);
+    expect(mixer.load).toHaveBeenCalledOnce();
+    expect(onError).not.toHaveBeenCalled();
+  });
+
   it('restores the main context when an audition download fails', async () => {
     const { preview, main, onError } = setup();
     const error = new Error('not available');

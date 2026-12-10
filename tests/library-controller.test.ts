@@ -40,6 +40,7 @@ function setup() {
   let durable: CollectionState | undefined;
   const library = {
     addFiles: vi.fn(async () => 1),
+    importOnline: vi.fn(async () => true),
     setTracks: vi.fn(async () => []),
     catalogTracks: vi.fn(async () => [current, next, other]),
     localTracks: vi.fn(async (): Promise<LibraryTrack[]> => []),
@@ -70,6 +71,33 @@ function setup() {
 }
 
 describe('library controller', () => {
+  it('finishes audio before fetching required companions and leaves failed imports out of the queue', async () => {
+    const app = setup();
+    const { controller, library, player, actions } = app;
+    const track = { ...onlineTrack('needs-bank'), ext: 'MDX' };
+    const data = new ArrayBuffer(8);
+    let finishAudio!: (value: ArrayBuffer) => void;
+    const download = vi.spyOn(OnlineLibrary.prototype, 'download')
+      .mockImplementationOnce(() => new Promise((resolve) => { finishAudio = resolve; }));
+    const companions = vi.spyOn(OnlineLibrary.prototype, 'companions').mockRejectedValueOnce(new Error('Missing bank'));
+    try {
+      await controller.init();
+      controller.open({} as HTMLElement);
+      const currentQueue = player.setPlaylist.mock.lastCall;
+      actions.onOnlineImport(track);
+      expect(download).toHaveBeenCalledWith(track);
+      expect(companions).not.toHaveBeenCalled();
+      finishAudio(data);
+      await vi.waitFor(() => expect(view.render.mock.lastCall?.[0]).toMatchObject({ message: 'Missing bank' }));
+      expect(companions).toHaveBeenCalledWith(track);
+      expect(library.importOnline).not.toHaveBeenCalled();
+      expect(player.setPlaylist.mock.lastCall).toBe(currentQueue);
+    } finally {
+      download.mockRestore();
+      companions.mockRestore();
+    }
+  });
+
   it('replays edits over the durable state after a temporary storage failure', async () => {
     const app = setup();
     const { controller, library, current, next, other, actions } = app;

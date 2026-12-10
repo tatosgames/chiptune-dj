@@ -1,5 +1,6 @@
 import { AppError, networkErrorKind, retryOnce, type RetryResult } from '../errors';
 import { reportError } from '../error-center';
+import { readTrackAudio, trackAudioAvailableOffline } from '../audio/track-audio';
 import type { CollectionTrack } from './collection';
 import type { Library, LibraryTrack, MagicAudio } from './library';
 import type { OnlineDownloadOptions, OnlineLibrary } from './online';
@@ -101,7 +102,7 @@ export class MagicDownloads {
     const key = keyOf(track);
     if (this.ready.has(key)) return true;
     const local = this.local(track.id);
-    if (local?.playable && await (local.availableOffline?.() ?? (local.source === 'local'))) return true;
+    if (local?.playable && await trackAudioAvailableOffline(local)) return true;
     try {
       await this.offlineHydration;
       return this.offline.has(key) || !this.offlineHydration && !!(await this.storage.readMagicAudio(key))?.data?.byteLength;
@@ -248,8 +249,7 @@ export class MagicDownloads {
     }
     const local = this.local(track.id);
     if (local?.source === 'local' && local.playable) {
-      const [data, companions] = await Promise.all([local.getData(priority), local.getCompanions?.(priority)]);
-      return { data, companions };
+      return readTrackAudio(local, priority);
     }
   }
 
@@ -257,8 +257,7 @@ export class MagicDownloads {
     const { track } = job;
     const local = job.skipLocal ? undefined : this.local(track.id);
     if (local?.playable) {
-      const [data, companions] = await Promise.all([local.getData(priority), local.getCompanions?.(priority)]);
-      return { value: { data, companions } };
+      return { value: await readTrackAudio(local, priority) };
     }
     const options: OnlineDownloadOptions = {
       priority: () => job.waiters.size ? (urgent(job) ? 'playback' : 'background') : undefined,
@@ -270,10 +269,10 @@ export class MagicDownloads {
     };
     if (!job.waiters.size) throw new AppError('NETWORK_FAILED', 'Magic Mix download cancelled');
     return retryOnce(
-      async () => {
-        const [data, companions] = await Promise.all([this.online.download(track, options), this.online.companions(track, options)]);
-        return { data, companions };
-      },
+      () => readTrackAudio({
+        getData: () => this.online.download(track, options),
+        getCompanions: () => this.online.companions(track, options),
+      }, priority),
       (error) => job.waiters.size > 0 && networkErrorKind(error) === 'transient',
     );
   }

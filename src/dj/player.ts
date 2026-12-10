@@ -1,5 +1,6 @@
 import { capabilitiesOf, onGrid } from '../audio/deck-engine';
 import { loopSeconds } from '../audio/time-loop';
+import { readTrackAudio, trackAudioAvailableOffline, type TrackAudio, type TrackAudioSource } from '../audio/track-audio';
 import { reportError } from '../error-center';
 import { AppError, networkErrorKind } from '../errors';
 import type { DeckId, DeckState, MixerCommand, MixerEvent, Quantize, TrackLoadOptions } from '../audio/protocol';
@@ -38,29 +39,17 @@ export interface MixerPort {
   unlock?(): Promise<void>;
 }
 
-export interface Track {
+export interface Track extends TrackAudioSource {
   id: string;
   name: string;
   source: 'set' | 'local' | 'online';
   /** File extension shown as a tag (MOD, XM, IT...). */
   ext: string;
   bpm?: TempoRange;
-  getData(priority?: RequestPriority): Promise<ArrayBuffer>;
-  getCompanions?(priority?: RequestPriority): Promise<Record<string, ArrayBuffer>>;
-  /** Prepared remote tracks share a single download for audio and companion files. */
-  getAudio?(priority: RequestPriority, signal?: AbortSignal): Promise<TrackBytes>;
-  /** True when audio and all required companion files can be read without the network. */
-  availableOffline?(): boolean | Promise<boolean>;
   /** Give a queued remote track playback priority even with Auto DJ turned off. */
   waitAtEnd?: boolean;
   /** Receives the decoded duration when it applies to the whole file. */
   onDuration?(durationMs: number): void;
-}
-
-type TrackBytes = [ArrayBuffer, Record<string, ArrayBuffer> | undefined];
-
-async function readTrack(track: Track, priority: RequestPriority, signal?: AbortSignal): Promise<TrackBytes> {
-  return track.getAudio?.(priority, signal) ?? Promise.all([track.getData(priority), track.getCompanions?.(priority)]);
 }
 
 function online(): boolean {
@@ -153,7 +142,7 @@ export class Player {
   private deckTrack: [string | null, string | null] = [null, null];
   /** Song chosen in multi-song files (NSF, GBS, SID...), by track id, kept across sessions. */
   private subsongs: ReturnType<typeof loadSubsongs>;
-  private nextPrefetch: { id: string; bytes: Promise<TrackBytes>; controller: AbortController } | null = null;
+  private nextPrefetch: { id: string; bytes: Promise<TrackAudio>; controller: AbortController } | null = null;
   private nextPreparation: AbortController | null = null;
   private preparedNextId: string | null = null;
   private nextExhausted = false;
@@ -501,9 +490,9 @@ export class Player {
     this.mixer.setDeckGain(to, 0);
     this.changed();
     try {
-      const [data, companions] = await readTrack(track, 'high');
+      const audio = await readTrackAudio(track, 'high');
       if (this.mix !== mix) return;
-      await this.loadDeck(to, track, data, companions);
+      await this.loadDeck(to, track, audio);
       if (this.mix !== mix) return;
       this.clock.cancel('settle');
       mix.phase = 'waiting';
@@ -578,7 +567,7 @@ export class Player {
   }
 
   /** Loads a track on a deck with its volume matching: known loudness applies at once, unknown is measured. */
-  private async loadDeck(deck: DeckId, track: Track, data: ArrayBuffer, companions?: Record<string, ArrayBuffer>) {
+  private async loadDeck(deck: DeckId, track: Track, { data, companions }: TrackAudio) {
     const subsong = this.subsongs.get(track.id);
     const key = trackKey(track.id, subsong);
     this.deckTrack[deck] = key;
@@ -592,16 +581,16 @@ export class Player {
   }
 
   private async prepareTrack(deck: DeckId, track: Track, current: () => boolean,
-    bytes?: Promise<TrackBytes>, signal?: AbortSignal): Promise<{ meta: ModuleMeta; retry?: { error: unknown } } | undefined> {
-    let data: TrackBytes | undefined;
+    bytes?: Promise<TrackAudio>, signal?: AbortSignal): Promise<{ meta: ModuleMeta; retry?: { error: unknown } } | undefined> {
+    let audio: TrackAudio | undefined;
     let retry: { error: unknown } | undefined;
     while (current()) {
       try {
-        data ??= await (bytes ?? readTrack(track, 'high', signal));
+        audio ??= await (bytes ?? readTrackAudio(track, 'high', signal));
         if (!current()) return;
         if (this.processorRecovery) await this.processorRecovery;
         if (!current()) return;
-        const meta = await this.loadDeck(deck, track, ...data);
+        const meta = await this.loadDeck(deck, track, audio);
         if (current()) return { meta, retry };
         return;
       } catch (error) {
@@ -692,7 +681,7 @@ export class Player {
     if (this.nextPrefetch?.id === track.id) return this.nextPrefetch;
     this.nextPrefetch?.controller.abort();
     const controller = new AbortController();
-    const bytes = readTrack(track, priority, controller.signal);
+    const bytes = readTrackAudio(track, priority, controller.signal);
     // The following transition or a manual Next may reuse this promise.
     void bytes.catch(() => {});
     return this.nextPrefetch = { id: track.id, bytes, controller };
@@ -716,7 +705,7 @@ export class Player {
       for (const candidate of this.tracks.slice(this.index + 1)) {
         if (this.failedSuccessors.has(candidate.id)) continue;
         try {
-          if (!online() && !(await (candidate.availableOffline?.() ?? candidate.source === 'local'))) {
+          if (!online() && !(await trackAudioAvailableOffline(candidate))) {
             if (!current()) return;
             this.waitingForNetwork = true;
             failures.push({ track: candidate.name, error: new AppError('NETWORK_FAILED', 'Track is unavailable offline') });
@@ -903,9 +892,9 @@ export class Player {
     try {
       if (processor) await this.rebuildProcessor();
       if (!current()) return;
-      const bytes = await readTrack(track, 'high', controller.signal);
+      const audio = await readTrackAudio(track, 'high', controller.signal);
       if (!current()) return;
-      await this.loadDeck(deck, track, ...bytes);
+      await this.loadDeck(deck, track, audio);
       if (!current()) return;
       this.mixer.setDeckGain(deck, 1);
       this.mixer.send({ type: 'muteMask', deck, muted: this.effectiveMutes() });

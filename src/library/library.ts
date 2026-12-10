@@ -1,6 +1,6 @@
 import { AppError } from '../errors';
 import { reportError } from '../error-center';
-import type { Track } from '../dj/player';
+import type { TrackAudio, TrackAudioSource } from '../audio/track-audio';
 import { detectFormat, isCompanionExtension, playableExtension } from '../formats/registry';
 import { readTags } from '../formats/tags';
 import { archiveAudioSizeAllowed } from './archive-index.mjs';
@@ -20,10 +20,7 @@ interface StoredFile {
   companions?: Record<string, ArrayBuffer>;
 }
 
-export interface MagicAudio {
-  data: ArrayBuffer;
-  companions?: Record<string, ArrayBuffer>;
-}
+export type MagicAudio = TrackAudio;
 
 type LocalTrackMetadata = CollectionTrack & { fileRevision?: string };
 
@@ -44,10 +41,7 @@ const MAGIC_AUDIO_STORE = 'audio';
 const MAX_CACHED_FILES = 24;
 const MAX_CACHED_BYTES = 16 * 1024 * 1024;
 
-export interface LibraryTrack extends CollectionTrack {
-  getData: Track['getData'];
-  getCompanions?: Track['getCompanions'];
-  availableOffline?: Track['availableOffline'];
+export interface LibraryTrack extends CollectionTrack, TrackAudioSource {
   fileRevision?: string;
   sessionOnly?: boolean;
 }
