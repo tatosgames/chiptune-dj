@@ -26,6 +26,11 @@ export interface FormatSpec {
   readonly check?: (bytes: Uint8Array) => boolean;
   /** The online catalog may serve it (the Worker issues tickets and validates the download). */
   readonly online?: boolean;
+  /**
+   * Left out of the online catalog for now: no rows in Browse, search or Magic Mix, no downloads, and the catalog
+   * pack drops its files. Files on the device still play. Delete the flag to bring the format back.
+   */
+  readonly hiddenOnline?: boolean;
   /** Not a song: a file another song loads (PSF library, PDX sample bank). */
   readonly companionFile?: boolean;
   /** Songs that can name companion files in their own folder. */
@@ -152,9 +157,10 @@ export const FORMATS: readonly FormatSpec[] = [
   { id: 'GYM', family: 'console', engine: 'gme', extensions: ['GYM'], signature: (b) => ascii(b, 0, 'GYMX'), check: notHtml },
 
   // Nintendo 64 and Game Boy Advance rips (PSF). A mini file names its library with `_lib` tags.
-  { id: 'MINIUSF', family: 'console', engine: 'usf', extensions: ['MINIUSF'], online: true, companions: 'psf', renderAhead: true,
+  // N64 is hidden online: its decoder is the heaviest (6 to 10% of the audio thread, bursts of 16 to 23 ms).
+  { id: 'MINIUSF', family: 'console', engine: 'usf', extensions: ['MINIUSF'], online: true, hiddenOnline: true, companions: 'psf', renderAhead: true,
     signature: (b) => ascii(b, 0, 'PSF\x21') },
-  { id: 'USF', family: 'console', engine: 'usf', extensions: ['USF'], online: true, companions: 'psf', renderAhead: true,
+  { id: 'USF', family: 'console', engine: 'usf', extensions: ['USF'], online: true, hiddenOnline: true, companions: 'psf', renderAhead: true,
     signature: (b) => ascii(b, 0, 'PSF\x21') },
   { id: 'USFLIB', family: 'console', engine: 'usf', extensions: ['USFLIB'], companionFile: true, signature: (b) => ascii(b, 0, 'PSF\x21') },
   { id: 'MINIGSF', family: 'console', engine: 'gsf', extensions: ['MINIGSF'], online: true, companions: 'psf', renderAhead: true,
@@ -244,7 +250,18 @@ export function tooLargeToPlay(bytes: Uint8Array, spec: FormatSpec | undefined):
 
 /** Extensions the online catalog may serve as songs. */
 export const ONLINE_AUDIO_EXTENSIONS: ReadonlySet<string> =
-  new Set(FORMATS.filter((spec) => spec.online && !spec.companionFile).flatMap((spec) => spec.extensions));
+  new Set(FORMATS.filter((spec) => spec.online && !spec.hiddenOnline && !spec.companionFile).flatMap((spec) => spec.extensions));
+
+/** Song extensions left out of the online catalog altogether (`hiddenOnline`), upper case. */
+export const HIDDEN_ONLINE_EXTENSIONS: ReadonlySet<string> = new Set(FORMATS
+  .filter((spec) => spec.hiddenOnline && !spec.companionFile)
+  .flatMap((spec) => spec.extensions)
+  .filter((ext) => !ONLINE_AUDIO_EXTENSIONS.has(ext)));
+
+/** Whether an online catalog file is in a format left out of the catalog (`hiddenOnline`). */
+export function hiddenOnline(ext: string | undefined): boolean {
+  return !!ext && HIDDEN_ONLINE_EXTENSIONS.has(ext.toUpperCase());
+}
 
 /** Extensions of files the Worker may fetch beside a song (named by the song, from the same folder). */
 export const ONLINE_COMPANION_EXTENSIONS: ReadonlySet<string> =

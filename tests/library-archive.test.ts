@@ -101,6 +101,30 @@ describe('published library archive', () => {
     await expect(archive.sampleMagicMix(signal)).resolves.toMatchObject(visible);
   });
 
+  it('leaves formats hidden online out of Browse, search, Magic Mix and the format filter', async () => {
+    const bucket = archiveBucket('t:demo');
+    const n64 = (id: string, path: string) => ({ type: 'file', id, path, sourceUrl: 1 });
+    const entries = [
+      n64('n64', 'Nintendo 64/Demo/Title.miniusf'),
+      { ...n64('n64-upper', 'Nintendo 64/Demo/Other.MINIUSF') },
+      { ...n64('usf', 'Nintendo 64/Demo/Full.usf'), ext: 'usf' },
+      track,
+    ];
+    const { archive, signal } = setup({
+      'manifest.json': { ...manifest, chunks: { entries: 1, folders: 1 },
+        search: { formats: ['miniusf', 'usf', 'xm'], buckets: [bucket] } },
+      'folders-0.json': [{ path: '', start: 0, count: entries.length }],
+      'entries-0.json': entries,
+      [`search-${bucket}.json`]: { 't:demo': [0, 1, 2, 3] },
+    });
+    const visible = { tracks: [{ id: 'chiptune:song', playable: true }], formats: ['xm'] };
+    await expect(archive.browse(0, 0, true, signal)).resolves.toMatchObject(visible);
+    const found = await archive.search({ query: 'demo', format: '' }, 0, true, signal);
+    expect(found).toMatchObject(visible);
+    expect(found.tracks).toHaveLength(1);
+    await expect(archive.sampleMagicMix(signal)).resolves.toMatchObject([{ id: 'chiptune:song' }]);
+  });
+
   it('samples distinct playable songs across bounded entry chunks using the original paths', async () => {
     const random = vi.spyOn(Math, 'random').mockReturnValue(0.999);
     try {

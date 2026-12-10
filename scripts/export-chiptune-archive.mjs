@@ -5,6 +5,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { parseArgs } from 'node:util';
 import { MAX_ONLINE_AUDIO_BYTES, archiveBucket, archiveFileName, archivePlayableSource, archivePrefixes, archiveSourceUrl, archiveTerms } from '../src/library/archive-index.mjs';
 import { ARCHIVE_TITLE_FILES, buildArchiveTitles } from './build-archive-titles.mjs';
+import { hiddenOnline } from '../src/formats/registry.ts';
 
 const CHUNK_SIZE = 256;
 const SCHEMA_VERSION = 1;
@@ -58,6 +59,11 @@ async function readProof(input) {
   return proof;
 }
 
+/** Left out of the published catalog: too large to serve, or in a format hidden online (`hiddenOnline`). */
+function excludedTrack(row) {
+  return (typeof row.size === 'number' && row.size > MAX_ONLINE_AUDIO_BYTES) || hiddenOnline(archiveFileName(row.path).ext);
+}
+
 function readFolders(db, proof) {
   const { counts, startedAt } = proof;
   const scan = db.prepare('SELECT * FROM scan').all();
@@ -74,8 +80,9 @@ function readFolders(db, proof) {
   const folderIds = new Map(folders.map((folder, id) => [folder.path, id]));
   const children = folders.map(() => []);
   const excluded = folders.map(() => 0);
-  const oversized = db.prepare("SELECT path FROM tracks WHERE size > ? AND typeof(size) IN ('integer', 'real')");
-  for (const { path } of oversized.iterate(MAX_ONLINE_AUDIO_BYTES)) {
+  for (const row of db.prepare('SELECT path, size FROM tracks').iterate()) {
+    if (!excludedTrack(row)) continue;
+    const { path } = row;
     const id = folderIds.get(path.slice(0, Math.max(0, path.lastIndexOf('/'))));
     if (id === undefined) throw new Error(`The catalog track has no folder: ${path}`);
     excluded[id]++;
@@ -135,6 +142,7 @@ async function writeChunks(db, proof, staging) {
   }
 
   let entryIndex = 0;
+  let publishedDirectories = 0;
   let entries = [];
   let fileCount = 0;
   let directoryIndex = [];
@@ -158,6 +166,10 @@ async function writeChunks(db, proof, staging) {
     const folderPrefixes = archivePrefixes(folderTerms);
     const start = entryIndex;
     for (const child of children[id]) {
+      // A folder emptied by the exclusions is not listed (its own span stays, empty and unreachable).
+      // Folders already empty in the source stay listed.
+      if (child.count <= 0 && folders[child.id].expected > 0) continue;
+      publishedDirectories++;
       entries.push(child);
       entryIndex++;
       if (entries.length === CHUNK_SIZE) await flushEntries();
@@ -167,7 +179,7 @@ async function writeChunks(db, proof, staging) {
       [...folder.path].length + 2) : rootFiles.iterate();
     for (const row of files) {
       directFiles++;
-      if (typeof row.size === 'number' && row.size > MAX_ONLINE_AUDIO_BYTES) continue;
+      if (excludedTrack(row)) continue;
       const filename = row.path.slice(row.path.lastIndexOf('/') + 1);
       const { name, ext } = archiveFileName(row.path);
       if (ext) {
@@ -205,7 +217,7 @@ async function writeChunks(db, proof, staging) {
   }
   if (entries.length) await flushEntries();
   if (fileCount !== proof.counts.tracks) throw new Error('The export did not account for every source track.');
-  if (entryIndex - folders.length + 1 !== publishedTracks) throw new Error('The published catalog has an invalid track count.');
+  if (entryIndex - publishedDirectories !== publishedTracks) throw new Error('The published catalog has an invalid track count.');
   const shards = new Map();
   for (const [key, positions] of postings) {
     const id = archiveBucket(key);

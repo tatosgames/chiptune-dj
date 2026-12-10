@@ -24,6 +24,16 @@ describe('online ticket renewal', () => {
     vi.unstubAllGlobals();
   });
 
+  it('leaves formats hidden online out of search results', async () => {
+    request.mockResolvedValueOnce(Response.json({ items: [
+      { id: '7', name: 'Title.miniusf', file: 'Nintendo 64/Game/Title.miniusf', ext: 'miniusf' },
+      { id: '8', name: 'Full.usf', file: 'Nintendo 64/Game/Full.usf', ext: 'USF' },
+      item,
+    ], total: 3 }));
+    const { items } = await new OnlineLibrary().search('theme');
+    expect(items.map(({ id }) => id)).toEqual(['chiptune:42']);
+  });
+
   it('renews an expired ticket by exact path before downloading again', async () => {
     request.mockResolvedValueOnce(new Response(null, { status: 410 }))
       .mockResolvedValueOnce(Response.json(item))

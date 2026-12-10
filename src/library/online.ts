@@ -1,5 +1,5 @@
 import { AppError } from '../errors';
-import { namesCompanions } from '../formats/registry';
+import { hiddenOnline, namesCompanions } from '../formats/registry';
 import { ByteLru } from './byte-lru';
 import { chiptunePage, type CollectionTrack } from './collection';
 import { titleFromFile } from './library';
@@ -96,6 +96,7 @@ export class OnlineLibrary {
     const items = new Map<string, CollectionTrack>();
     for (const item of data.items) {
       if (!/^[a-z0-9_-]+$/i.test(item.id) || typeof item.file !== 'string' || typeof item.name !== 'string') continue;
+      if (hiddenOnline(item.ext)) continue;
       const id = `chiptune:${item.id}`;
       const parts = item.file.split('/');
       const [platform, game] = identify(parts);

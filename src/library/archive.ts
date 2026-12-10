@@ -4,6 +4,7 @@ import { chiptunePage, isShortTrack, type CollectionTrack } from './collection';
 import { archiveAudioSizeAllowed, archiveBucket, archiveFileName, archivePlayableSource, archiveSourceUrl, archiveTitlePrefix, archiveTrackTitle, archiveWords } from './archive-index.mjs';
 import { archiveGameKey, archivePlatform, PLATFORM_SOURCES } from './archive-platforms';
 import { isHiddenArchivePath } from './archive-visibility';
+import { hiddenOnline } from '../formats/registry';
 
 interface ArchiveManifest {
   schemaVersion: number;
@@ -61,7 +62,13 @@ const MAGIC_MIX_SAMPLE_CHUNKS = 16;
 type ArchiveEntry = ArchiveDirectory | ArchiveFile;
 
 function archiveFileAllowed(file: ArchiveFile): boolean {
-  return archiveAudioSizeAllowed(file.size) && !isShortTrack(file.duration_ms);
+  return archiveAudioSizeAllowed(file.size) && !isShortTrack(file.duration_ms) &&
+    !hiddenOnline(file.ext ?? archiveFileName(file.path).ext);
+}
+
+/** Formats offered by the search filter, without the ones hidden online. */
+function visibleFormats(formats: string[] | undefined): string[] | undefined {
+  return formats?.filter((format) => !hiddenOnline(format));
 }
 
 interface ArchiveMatches {
@@ -212,7 +219,7 @@ export class LibraryArchive {
     }
     return {
       path, page, pages, total: manifest.counts.tracks, directories, tracks,
-      formats: manifest.search?.formats,
+      formats: visibleFormats(manifest.search?.formats),
     };
   }
 
@@ -338,7 +345,7 @@ export class LibraryArchive {
     }
     return {
       path: '', page: current, pages, total: counts.tracks, directories: [], tracks, aliases,
-      matches: positions.length, formats: search.formats,
+      matches: positions.length, formats: visibleFormats(search.formats),
     };
   }
 

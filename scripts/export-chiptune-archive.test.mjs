@@ -158,6 +158,26 @@ test('excludes only oversized paths and rebuilds counts and postings for retaine
   assert.deepEqual((await readJson(join(input, 'verified.json'))).counts, { tracks: 6, uniqueSongIds: 4 });
 });
 
+test('leaves out formats hidden online and the folders they empty, keeping folders empty in the source', async (t) => {
+  const n64 = 'Nintendo 64';
+  const game = 'Nintendo 64/Game';
+  const mixed = 'Mixed';
+  const { input, output } = await fixture(t, new Map([
+    ['', [directory(n64, 2), directory(mixed, 2), directory('Empty', 0)]],
+    [n64, [directory(game, 2)]],
+    [game, [track('Nintendo 64/Game/01.miniusf', 'a'), track('Nintendo 64/Game/02.MINIUSF', 'b')]],
+    [mixed, [track('Mixed/Hidden.usf', 'c'), track('Mixed/Kept.xm', 'd')]],
+    ['Empty', []],
+  ]), 4, 4);
+  const manifest = await exportArchive(input, output);
+  assert.deepEqual(manifest.counts, { tracks: 1, uniqueSongIds: 1 });
+  assert.deepEqual(manifest.search.formats, ['xm']);
+  const entries = await readJson(join(output, manifest.snapshot, 'entries-0.json'));
+  assert.deepEqual(entries.filter(({ type }) => type === 'directory').map(({ name, count }) => [name, count]),
+    [['Empty', 0], [mixed, 1]]);
+  assert.deepEqual(entries.filter(({ type }) => type === 'file').map(({ path }) => path), ['Mixed/Kept.xm']);
+});
+
 test('accepts a legacy completed checkpoint and rejects pending directories even with a proof', async (t) => {
   const { input, output } = await fixture(t, new Map([
     ['', [directory('Music', 1)]], ['Music', [track('Music/First.vgz', 'abc')]],
