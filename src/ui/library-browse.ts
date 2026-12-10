@@ -69,6 +69,7 @@ export class LibraryBrowse {
   private readonly undo = button('Undo', 'library-text-action');
   readonly onlineSearch = button('Search Chiptune.app', 'library-text-action library-online-search');
   query = '';
+  hasPendingQuery = false;
   private state: LibraryBrowseState = { active: false };
   private readonly trail: ArchiveLocation[] = [{ id: 0, name: 'Chiptune.app', page: 0, scroll: 0 }];
   private searchPosition: ArchivePosition = { page: 0, scroll: 0 };
@@ -145,7 +146,14 @@ export class LibraryBrowse {
 
   ensureLoaded(): void {
     const { active, archive, loading, error } = this.state;
-    if (active && !archive && !loading && !error) this.load(this.position.page, this.position.scroll);
+    if (active && !this.hasPendingQuery && !archive && !loading && !error) this.load(this.position.page, this.position.scroll);
+  }
+
+  setQuery(query: string): boolean {
+    const changed = query.trim() !== this.query.trim();
+    this.query = query;
+    if (changed) this.hasPendingQuery = true;
+    return changed;
   }
 
   scheduleSearch(immediate = false, beforeApply?: () => void): void {
@@ -167,10 +175,11 @@ export class LibraryBrowse {
     this.cancelSearch();
     this.rememberScroll();
     const filters = { format, query: this.query.trim() };
-    if (filters.query === this.appliedFilters.query && filters.format === this.appliedFilters.format && !this.state.error) {
+    if (!this.hasPendingQuery && filters.query === this.appliedFilters.query && filters.format === this.appliedFilters.format && !this.state.error) {
       this.handlers.onRefresh();
       return;
     }
+    this.hasPendingQuery = false;
     this.appliedFilters = filters;
     this.searchPosition = { page: 0, scroll: 0 };
     this.load(this.position.page, this.position.scroll);

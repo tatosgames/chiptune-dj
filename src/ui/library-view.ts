@@ -17,6 +17,7 @@ export interface LibraryViewHandlers {
   onPreview(track: CollectionTrack): void;
   onStopPreview(): void;
   onQueue(mode: 'append' | 'replace', scope?: 'magic'): void;
+  onRemoteQueryChanged(): void;
   onOnlineSearch(query: string): void;
   onArchiveBrowse(folder: number, page: number, filters?: ArchiveFilters): void;
   onOnlineImport(track: CollectionTrack): void;
@@ -253,7 +254,7 @@ export class LibraryView {
     if (this.mode === 'archive') this.browse.restoreScroll();
     this.refreshResults();
     this.browse.ensureLoaded();
-    if (this.mode === 'archive' && this.browse.query.trim() !== this.browse.applied.query) this.browse.scheduleSearch();
+    if (this.mode === 'archive' && this.browse.hasPendingQuery) this.browse.scheduleSearch();
   }
 
   close(): void {
@@ -307,7 +308,7 @@ export class LibraryView {
       this.refreshResults();
       return;
     }
-    this.browse.query = value;
+    if (this.browse.setQuery(value)) this.handlers.onRemoteQueryChanged();
     if (this.mode === 'archive' && value.trim() !== this.browse.applied.query) this.browse.onlineSearch.hidden = true;
     this.browse.scheduleSearch(immediate || !value.trim(), () => {
       if (this.mode === 'online') this.setMode('archive');
@@ -344,7 +345,7 @@ export class LibraryView {
     else this.scroll.scrollTop = 0;
     this.refreshResults();
     this.browse.ensureLoaded();
-    if (mode === 'archive' && this.browse.query.trim() !== this.browse.applied.query) this.browse.scheduleSearch();
+    if (mode === 'archive' && this.browse.hasPendingQuery) this.browse.scheduleSearch();
   }
 
   /** Runs the current Browse words on the live Chiptune.app (for songs added after the published snapshot). */

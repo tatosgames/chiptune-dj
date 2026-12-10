@@ -6,6 +6,7 @@ import type { Library, LibraryTrack, MagicAudio } from '../src/library/library';
 import type { CollectionState, CollectionTrack } from '../src/library/collection';
 import type { LibraryView } from '../src/ui/library-view';
 import { LibraryArchive, type ArchivePage } from '../src/library/archive';
+import { OnlineLibrary } from '../src/library/online';
 
 type ViewActions = ConstructorParameters<typeof LibraryView>[0];
 const view = vi.hoisted(() => ({ render: vi.fn(), open: vi.fn(), actions: null as ViewActions | null }));
@@ -267,6 +268,107 @@ describe('library controller', () => {
       }));
     } finally {
       search.mockRestore();
+    }
+  });
+
+  it('ignores a superseded archive result even when the source ignores abort', async () => {
+    const { controller, current, other, actions } = setup();
+    const page = (track: LibraryTrack): ArchivePage => ({
+      path: '', page: 0, pages: 1, total: 1, directories: [], tracks: [track], matches: 1,
+    });
+    let finish!: (value: ArchivePage) => void;
+    const pending = new Promise<ArchivePage>((resolve) => { finish = resolve; });
+    const search = vi.spyOn(LibraryArchive.prototype, 'search')
+      .mockReturnValueOnce(pending).mockResolvedValueOnce(page(other));
+    try {
+      await controller.init();
+      controller.open({} as HTMLElement);
+      actions.onArchiveBrowse(0, 0, { query: 'first', format: '' });
+      actions.onArchiveBrowse(0, 0, { query: 'second', format: '' });
+      await Promise.resolve();
+      expect(search.mock.calls[0][3].aborted).toBe(true);
+      expect(view.render).toHaveBeenLastCalledWith(expect.objectContaining({
+        archiveLoading: false, archive: expect.objectContaining({ tracks: [other] }),
+      }));
+      finish(page(current));
+      await pending;
+      expect(view.render).toHaveBeenLastCalledWith(expect.objectContaining({
+        archiveLoading: false, archive: expect.objectContaining({ tracks: [other] }),
+      }));
+    } finally {
+      search.mockRestore();
+    }
+  });
+
+  it('discards deferred archive queries on new input and after closing the library', async () => {
+    const network = new EventTarget();
+    vi.stubGlobal('window', network);
+    const search = vi.spyOn(LibraryArchive.prototype, 'search').mockRejectedValue(new TypeError('Network unavailable'));
+    try {
+      const { controller, actions } = setup();
+      await controller.init();
+      controller.open({} as HTMLElement);
+      actions.onArchiveBrowse(0, 0, { query: 'first', format: '' });
+      await Promise.resolve();
+      expect(view.render).toHaveBeenLastCalledWith(expect.objectContaining({ archiveError: expect.any(String) }));
+      // The input changed, but Browse has not yet submitted the debounced query.
+      actions.onRemoteQueryChanged();
+      expect(view.render).toHaveBeenLastCalledWith(expect.objectContaining({ archiveError: undefined }));
+      network.dispatchEvent(new Event('online'));
+      expect(search).toHaveBeenCalledTimes(1);
+
+      actions.onArchiveBrowse(0, 0, { query: 'second', format: '' });
+      await Promise.resolve();
+      network.dispatchEvent(new Event('online'));
+      network.dispatchEvent(new Event('online'));
+      await Promise.resolve();
+      expect(search).toHaveBeenCalledTimes(3);
+      network.dispatchEvent(new Event('online'));
+      expect(search).toHaveBeenCalledTimes(3);
+
+      actions.onArchiveBrowse(0, 0, { query: 'third', format: '' });
+      await Promise.resolve();
+      actions.onClose();
+      controller.open({} as HTMLElement);
+      network.dispatchEvent(new Event('online'));
+      expect(search).toHaveBeenCalledTimes(4);
+    } finally {
+      search.mockRestore();
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it('keeps archive and online loading independent, then cancels both when closed', async () => {
+    const { controller, current, actions } = setup();
+    const page: ArchivePage = { path: '', page: 0, pages: 1, total: 1, directories: [], tracks: [current] };
+    let finish!: (value: { items: CollectionTrack[]; total: number }) => void;
+    const pending = new Promise<{ items: CollectionTrack[]; total: number }>((resolve) => { finish = resolve; });
+    let finishArchive!: (value: ArchivePage) => void;
+    const pendingArchive = new Promise<ArchivePage>((resolve) => { finishArchive = resolve; });
+    const online = vi.spyOn(OnlineLibrary.prototype, 'search').mockReturnValueOnce(pending);
+    const archive = vi.spyOn(LibraryArchive.prototype, 'browse').mockResolvedValueOnce(page).mockReturnValueOnce(pendingArchive);
+    try {
+      await controller.init();
+      controller.open({} as HTMLElement);
+      actions.onOnlineSearch('live');
+      actions.onArchiveBrowse(0, 0);
+      await Promise.resolve();
+      expect(view.render).toHaveBeenLastCalledWith(expect.objectContaining({ archiveLoading: false, onlineLoading: true }));
+
+      actions.onArchiveBrowse(0, 1);
+      actions.onClose();
+      expect(online.mock.calls[0][1]?.aborted).toBe(true);
+      expect(archive.mock.calls[1][3].aborted).toBe(true);
+      finish({ items: [onlineTrack('stale')], total: 1 });
+      finishArchive(page);
+      await Promise.all([pending, pendingArchive]);
+      controller.open({} as HTMLElement);
+      expect(view.render).toHaveBeenLastCalledWith(expect.objectContaining({
+        archive: undefined, archiveLoading: false, onlineLoading: false, online: [],
+      }));
+    } finally {
+      archive.mockRestore();
+      online.mockRestore();
     }
   });
 

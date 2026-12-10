@@ -1,4 +1,4 @@
-import { AppError, networkErrorKind } from '../errors';
+import { AppError } from '../errors';
 import { LibraryPreview } from '../audio/library-preview';
 import type { Mixer } from '../audio/mixer';
 import type { Player, Track } from '../dj/player';
@@ -10,6 +10,7 @@ import {
   type CollectionTrack, type CollectionState,
 } from './collection';
 import { Library, type LibraryTrack } from './library';
+import { LibraryRequest } from './library-request';
 import { OnlineLibrary } from './online';
 import { ONLINE_AUDIO_EXTENSIONS } from '../formats/registry';
 import { LibraryArchive, type ArchiveFilters, type ArchivePage } from './archive';
@@ -37,8 +38,8 @@ export class LibraryController {
   private readonly magicSelection = new Set<string>();
   private results: CollectionTrack[] = [];
   private onlineTotal = 0;
-  private onlineRequest: AbortController | null = null;
-  private archiveRequest: AbortController | null = null;
+  private readonly onlineRequest = new LibraryRequest<string>();
+  private readonly archiveRequest = new LibraryRequest<{ folder: number; page: number; filters?: ArchiveFilters }>();
   private archivePage?: ArchivePage;
   private archiveError?: string;
   private readonly edits: CollectionEdit[] = [];
@@ -47,8 +48,6 @@ export class LibraryController {
   private storageRetry?: ReturnType<typeof setTimeout>;
   private storageRead?: { state: boolean; files: boolean; failure: unknown; running: boolean };
   private pendingShort?: Map<string, { durationMs: number; fileRevision?: string }>;
-  private retrySearch?: { query: string; error: unknown };
-  private retryBrowse?: { folder: number; page: number; filters?: ArchiveFilters; error: unknown };
   private referenceBpm: number | null = null;
   private referenceKey: number | null = null;
   private keys = loadNumericCache(KEY_CACHE, (key) => Number.isInteger(key) && key >= 0 && key < 24);
@@ -101,6 +100,13 @@ export class LibraryController {
       onPreview: (track) => this.playPreview(track),
       onStopPreview: () => void this.preview.stop(),
       onQueue: (mode, scope) => this.applySelection(mode, scope),
+      onRemoteQueryChanged: () => {
+        this.onlineRequest.cancel();
+        this.archiveRequest.cancel();
+        this.message = '';
+        this.archiveError = undefined;
+        this.render();
+      },
       onOnlineSearch: (query) => void this.search(query),
       onArchiveBrowse: (folder, page, filters) => void this.browseArchive(folder, page, filters),
       onOnlineImport: (track) => void this.importTrack(track),
@@ -120,10 +126,14 @@ export class LibraryController {
       window.addEventListener('offline', () => this.magic.connectionChanged());
       window.addEventListener('online', () => {
         this.magic.connectionChanged();
-        if (this.opened && this.retrySearch) void this.search(this.retrySearch.query, this.retrySearch);
-        if (this.opened && this.retryBrowse) {
-          const { folder, page, filters } = this.retryBrowse;
-          void this.browseArchive(folder, page, filters, this.retryBrowse);
+        if (this.opened) {
+          const search = this.onlineRequest.takeRetry();
+          if (search) void this.search(search.input, search);
+          const browse = this.archiveRequest.takeRetry();
+          if (browse) {
+            const { folder, page, filters } = browse.input;
+            void this.browseArchive(folder, page, filters, browse);
+          }
         }
         if (this.edits.length && isTemporaryStorageError(this.storageFailure)) void this.flushEdits(false);
         void this.retryStorageRead();
@@ -219,14 +229,9 @@ export class LibraryController {
 
   private didClose(): void {
     this.opened = false;
-    this.retrySearch = undefined;
-    this.retryBrowse = undefined;
-    this.onlineRequest?.abort();
-    if (this.archiveRequest) {
-      this.archiveRequest.abort();
-      this.archiveRequest = null;
-      this.archivePage = undefined;
-    }
+    this.onlineRequest.cancel();
+    if (this.archiveRequest.loading) this.archivePage = undefined;
+    this.archiveRequest.cancel();
     void this.preview.stop();
   }
 
@@ -418,7 +423,7 @@ export class LibraryController {
           return local ? { ...local, name: track.name, description: track.description } : this.withMeasured(track);
         }),
       },
-      archiveLoading: !!this.archiveRequest,
+      archiveLoading: this.archiveRequest.loading,
       archiveError: this.archiveError,
       favoriteIds: this.state.favorites.map(({ id }) => id),
       selectedIds: [...this.selection],
@@ -429,7 +434,7 @@ export class LibraryController {
       previewId: this.preview.id,
       previewLoading: this.preview.loading,
       onlineAvailable: this.online.available,
-      onlineLoading: !!this.onlineRequest,
+      onlineLoading: this.onlineRequest.loading,
       onlineTotal: this.onlineTotal,
       message: this.message,
       magicMix: this.magic.view(),
@@ -526,69 +531,57 @@ export class LibraryController {
   }
 
   private async search(query: string, retry?: { error: unknown }): Promise<void> {
-    this.retrySearch = undefined;
-    this.onlineRequest?.abort();
-    this.onlineRequest = null;
+    const request = this.onlineRequest;
     this.message = '';
     const term = query.trim();
     if (term.length < 2) {
+      request.cancel();
       this.results = [];
       this.onlineTotal = 0;
       this.render();
       return;
     }
-    const request = new AbortController();
-    this.onlineRequest = request;
+    const signal = request.begin();
     this.render();
     try {
-      const result = await this.online.search(term.slice(0, 100), request.signal);
-      if (this.onlineRequest !== request || request.signal.aborted) return;
+      const result = await this.online.search(term.slice(0, 100), signal);
+      if (!request.isCurrent(signal)) return;
       this.results = result.items;
       this.onlineTotal = result.total;
       if (retry) reportError(retry.error, 'library.search', { alternative: 'retry-on-reconnect' }, 'recovered');
     } catch (error) {
-      if (!request.signal.aborted) {
-        const deferred = !retry && networkErrorKind(error) !== undefined;
-        if (deferred) this.retrySearch = { query, error };
+      if (request.isCurrent(signal)) {
+        const deferred = request.defer(query, error, !!retry);
         this.showError(error, 'library.search', deferred ? 'deferred' : 'failed');
       }
     } finally {
-      if (this.onlineRequest === request) {
-        this.onlineRequest = null;
-        this.render();
-      }
+      if (request.finish(signal)) this.render();
     }
   }
 
   private async browseArchive(folder: number, page: number, filters?: ArchiveFilters, retry?: { error: unknown }): Promise<void> {
-    this.retryBrowse = undefined;
-    this.archiveRequest?.abort();
-    const request = new AbortController();
-    this.archiveRequest = request;
+    const request = this.archiveRequest;
+    const signal = request.begin();
     const searching = filters && (filters.query.trim() || filters.format);
     this.archiveError = undefined;
     this.render();
     try {
       const result = searching
-        ? await this.archive.search(filters, page, this.online.available, request.signal)
-        : await this.archive.browse(folder, page, this.online.available, request.signal);
-      if (!request.signal.aborted) {
+        ? await this.archive.search(filters, page, this.online.available, signal)
+        : await this.archive.browse(folder, page, this.online.available, signal);
+      if (request.isCurrent(signal)) {
         this.archivePage = result;
         if (retry) reportError(retry.error, 'library.browse', { folder, page, alternative: 'retry-on-reconnect' }, 'recovered');
       }
     } catch (error) {
-      if (!request.signal.aborted) {
-        const deferred = !retry && networkErrorKind(error) !== undefined;
-        if (deferred) this.retryBrowse = { folder, page, filters, error };
+      if (request.isCurrent(signal)) {
+        const deferred = request.defer({ folder, page, filters: filters && { ...filters } }, error, !!retry);
         this.archiveError = reportError(error instanceof AppError ? error : new AppError(
           'NETWORK_FAILED', 'The Chiptune.app catalog could not be loaded.', { cause: error },
         ), 'library.browse', { folder, page, alternative: deferred ? 'last-valid-page' : undefined }, deferred ? 'deferred' : 'failed').message;
       }
     } finally {
-      if (this.archiveRequest === request) {
-        this.archiveRequest = null;
-        this.render();
-      }
+      if (request.finish(signal)) this.render();
     }
   }
 
