@@ -43,12 +43,6 @@ export interface FormatSpec {
   readonly renderAhead?: boolean | ((bytes: Uint8Array) => boolean);
 }
 
-/** Mega Drive VGM: a YM2612 clock in the header (VGM 1.10 and later). */
-function megaDriveVgm(bytes: Uint8Array): boolean {
-  return bytes.length > 0x30 && ascii(bytes, 0, 'Vgm ') &&
-    (bytes[0x2c] | (bytes[0x2d] << 8) | (bytes[0x2e] << 16) | (bytes[0x2f] << 24)) !== 0;
-}
-
 /** Konami VRC7 expansion sound (YM2413-like FM) in an NSF (flag byte 0x7b) or NSFE (INFO chunk). */
 function vrc7Nsf(bytes: Uint8Array): boolean {
   if (ascii(bytes, 0, 'NESM\x1a')) return bytes.length > 0x7b && (bytes[0x7b] & 0x02) !== 0;
@@ -145,9 +139,9 @@ export const FORMATS: readonly FormatSpec[] = [
     signature: (b) => ascii(b, 0, 'SNES-SPC700 Sound File Data') },
   { id: 'GBS', family: 'console', engine: 'gme', extensions: ['GBS'], online: true,
     signature: (b) => b.length > 112 && ascii(b, 0, 'GBS\x01') },
-  { id: 'VGM', family: 'console', engine: 'gme', extensions: ['VGM'], online: true, renderAhead: megaDriveVgm, signature: (b) => ascii(b, 0, 'Vgm ') },
+  { id: 'VGM', family: 'console', engine: 'gme', extensions: ['VGM'], online: true, signature: (b) => ascii(b, 0, 'Vgm ') },
   // gzip-wrapped VGM; some packs keep the .vgm name.
-  { id: 'VGZ', family: 'console', engine: 'gme', extensions: ['VGZ', 'VGM'], online: true, check: gzip, renderAhead: megaDriveVgm },
+  { id: 'VGZ', family: 'console', engine: 'gme', extensions: ['VGZ', 'VGM'], online: true, check: gzip },
   { id: 'AY', family: 'console', engine: 'gme', extensions: ['AY'], online: true, signature: (b) => ascii(b, 0, 'ZXAYEMUL') },
   { id: 'HES', family: 'console', engine: 'gme', extensions: ['HES'], online: true, signature: (b) => ascii(b, 0, 'HESM') },
   { id: 'KSS', family: 'console', engine: 'gme', extensions: ['KSS'], online: true,

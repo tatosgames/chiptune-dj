@@ -17,7 +17,7 @@ skip = ('win32.c', 'mkstemp.c', 'tempfile.c', 'depackers')
 print(' '.join(f for f in out if not any(s in f for s in skip)))
 PY
 )
-"$WASI_SDK/bin/clang" --target=wasm32-wasip1 -O3 -flto -mexec-model=reactor \
+"$WASI_SDK/bin/clang" --target=wasm32-wasip1 -O2 -flto -mexec-model=reactor \
   -DLIBXMP_NO_DEPACKERS -D_REENTRANT -Iinclude -Isrc \
   $SRCS "$HERE/xmp_glue.c" -Wl,--strip-all -o "$HERE/../public/xmp.wasm"
 ls -la "$HERE/../public/xmp.wasm"

@@ -407,10 +407,10 @@ describe('which files render ahead', () => {
     if (spec?.id === 'VGZ') bytes = new Uint8Array(gunzipSync(bytes));
     return rendersAhead(spec, bytes);
   };
-  it('N64, GBA, Mega Drive VGM and VRC7 NSF do; lighter chips do not', () => {
+  it('N64, GBA and VRC7 NSF do; lighter chips, Mega Drive VGM included, do not', () => {
     expect(ahead('miniusf/N64 - Super Mario 64 - 02 Title Theme - BPM ND.miniusf')).toBe(true);
     expect(ahead('minigsf/GBA - MK Super Circuit - 02 Title - BPM ND.minigsf')).toBe(true);
-    expect(ahead('vgz/GEN - Sonic 1 - 02 Green Hill Zone - ~150 BPM.vgz')).toBe(true);
+    expect(ahead('vgz/GEN - Sonic 1 - 02 Green Hill Zone - ~150 BPM.vgz')).toBe(false);
     expect(ahead('nsfe/NES - The Coffee Zone - BPM ND.nsfe')).toBe(true);
     expect(ahead('nsf/NES - Castlevania III - BPM ND.nsf')).toBe(false);
     expect(ahead('nsf/NES - Super Mario Bros - BPM ND.nsf')).toBe(false);

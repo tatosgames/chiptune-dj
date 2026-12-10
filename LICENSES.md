@@ -5,7 +5,7 @@
 | [libxmp](https://github.com/libxmp/libxmp) 4.7.4 | Tracker engine, compiled into `public/xmp.wasm` | MIT |
 | [wasi-sdk](https://github.com/WebAssembly/wasi-sdk) 25 (wasi-libc) | Build toolchain; wasi-libc is linked into the WASM | Apache-2.0 WITH LLVM-exception / MIT / CC0 (wasi-libc parts) |
 | [spessasynth_core](https://github.com/spessasus/spessasynth_core) 4.4.15 | MIDI synthesizer and sequencer, bundled in the worklet | Apache-2.0 |
-| [Game Music Emu](https://github.com/libgme/game-music-emu) | Console decoder in `public/console/gme.wasm` | [Notices and corresponding source](public/console/gme.NOTICE.md) |
+| [Game Music Emu](https://github.com/libgme/game-music-emu) with the MAME YM2612 emulator | Console decoder in `public/console/gme.wasm` | GPL-2.0-or-later as built (LGPL-2.1 library, GPL-2.0+ YM2612 core): [notices and corresponding source](public/console/gme.NOTICE.md) |
 | [ymfm](https://github.com/aaronsgiles/ymfm) and MAME-derived PCM cores | YM2151, MultiPCM and OKIM6295 in the standalone arcade VGM decoder | [BSD-3-Clause notices](public/console/arcade.LICENSE.txt) |
 | LazyUSF2, PSFLib and zlib | USF/MiniUSF decoder in `public/console/usf.wasm` | [Licenses](public/console/usf.LICENSE.txt) · [Corresponding source](public/console/usf-source.tar.gz) |
 | ViOGSF, PSFLib and zlib | GSF/MiniGSF decoder in `public/console/gsf.wasm` | [Notices and rebuild instructions](native/gsf-NOTICES.md) |

@@ -10,14 +10,14 @@ BUILD="$GME/build-wasi"
 OBJ="$BUILD/obj"
 CC="$WASI_SDK/bin/clang"
 CXX="$WASI_SDK/bin/clang++"
-FLAGS=(--target=wasm32-wasip1 -O3 -flto -fwrapv -fno-exceptions -fno-rtti -DGEN_TYPES_H -DBLARGG_LITTLE_ENDIAN=1 -DVGM_YM2612_NUKED)
+FLAGS=(--target=wasm32-wasip1 -O2 -flto -fwrapv -fno-exceptions -fno-rtti -DGEN_TYPES_H -DBLARGG_LITTLE_ENDIAN=1 -DVGM_YM2612_MAME)
 
 mkdir -p "$OBJ/gme"
 cp "$GME/gme/gme_types.h" "$OBJ/gen_types.h"
-"$CC" --target=wasm32-wasip1 -O3 -flto -I"$GME/gme" -c "$GME/gme/ext/emu2413.c" -o "$OBJ/emu2413.o"
+"$CC" --target=wasm32-wasip1 -O2 -flto -I"$GME/gme" -c "$GME/gme/ext/emu2413.c" -o "$OBJ/emu2413.o"
 for source in "$GME"/gme/*.cpp; do
   case "$source" in
-    *Ym2612_MAME.cpp|*Ym2612_GENS.cpp) continue ;;
+    *Ym2612_Nuked.cpp|*Ym2612_GENS.cpp) continue ;;
   esac
   "$CXX" "${FLAGS[@]}" -I"$OBJ" -I"$GME/gme" -c "$source" -o "$OBJ/gme/$(basename "${source%.cpp}").o"
 done
