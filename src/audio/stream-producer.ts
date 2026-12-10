@@ -63,6 +63,8 @@ const KEEP_MS = 10_000;
  * these tracks keep less ahead than the ring holds. Others fill the ring.
  */
 const SHORT_LEAD_SECONDS = 0.15;
+/** GBA playback needs more headroom for scheduling stalls, at the cost of a slower audible mute response. */
+const GBA_LEAD_SECONDS = 0.5;
 /**
  * Decoders up to this size keep their epoch's starting point until it is heard (a deck waiting for a mix can wait
  * minutes). Larger ones (GBA, about 40 MB) do not: their mutes set before the start are heard after the lead.
@@ -216,7 +218,7 @@ export class StreamProducer {
     void this.pump();
   }
 
-  /** Mutes or tempo can change what is heard: those tracks keep a short lead and their epoch's starting point. */
+  /** Mutes or tempo can change what is heard: those tracks can retain their epoch's starting point. */
   private restartable(): boolean {
     const caps = this.engine?.capabilities;
     return !!caps && (caps.mute || caps.tempo);
@@ -227,8 +229,9 @@ export class StreamProducer {
     this.epoch = epoch;
     this.keepStart(startImage && startImage.memory.byteLength <= START_IMAGE_MAX_BYTES ? startImage : null);
     this.idle = false;
+    const seconds = this.decoder === 'gsf' ? GBA_LEAD_SECONDS : SHORT_LEAD_SECONDS;
     this.lead = this.restartable()
-      ? Math.max(BLOCK * 2, Math.min(this.ring.blocks * BLOCK, Math.round(this.sampleRate * SHORT_LEAD_SECONDS)))
+      ? Math.max(BLOCK * 2, Math.min(this.ring.blocks * BLOCK, Math.round(this.sampleRate * seconds)))
       : this.ring.blocks * BLOCK;
   }
 

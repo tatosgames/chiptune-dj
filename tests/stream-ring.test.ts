@@ -338,6 +338,21 @@ describe('decoders rendered ahead in a worker', () => {
     }, 120_000);
   }
 
+  it('keeps GBA audio playing through a 350 ms producer stall', async () => {
+    const deck = streamed(gsf);
+    try {
+      await deck.load();
+      const { control } = ringViews(deck.ring);
+      await vi.waitFor(() => expect(Atomics.load(control, C_WAITING)).toBeGreaterThan(0));
+      const blocks = Math.ceil(RATE * 0.35 / BLOCK);
+      // Consume a full stall's worth without yielding to the producer once.
+      for (let i = 0; i < blocks; i++) deck.engine.render(BLOCK);
+      expect(deck.engine.takeStarved()).toBe(0);
+    } finally {
+      deck.close();
+    }
+  });
+
   it('ends with the track, then starts over from the start', async () => {
     const start = await open(vgm);
     const deck = streamed(vgm);
