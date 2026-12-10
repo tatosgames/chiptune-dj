@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { crossfadeGains, exitOrder, matchTempo, perceivedBpm, rowsPerSecond, secondsForRows } from '../src/dj/tempo';
+import { crossfadeGains, distanceToTempoRange, exitOrder, matchTempo, perceivedBpm, rowsPerSecond, secondsForRows } from '../src/dj/tempo';
 
 describe('tempo math', () => {
   it('speed 6 at 125 BPM is 125 perceived BPM (4 rows per beat)', () => {
@@ -33,6 +33,22 @@ describe('tempo math', () => {
     const m = matchTempo(rowsPerSecond(125, 6), rowsPerSecond(150, 6), 0.12);
     expect(m).toEqual({ factor: 1, matched: false, ratio: 1 });
     expect(matchTempo(0, 5).matched).toBe(false);
+  });
+
+  it('keeps logarithmic proximity when selecting a playback ratio', () => {
+    expect(matchTempo(100, 138, 0.5)).toEqual({ factor: 1.38, matched: true, ratio: 1 });
+  });
+
+  it.each([{ min: 55, max: 60 }, { min: 115, max: 122 }, { min: 240, max: 248 }])(
+    'matches a target inside or at the boundary of $min–$max BPM', (range) => {
+      expect(distanceToTempoRange(120, range)).toBe(0);
+    },
+  );
+
+  it('keeps the scoring formula of each caller at fractional boundaries', () => {
+    const range = { min: 121, max: 121 };
+    expect(distanceToTempoRange(120, range)).toBe(Math.abs(121 / 120 - 1));
+    expect(distanceToTempoRange(120, range, (candidate, target) => Math.abs(candidate - target) / target)).toBe(1 / 120);
   });
 
   it('equal-power crossfade keeps constant power', () => {

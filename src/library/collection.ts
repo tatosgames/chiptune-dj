@@ -1,5 +1,6 @@
 import { AppError } from '../errors';
 import { keyCompatibility } from '../dj/key';
+import { distanceToTempoRange } from '../dj/tempo';
 import type { TempoRange } from './midi-tempo';
 
 export interface CollectionTrack {
@@ -59,15 +60,6 @@ function normalize(text: string): string {
   return text.normalize('NFD').replace(/\p{Diacritic}/gu, '').toLowerCase();
 }
 
-function tempoDistance(reference: number, range: TempoRange): number {
-  // Compare the nearest value in the known range at half, same and double time.
-  return Math.min(...[0.5, 1, 2].map((ratio) => {
-    const target = reference * ratio;
-    const candidate = Math.max(range.min, Math.min(range.max, target));
-    return Math.abs(candidate / target - 1);
-  }));
-}
-
 export function filterCollection(
   tracks: CollectionTrack[],
   options: { query: string; platforms: readonly string[]; formatsWithoutPlatform?: readonly string[]; bpm: number | null; key?: number | null },
@@ -83,7 +75,7 @@ export function filterCollection(
     const searchText = normalize([track.name, track.game, track.artist, track.description, track.platform, track.ext]
       .filter(Boolean).join(' '));
     if (!words.every((word) => searchText.includes(word))) return [];
-    const distance = reference === null ? 0 : track.bpm ? tempoDistance(reference, track.bpm) : Infinity;
+    const distance = reference === null ? 0 : track.bpm ? distanceToTempoRange(reference, track.bpm) : Infinity;
     if (distance > MATCHING_SONGS_MAX_DEVIATION + Number.EPSILON) return [];
     // Matching songs, like djay: a harmonic key move is worth as much as a 12% tempo difference.
     const score = reference === null ? 0 : distance + (1 - keyCompatibility(options.key ?? undefined, track.key)) * MATCHING_SONGS_MAX_DEVIATION;

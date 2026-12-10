@@ -1,4 +1,5 @@
 import { keyCompatibility } from '../dj/key';
+import { distanceToTempoRange } from '../dj/tempo';
 import { formatsForExtension } from '../formats/registry';
 import { archiveGameKey } from './archive-platforms';
 import type { CollectionTrack } from './collection';
@@ -22,16 +23,15 @@ function profile(track: CollectionTrack) {
   };
 }
 
+// Keep the existing rounding in scores used by the weighted draw.
+const tempoDistance = (candidate: number, target: number) => Math.abs(candidate - target) / target;
+
 function tempoCost(previous: CollectionTrack, next: CollectionTrack): number {
   const { bpm } = previous;
   const nextBpm = next.bpm;
   if (!bpm || !nextBpm || bpm.min <= 0 || nextBpm.min <= 0) return 3.5;
   const reference = (bpm.min + bpm.max) / 2;
-  const distance = Math.min(...[0.5, 1, 2].map((factor) => {
-    const target = reference * factor;
-    const candidate = Math.max(nextBpm.min, Math.min(nextBpm.max, target));
-    return Math.abs(candidate - target) / target;
-  }));
+  const distance = distanceToTempoRange(reference, nextBpm, tempoDistance);
   return Math.min(0.35, distance) * 45;
 }
 

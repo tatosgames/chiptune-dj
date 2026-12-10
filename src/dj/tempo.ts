@@ -9,6 +9,7 @@ export const BEATS_PER_BAR = 4;
 export const ROWS_PER_BAR = BEATS_PER_BAR * ROWS_PER_BEAT;
 /** Tracks without rows and without a measured outro start mixing out this long before their end. */
 export const TIME_EXIT_MS = 4000;
+const TEMPO_RATIOS = [0.5, 1, 2] as const;
 
 export function rowsPerSecond(bpm: number, speed: number): number {
   if (bpm <= 0 || speed <= 0) return 0;
@@ -37,7 +38,7 @@ export function matchTempo(outgoingRowRate: number, incomingRowRate: number, max
   if (outgoingRowRate <= 0 || incomingRowRate <= 0) return { factor: 1, matched: false, ratio: 1 };
   let best: TempoMatch = { factor: 1, matched: false, ratio: 1 };
   let bestDistance = Infinity;
-  for (const ratio of [0.5, 1, 2]) {
+  for (const ratio of TEMPO_RATIOS) {
     const target = outgoingRowRate * ratio;
     const factor = incomingRowRate / target;
     const distance = Math.abs(Math.log(factor));
@@ -48,6 +49,21 @@ export function matchTempo(outgoingRowRate: number, incomingRowRate: number, max
   }
   if (best.factor < 1 - maxDeviation || best.factor > 1 + maxDeviation) return { factor: 1, matched: false, ratio: 1 };
   return best;
+}
+
+const relativeTempoDistance = (candidate: number, target: number) => Math.abs(candidate / target - 1);
+
+/** Distance to the nearest BPM in the range at half, normal or double time. */
+export function distanceToTempoRange(reference: number, range: { min: number; max: number },
+  measure = relativeTempoDistance,
+): number {
+  let distance = Infinity;
+  for (const ratio of TEMPO_RATIOS) {
+    const target = reference * ratio;
+    const candidate = Math.max(range.min, Math.min(range.max, target));
+    distance = Math.min(distance, measure(candidate, target));
+  }
+  return distance;
 }
 
 /** Seconds needed to play `rows` rows at the given tempo and tick factor. */
