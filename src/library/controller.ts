@@ -14,7 +14,7 @@ import { Library, type LibraryTrack } from './library';
 import { LibraryRequest } from './library-request';
 import { OnlineLibrary } from './online';
 import { ONLINE_AUDIO_EXTENSIONS } from '../formats/registry';
-import { LibraryArchive, type ArchiveFilters, type ArchivePage } from './archive';
+import { LibraryArchive, type ArchiveFilters, type ArchiveFolderId, type ArchivePage } from './archive';
 import { MagicDownloads } from './magic-downloads';
 import { MAGIC_MIX_SIZE, MagicMix } from './magic-mix';
 import { hiddenArchiveCollections } from './archive-visibility';
@@ -26,7 +26,7 @@ export class LibraryController {
   /** Online tracks being saved and queued. */
   private readonly importing = new Set<string>();
   private readonly screen: LibraryView;
-  private readonly online = new OnlineLibrary();
+  private readonly online: OnlineLibrary;
   private readonly archive = new LibraryArchive();
   private readonly local = new Map<string, LibraryTrack>();
   private readonly sessionTracks = new Set<string>();
@@ -40,7 +40,7 @@ export class LibraryController {
   private results: CollectionTrack[] = [];
   private onlineTotal = 0;
   private readonly onlineRequest = new LibraryRequest<string>();
-  private readonly archiveRequest = new LibraryRequest<{ folder: number; page: number; filters?: ArchiveFilters }>();
+  private readonly archiveRequest = new LibraryRequest<{ folder: ArchiveFolderId; page: number; filters?: ArchiveFilters }>();
   private archivePage?: ArchivePage;
   private archiveError?: string;
   private readonly edits: CollectionEdit[] = [];
@@ -56,13 +56,17 @@ export class LibraryController {
   private bpms = loadNumericCache(BPM_CACHE, (bpm) => bpm >= 40 && bpm <= 300);
   private opened = false;
   private message = '';
+  private disposed = false;
+  private readonly disconnect: (() => void)[] = [];
+  private storageReadTimer?: ReturnType<typeof setTimeout>;
 
   constructor(
     private readonly library: Library, private readonly player: Player, private readonly mixer: Mixer,
   ) {
     const hiddenCollections = hiddenArchiveCollections();
+    this.online = new OnlineLibrary({ cacheBudget: library.audioCacheBudget });
     this.downloads = new MagicDownloads(library, this.online, (id) => this.local.get(id), () => this.render(),
-      () => player.playing);
+      () => player.playing, library.audioCacheBudget);
     this.magic = new MagicMix(this.archive, this.downloads, {
       changed: () => this.render(),
       save: (tracks) => {
@@ -114,18 +118,25 @@ export class LibraryController {
       onAddFiles: (files) => void this.addFiles(files),
       onExport: () => this.downloadFavorites(),
       onImport: (file) => void this.importFavorites(file),
+      manageDownloads: async (edit) => {
+        const list = await this.library.magicDownloads(edit);
+        if (edit && !('limit' in edit)) this.magic.clearMessage();
+        await this.downloads.refreshOffline(list.files.map(file => file.key));
+        return list;
+      },
       onMagicMix: (action) => {
         this.message = '';
         this.magic.action(action, this.magicSelection.size ? this.magicSelection : undefined);
       },
     }, hiddenCollections);
-    player.onChange(() => {
+    this.disconnect.push(player.onChange(() => {
       this.downloads.playbackChanged();
       if (!this.preview.busy && this.updateReference()) this.render();
-    });
+    }));
     if (typeof window !== 'undefined') {
-      window.addEventListener('offline', () => this.magic.connectionChanged());
-      window.addEventListener('online', () => {
+      const browser = window;
+      const offline = () => this.magic.connectionChanged();
+      const online = () => {
         this.magic.connectionChanged();
         if (this.opened) {
           const search = this.onlineRequest.takeRetry();
@@ -138,8 +149,28 @@ export class LibraryController {
         }
         if (this.edits.length && isTemporaryStorageError(this.storageFailure)) void this.flushEdits(false);
         void this.retryStorageRead();
+      };
+      browser.addEventListener('offline', offline);
+      browser.addEventListener('online', online);
+      this.disconnect.push(() => {
+        browser.removeEventListener('offline', offline);
+        browser.removeEventListener('online', online);
       });
     }
+  }
+
+  dispose(): void {
+    if (this.disposed) return;
+    this.disposed = true;
+    for (const disconnect of this.disconnect.splice(0)) disconnect();
+    clearTimeout(this.storageReadTimer);
+    clearTimeout(this.storageRetry);
+    this.storageRead = undefined;
+    this.onlineRequest.cancel();
+    this.archiveRequest.cancel();
+    this.magic.dispose();
+    this.screen.dispose();
+    void this.preview.dispose();
   }
 
   async init(): Promise<void> {
@@ -147,6 +178,7 @@ export class LibraryController {
       Promise.all([this.library.setTracks(), this.library.catalogTracks()]),
       Promise.allSettled([this.library.collectionState(), this.library.localTracks()]),
     ]);
+    if (this.disposed) return;
     this.catalog = [...collection, ...set];
     if (state.status === 'fulfilled') {
       this.state = state.value;
@@ -159,7 +191,7 @@ export class LibraryController {
       });
       if (isTemporaryStorageError(failed.reason)) {
         this.storageRead = { state: state.status === 'rejected', files: imported.status === 'rejected', failure: error, running: false };
-        setTimeout(() => void this.retryStorageRead(), 500);
+        this.storageReadTimer = setTimeout(() => void this.retryStorageRead(), 500);
       } else {
         this.showError(error, 'library.init', 'failed');
       }
@@ -188,6 +220,7 @@ export class LibraryController {
   }
 
   open(opener: HTMLElement): void {
+    if (this.disposed) return;
     this.opened = true;
     this.updateReference();
     this.render();
@@ -237,6 +270,7 @@ export class LibraryController {
   }
 
   private syncQueue(): void {
+    if (this.disposed) return;
     const queuedOnline = new Map(this.state.queuedOnline?.map((track) => [track.id, track]));
     const tracks = this.state.queue.flatMap((id) => {
       const entry = this.local.get(id);
@@ -426,6 +460,7 @@ export class LibraryController {
   }
 
   private render(): void {
+    if (this.disposed) return;
     if (!this.opened) return;
     this.screen.render({
       tracks: [...this.local.values()].filter((track) => track.playable && !track.unavailable && !this.isShort(track)),
@@ -566,7 +601,7 @@ export class LibraryController {
     }
   }
 
-  private async browseArchive(folder: number, page: number, filters?: ArchiveFilters, retry?: { error: unknown }): Promise<void> {
+  private async browseArchive(folder: ArchiveFolderId, page: number, filters?: ArchiveFilters, retry?: { error: unknown }): Promise<void> {
     const request = this.archiveRequest;
     const signal = request.begin();
     const searching = filters && (filters.query.trim() || filters.format);
@@ -644,6 +679,7 @@ export class LibraryController {
   }
 
   private editCollection(edit: CollectionEdit): void {
+    if (this.disposed) return;
     this.state = edit(this.state);
     this.edits.push(edit);
     if (this.storageRetry === undefined) void this.flushEdits(true);
@@ -658,6 +694,7 @@ export class LibraryController {
         retry.state && !this.stateLoaded ? this.library.collectionState() : undefined,
         retry.files ? this.library.localTracks() : undefined,
       ]);
+      if (this.disposed) return;
       if (state && !this.stateLoaded) {
         const starterQueue = this.edits.length ? [] : this.state.queue;
         this.state = this.edits.reduce((value, edit) => edit(value), state);
@@ -668,6 +705,7 @@ export class LibraryController {
         if (this.state.magicMix?.length) {
           this.selectMix(this.state.magicMix);
           await this.magic.restore(this.state.magicMix);
+          if (this.disposed) return;
         }
       }
       if (files) this.updateFiles(files);
@@ -679,6 +717,7 @@ export class LibraryController {
       reportError(retry.failure, 'library.init', { alternative: 'reopen-storage' }, 'recovered');
       if (this.edits.length && this.storageRetry === undefined) void this.flushEdits(false);
     } catch (error) {
+      if (this.disposed) return;
       this.storageRead = undefined;
       this.showError(new AppError('STORAGE_FAILED', 'The app storage could not be read', { cause: error }), 'library.init', 'failed');
     }
@@ -714,7 +753,7 @@ export class LibraryController {
       this.render();
     } catch (error) {
       this.storageFailure ??= error;
-      if (canRetry && isTemporaryStorageError(error)) {
+      if (!this.disposed && canRetry && isTemporaryStorageError(error)) {
         this.storageRetry = setTimeout(() => {
           this.storageRetry = undefined;
           void this.flushEdits(false);

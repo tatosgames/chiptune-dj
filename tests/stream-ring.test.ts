@@ -284,7 +284,8 @@ describe('decoders rendered ahead in a worker', () => {
         audio.fill(0.5, slot * BLOCK * 2, (slot + 1) * BLOCK * 2);
         Atomics.store(control, C_WRITE, epoch * BLOCK);
       };
-      send({ type: 'stream', deck: 0, ring, port: { postMessage() {} } as unknown as MessagePort });
+      const port = { postMessage: vi.fn(), close: vi.fn(), onmessage: null } as unknown as MessagePort;
+      send({ type: 'stream', deck: 0, ring, port });
       send({ type: 'load', deck: 0, id: 1, data: new ArrayBuffer(0), console: { module: vgm.module, format: vgm.format },
         stream: { meta: {
           title: 'Ring fixture', format: 'VGZ', channels: 1, length: 1, instruments: [], orderRows: [],
@@ -308,6 +309,16 @@ describe('decoders rendered ahead in a worker', () => {
       worklet.process([], output);
       expect(messages).toContainEqual({ type: 'started', deck: 0, contextTime: 0.1 });
       expect(output[0][0][0]).toBe(0.5);
+
+      send({ type: 'play', deck: 0 });
+      port.onmessage?.(new MessageEvent('message', { data: { type: 'error', epoch: 3, message: 'Decoder failed' } }));
+      worklet.process([], output);
+      expect(messages).toContainEqual(expect.objectContaining({ type: 'error', deck: 0,
+        error: expect.objectContaining({ details: expect.objectContaining({ loadId: 1 }) }) }));
+      expect(port.postMessage).toHaveBeenCalledWith({ type: 'release' }, expect.anything());
+      send({ type: 'releaseStream', deck: 0 });
+      expect(port.close).toHaveBeenCalledOnce();
+      expect(port.onmessage).toBeNull();
     } finally {
       vi.unstubAllGlobals();
     }

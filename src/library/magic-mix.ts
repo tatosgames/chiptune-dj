@@ -40,15 +40,19 @@ interface DownloadBatch {
   interruption?: unknown;
 }
 
-async function rankTracks(request: MagicSelectionRequest): Promise<CollectionTrack[]> {
+async function rankTracks(request: MagicSelectionRequest, signal: AbortSignal): Promise<CollectionTrack[]> {
+  signal.throwIfAborted();
   const { candidates, count, anchor, excluded } = request;
   if (typeof Worker === 'undefined') {
     return selectMagicTracks(candidates, count, anchor, excluded);
   }
   let worker: Worker | undefined;
+  let abort: (() => void) | undefined;
   try {
     const active = worker = new Worker(new URL('./magic-selection-worker.ts', import.meta.url), { type: 'module' });
     return await new Promise<CollectionTrack[]>((resolve, reject) => {
+      abort = () => reject(signal.reason);
+      signal.addEventListener('abort', abort, { once: true });
       active.onmessage = ({ data }: MessageEvent<CollectionTrack[]>) => resolve(data);
       active.onerror = (event) => {
         event.preventDefault();
@@ -61,11 +65,13 @@ async function rankTracks(request: MagicSelectionRequest): Promise<CollectionTra
       active.postMessage({ ...request, anchor: request.anchor && favoriteRecord(request.anchor) });
     });
   } catch (error) {
+    signal.throwIfAborted();
     const tracks = selectMagicTracks(candidates, count, anchor, excluded);
     if (tracks.length < count) throw error;
     reportError(error, 'library.magicMix.rank', { alternative: 'local-ranking' }, 'recovered');
     return tracks;
   } finally {
+    if (abort) signal.removeEventListener('abort', abort);
     worker?.terminate();
   }
 }
@@ -75,6 +81,8 @@ export class MagicMix {
   private busy = false;
   private batch?: DownloadBatch;
   private message = '';
+  private generation?: AbortController;
+  private disposed = false;
 
   constructor(
     private readonly archive: Pick<LibraryArchive, 'sampleMagicMix'>,
@@ -84,9 +92,20 @@ export class MagicMix {
   ) {}
 
   async restore(tracks: CollectionTrack[]): Promise<void> {
+    if (this.disposed) return;
     this.cancelBatch(false);
     this.tracks = tracks.slice(0, MAGIC_MIX_SIZE);
     await this.downloads.setTracks(this.tracks);
+  }
+
+  clearMessage(): void {
+    this.message = '';
+  }
+
+  dispose(): void {
+    this.disposed = true;
+    this.generation?.abort();
+    this.cancelBatch(false);
   }
 
   view(): MagicMixViewState {
@@ -115,6 +134,7 @@ export class MagicMix {
   }
 
   action(action: MagicMixAction, selected?: ReadonlySet<string>): void {
+    if (this.disposed) return;
     switch (action) {
       case 'generate': void this.generate(); break;
       case 'preload': void this.runBatch(false, selected); break;
@@ -141,17 +161,21 @@ export class MagicMix {
       return;
     }
     this.busy = true;
+    const generation = this.generation = new AbortController();
+    const { signal } = generation;
     this.message = '';
     this.host.changed();
     try {
-      const sampled = await this.archive.sampleMagicMix(new AbortController().signal, new Set(this.host.hiddenCollections?.()));
+      const sampled = await this.archive.sampleMagicMix(signal, new Set(this.host.hiddenCollections?.()));
+      signal.throwIfAborted();
       const candidates = sampled.map((track) => this.host.measured(track)).filter((track) => !isShortTrack(track.durationMs));
       const anchor = this.host.reference();
       const previous = this.tracks.map(({ id }) => id);
       let queued = new Set(this.host.queuedIds());
       let tracks: CollectionTrack[];
       do {
-        tracks = await rankTracks({ candidates, count: MAGIC_MIX_SIZE, anchor, excluded: new Set([...queued, ...previous]) });
+        tracks = await rankTracks({ candidates, count: MAGIC_MIX_SIZE, anchor, excluded: new Set([...queued, ...previous]) }, signal);
+        signal.throwIfAborted();
         queued = new Set(this.host.queuedIds());
         // Adding to the queue while the worker runs must not commit an already queued track.
       } while (tracks.some(({ id }) => queued.has(id)));
@@ -161,10 +185,11 @@ export class MagicMix {
       this.host.save(tracks);
       await this.downloads.setTracks(tracks);
     } catch (error) {
-      this.message = reportError(error, 'library.magicMix.generate').message;
+      if (!signal.aborted) this.message = reportError(error, 'library.magicMix.generate').message;
     } finally {
+      this.generation = undefined;
       this.busy = false;
-      this.host.changed();
+      if (!this.disposed) this.host.changed();
     }
   }
 

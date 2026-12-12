@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { AppError } from '../src/errors';
 import { errorHistory } from '../src/error-center';
+import { ByteLru, SharedByteBudget } from '../src/library/byte-lru';
 import type { CollectionTrack } from '../src/library/collection';
 import { MagicDownloads, type MagicAudio } from '../src/library/magic-downloads';
 import type { OnlineDownloadOptions } from '../src/library/online';
@@ -26,6 +27,47 @@ function deferred<T>() {
 }
 
 describe('Magic Mix audio downloads', () => {
+  it('shares read-only download buffers inside the budget and gives playback independent copies', async () => {
+    const budget = new SharedByteBudget(10);
+    const other = new ByteLru<string, ArrayBuffer>(1, 10, (buffer) => buffer.byteLength, budget);
+    const song = track('shared-audio');
+    const data = new Uint8Array([5, 6, 7]).buffer;
+    const bank = new Uint8Array([8, 9]).buffer;
+    const source = {
+      readAudio: vi.fn(async () => ({ data, companions: { 'bank.pdx': bank } })),
+      download: vi.fn(),
+      companions: vi.fn(),
+    };
+    const downloads = new MagicDownloads(storage(), source, () => undefined, () => {}, undefined, budget);
+    await downloads.setTracks([song]);
+    const playback = await downloads.prepare(song);
+    structuredClone(playback, { transfer: [playback.data, playback.companions!['bank.pdx']] });
+    const buffers = new Set<ArrayBuffer>();
+    downloads.cacheStats(buffers);
+    expect([...buffers]).toEqual([data, bank]);
+    expect(data.byteLength).toBe(3);
+    expect(bank.byteLength).toBe(2);
+    expect(source.download).not.toHaveBeenCalled();
+    expect(downloads.readyIds()).toEqual([song.id]);
+    other.set('other', new ArrayBuffer(6));
+    expect(downloads.readyIds()).toEqual([]);
+    await downloads.prepare(song);
+    expect(source.readAudio).toHaveBeenCalledTimes(2);
+  });
+
+  it('refreshes offline availability after removing downloads without removing local tracks', async () => {
+    const disk = storage();
+    const songs = [track('saved'), track('local')];
+    disk.saved.set(JSON.stringify([songs[0].id, 'XM']), { data: new ArrayBuffer(4) });
+    const downloads = new MagicDownloads(disk, { download: vi.fn(), companions: vi.fn() },
+      (id) => id === songs[1].id ? { ...songs[1], source: 'local', getData: vi.fn() } : undefined, vi.fn());
+    await downloads.setTracks(songs);
+    expect(downloads.offlineIds()).toEqual(songs.map(song => song.id));
+    disk.saved.clear();
+    await downloads.refreshOffline(await disk.magicAudioKeys());
+    expect(downloads.offlineIds()).toEqual([songs[1].id]);
+    expect(await downloads.availableOffline(songs[0])).toBe(false);
+  });
   it('fetches a verified online copy when a saved track cannot be read', async () => {
     const disk = storage();
     const song = track('song');

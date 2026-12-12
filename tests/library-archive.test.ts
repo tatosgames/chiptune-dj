@@ -213,6 +213,10 @@ describe('published library archive', () => {
     expect(game.tracks.at(-1)?.description).toBe('vgmusic.com MIDI/Nintendo NES/Game/Theme.mid');
     expect(game.tracks[0]).toMatchObject({ playable: true, description: 'VGM Rips/Nintendo NES/Game/Theme.vgz' });
     expect(game.aliases?.['chiptune:shared']).toMatchObject([{ description: 'Nintendo/Game/Theme.vgz' }]);
+    // Breadcrumbs carry enough data to revisit merged folders without registration in an archive instance.
+    const freshArchive = new LibraryArchive();
+    await expect(freshArchive.browse(platform.directories[0].id, 0, true, signal)).resolves.toEqual(game);
+    await expect(freshArchive.browse(nes.id, 0, true, signal)).resolves.toEqual(platform);
     await expect(archive.browse(10, 0, true, signal)).resolves.toMatchObject({
       tracks: [{ description: 'VGM Rips/Arcade/Stage.vgz' }],
     });

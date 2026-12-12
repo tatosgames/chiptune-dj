@@ -4,9 +4,10 @@ import { collectTrackAudioBuffers, trackAudioByteLength, type TrackAudio, type T
 import { detectFormat, isCompanionExtension, playableExtension } from '../formats/registry';
 import { readTags } from '../formats/tags';
 import { archiveAudioSizeAllowed } from './archive-index.mjs';
-import { ByteLru } from './byte-lru';
+import { audioCacheBudgetBytes, ByteLru, SharedByteBudget } from './byte-lru';
 import { chiptunePage, EMPTY_COLLECTION_STATE, type CollectionState, type CollectionTrack } from './collection';
 import { readMidiTempo } from './midi-tempo';
+import { MAGIC_AUDIO_STORE, downloadInfo, editDownloads, listDownloads, upgradeMagicStorage, type StorageEdit } from './magic-storage';
 import { companionReferences, resolveCompanions } from './psf-companions';
 
 interface StoredFile {
@@ -38,7 +39,6 @@ const STORE = 'files';
 const METADATA_STORE = 'file-metadata';
 const STATE_STORE = 'collection';
 const MAGIC_DB_NAME = 'chiptune-dj-magic-mix';
-const MAGIC_AUDIO_STORE = 'audio';
 const MAX_CACHED_FILES = 24;
 const MAX_CACHED_BYTES = 16 * 1024 * 1024;
 
@@ -157,9 +157,15 @@ function writeFile(db: IDBDatabase, file: StoredFile): Promise<void> {
 export class Library {
   private db: Promise<IDBDatabase> | null = null;
   private magicDb: Promise<IDBDatabase> | null = null;
-  private readonly cache = new ByteLru<string, MagicAudio>(MAX_CACHED_FILES, MAX_CACHED_BYTES, trackAudioByteLength);
+  private readonly cache: ByteLru<string, MagicAudio>;
   private readonly pending = new Map<string, Promise<MagicAudio>>();
   private readonly sessionFiles = new Map<string, StoredFile>();
+
+  constructor(readonly audioCacheBudget = new SharedByteBudget(
+    audioCacheBudgetBytes((globalThis.navigator as (Navigator & { deviceMemory?: number }) | undefined)?.deviceMemory),
+  )) {
+    this.cache = new ByteLru(MAX_CACHED_FILES, MAX_CACHED_BYTES, trackAudioByteLength, audioCacheBudget);
+  }
 
   private connect(
     slot: 'db' | 'magicDb', name: string, version: number, upgrade: (db: IDBDatabase, transaction: IDBTransaction) => void,
@@ -194,7 +200,7 @@ export class Library {
 
   private magicDatabase(): Promise<IDBDatabase> {
     // Keep older open clients on the existing collection schema.
-    return this.connect('magicDb', MAGIC_DB_NAME, 1, (db) => { db.createObjectStore(MAGIC_AUDIO_STORE); });
+    return this.connect('magicDb', MAGIC_DB_NAME, 2, upgradeMagicStorage);
   }
 
   async setTracks(): Promise<LibraryTrack[]> {
@@ -346,8 +352,10 @@ export class Library {
   }
 
   private storedAudio(id: string): Promise<MagicAudio> {
+    const temporary = this.sessionFiles.get(id);
+    if (temporary) return Promise.resolve({ data: temporary.data, companions: temporary.companions });
     return this.cached(`stored:${id}`, async () => {
-      const row = this.sessionFiles.get(id) ?? await tx<StoredFile | undefined>(await this.database(), 'readonly', (s) => s.get(id));
+      const row = await tx<StoredFile | undefined>(await this.database(), 'readonly', (s) => s.get(id));
       if (!row) throw new AppError('STORAGE_FAILED', 'This file is no longer in the app storage');
       return { data: row.data, companions: row.companions };
     });
@@ -404,9 +412,14 @@ export class Library {
     return await tx<MagicAudio | undefined>(db, 'readonly', (s) => s.get(key), MAGIC_AUDIO_STORE);
   }
 
-  async saveMagicAudio(key: string, audio: MagicAudio): Promise<void> {
+  async saveMagicAudio(key: string, audio: MagicAudio, name?: string): Promise<void> {
+    await editDownloads(await this.magicDatabase(), { save: downloadInfo(key, audio, name), audio });
+  }
+
+  async magicDownloads(edit?: StorageEdit) {
     const db = await this.magicDatabase();
-    await tx(db, 'readwrite', (s) => s.put(audio, key), MAGIC_AUDIO_STORE);
+    if (edit) await editDownloads(db, edit);
+    return listDownloads(db);
   }
 
   async addFiles(files: FileList | File[]): Promise<number> {

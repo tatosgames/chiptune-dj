@@ -8,11 +8,14 @@ import { ConsoleEngine } from './console-engine';
 import { KEEP_MAX_BYTES, type EngineImage } from './engine-image';
 import { XmpEngine, type ModuleMeta } from './xmp-engine';
 import { AppError, toErrorInfo, type ErrorInfo } from '../errors';
+import type { ConsoleEngineId } from '../formats/registry';
 
 export interface OpenRequest {
   engine: 'console' | 'tracker' | 'midi';
   /** The decoder (console and tracker). */
   module?: WebAssembly.Module;
+  /** One bundled module per decoder. This ID survives structured cloning. */
+  decoder?: ConsoleEngineId | 'xmp';
   /** Console format name (registry id). */
   format?: string;
   data: ArrayBuffer;
@@ -34,20 +37,21 @@ export interface Opened {
 const KEEP_MS = 30_000;
 
 /** The instance used last, kept for the next track of the same decoder. */
-let kept: { module: WebAssembly.Module; engine: ConsoleEngine | XmpEngine } | null = null;
+type DecoderKey = NonNullable<OpenRequest['decoder'] | OpenRequest['module']>;
+let kept: { key: DecoderKey; engine: ConsoleEngine | XmpEngine } | null = null;
 let release: ReturnType<typeof setTimeout> | undefined;
 
 /** Takes the kept instance out. It goes back with `keep` only when the request ends well: a failed decoder may be inconsistent. */
-function take(module: WebAssembly.Module): ConsoleEngine | XmpEngine | null {
-  const engine = kept?.module === module ? kept.engine : null;
+function take(key: DecoderKey): ConsoleEngine | XmpEngine | null {
+  const engine = kept?.key === key ? kept.engine : null;
   kept = null;
   clearTimeout(release);
   return engine;
 }
 
-function keep(module: WebAssembly.Module, engine: ConsoleEngine | XmpEngine, bytes: number): void {
+function keep(key: DecoderKey, engine: ConsoleEngine | XmpEngine, bytes: number): void {
   if (bytes > KEEP_MAX_BYTES) return;
-  kept = { module, engine };
+  kept = { key, engine };
   release = setTimeout(() => { kept = null; }, KEEP_MS);
   (release as { unref?: () => void }).unref?.();
 }
@@ -61,7 +65,9 @@ export async function openTrack(request: OpenRequest): Promise<Opened> {
   const module = request.module;
   if (!module) throw new Error('No decoder for this track');
   if (request.engine === 'tracker') {
-    const engine = take(module) as XmpEngine | null ?? await XmpEngine.create(module);
+    const key = request.decoder === 'xmp' ? request.decoder : module;
+    const previous = take(key);
+    const engine = previous instanceof XmpEngine ? previous : await XmpEngine.create(module);
     const meta = engine.load(new Uint8Array(request.data), request.rate);
     let diagnostic: ErrorInfo | undefined;
     try {
@@ -70,10 +76,12 @@ export async function openTrack(request: OpenRequest): Promise<Opened> {
       diagnostic = toErrorInfo(new AppError('UNEXPECTED', 'Track analysis failed', { cause }), 'open.analyze');
     }
     const image = engine.image();
-    keep(module, engine, image.memory.byteLength);
+    keep(key, engine, image.memory.byteLength);
     return { image, meta, diagnostic };
   }
-  let engine = take(module) as ConsoleEngine | null;
+  const key = request.decoder && request.decoder !== 'xmp' ? request.decoder : module;
+  const previous = take(key);
+  let engine = previous instanceof ConsoleEngine ? previous : null;
   if (engine) engine.retarget(request.format!, '', request.companions, request.subsong);
   else engine = new ConsoleEngine(module, request.format!, '', request.companions, request.subsong);
   const meta = engine.load(new Uint8Array(request.data), request.rate);
@@ -82,6 +90,6 @@ export async function openTrack(request: OpenRequest): Promise<Opened> {
     engine.setPosition(order, row);
   }
   const image = engine.image();
-  keep(module, engine, image.memory.byteLength);
+  keep(key, engine, image.memory.byteLength);
   return { image, meta };
 }

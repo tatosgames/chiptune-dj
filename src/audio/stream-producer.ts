@@ -50,6 +50,7 @@ export type StreamOpened = { id: number; meta?: ModuleMeta; error?: ErrorInfo };
 export interface PortLike {
   postMessage(message: StreamReport): void;
   onmessage: ((ev: { data: StreamCommand }) => void) | null;
+  close?(): void;
 }
 
 /** Blocks rendered between two looks at the message queue. */
@@ -71,15 +72,6 @@ const GBA_LEAD_SECONDS = 0.5;
  */
 const START_IMAGE_MAX_BYTES = 8 * 1024 * 1024;
 
-/** Lets queued messages run without a timer (timers can be throttled while the screen is off). */
-function yieldTurn(): Promise<void> {
-  return new Promise((resolve) => {
-    const channel = new MessageChannel();
-    channel.port1.onmessage = () => { channel.port1.close(); resolve(); };
-    channel.port2.postMessage(null);
-  });
-}
-
 export class StreamProducer {
   private readonly ring: RingViews;
   private engine: ConsoleEngine | null = null;
@@ -100,6 +92,8 @@ export class StreamProducer {
   private releaseTimer: ReturnType<typeof setTimeout> | undefined;
   private running = false;
   private stopped = false;
+  private turnChannel?: MessageChannel;
+  private endTurn?: () => void;
 
   constructor(ring: SharedArrayBuffer, private readonly port: PortLike, private readonly sampleRate: number) {
     this.ring = ringViews(ring);
@@ -107,9 +101,20 @@ export class StreamProducer {
     port.onmessage = (ev) => this.command(ev.data);
   }
 
-  /** Stops the loop (tests). */
+  /** Stops the producer and releases the resources it owns. */
   stop(): void {
     this.stopped = true;
+    this.idle = true;
+    clearTimeout(this.releaseTimer);
+    this.releaseTimer = undefined;
+    this.port.onmessage = null;
+    this.port.close?.();
+    this.turnChannel?.port1.close();
+    this.turnChannel?.port2.close();
+    this.turnChannel = undefined;
+    this.finishTurn();
+    this.keepStart(null);
+    this.forgetDecoder();
   }
 
   /**
@@ -294,7 +299,7 @@ export class StreamProducer {
         if (this.idle) break;
         if (this.restartTo) continue;
         if (rendered === 0) await this.waitForSpace();
-        else await yieldTurn();
+        else await this.yieldTurn();
       }
     } catch (err) {
       this.fail(err);
@@ -320,7 +325,7 @@ export class StreamProducer {
     meta[m + M_EPOCH] = this.epoch;
     meta[m + M_ENDED] = Number(engine.ended);
     meta.set(engine.head(), m + M_HEAD);
-    const channels = engine.info().channel;
+    const channels = engine.channelStates();
     for (let v = 0; v < RING_VOICES; v++) {
       meta[m + M_VOICES + v * 2] = channels[v]?.volume ?? 0;
       meta[m + M_VOICES + v * 2 + 1] = channels[v]?.note ?? -1;
@@ -328,6 +333,25 @@ export class StreamProducer {
     // Publishing the counter makes the block visible to the reader (Atomics orders the writes above before it).
     Atomics.store(control, C_WRITE, (write + BLOCK) | 0);
     if (engine.ended) this.idle = true;
+  }
+
+  /** Lets the message queue run without a timer, which can be throttled while the screen is off. */
+  private yieldTurn(): Promise<void> {
+    if (!this.turnChannel) {
+      this.turnChannel = new MessageChannel();
+      this.turnChannel.port1.onmessage = () => this.finishTurn();
+    }
+    const channel = this.turnChannel;
+    return new Promise((resolve) => {
+      this.endTurn = resolve;
+      channel.port2.postMessage(null);
+    });
+  }
+
+  private finishTurn(): void {
+    const resume = this.endTurn;
+    this.endTurn = undefined;
+    resume?.();
   }
 
   /** Sleeps until the reader has freed space (it wakes the writer) or WAIT_MS pass; messages are handled meanwhile. */
@@ -341,7 +365,7 @@ export class StreamProducer {
     if (waitAsync) {
       const result = waitAsync(control, C_READ, read, WAIT_MS);
       if (result.async) await result.value;
-      else await yieldTurn();
+      else await this.yieldTurn();
     } else {
       await new Promise((resolve) => setTimeout(resolve, 5));
     }

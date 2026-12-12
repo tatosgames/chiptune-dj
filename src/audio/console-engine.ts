@@ -314,6 +314,8 @@ export class ConsoleEngine implements DeckEngine {
     };
   }
 
+  channelStates(): readonly ChannelState[] { return this.channels; }
+
   rowNotes(): number[] { return []; }
 
   setMute(channel: number, muted: boolean): void {

@@ -15,6 +15,7 @@ vi.mock('../src/ui/library-view', () => ({
   LibraryView: class {
     render = view.render;
     open = view.open;
+    dispose = vi.fn();
     constructor(actions: ViewActions) { view.actions = actions; }
   },
 }));
@@ -57,7 +58,7 @@ function setup() {
   };
   const playlist = [current, next].map(({ id, name, ext, getData }): Track => ({ id, name, ext, getData, source: 'set' }));
   const player = {
-    active: 0, onChange: vi.fn(), onTrackChange: vi.fn(), setPlaylist: vi.fn<(tracks: Track[]) => void>(),
+    active: 0, onChange: vi.fn(() => vi.fn()), onTrackChange: vi.fn(), setPlaylist: vi.fn<(tracks: Track[]) => void>(),
     playIndex: vi.fn(), setAutoDj: vi.fn(),
     playlist, track: playlist[0], mix: null as { seek: boolean } | null, index: 0,
   };
@@ -71,6 +72,28 @@ function setup() {
 }
 
 describe('library controller', () => {
+  it('detaches network and player callbacks and cancels a storage read retry on disposal', async () => {
+    vi.useFakeTimers();
+    const network = new EventTarget();
+    vi.stubGlobal('window', network);
+    try {
+      const { controller, player, library } = setup();
+      library.collectionState.mockRejectedValueOnce(new DOMException('Connection closed', 'InvalidStateError'));
+      await controller.init();
+      const unsubscribe = player.onChange.mock.results[0].value;
+      const remove = vi.spyOn(network, 'removeEventListener');
+      controller.dispose();
+      controller.dispose();
+      network.dispatchEvent(new Event('online'));
+      await vi.advanceTimersByTimeAsync(500);
+      expect(unsubscribe).toHaveBeenCalledOnce();
+      expect(remove.mock.calls.map(([type]) => type).sort()).toEqual(['offline', 'online']);
+      expect(library.collectionState).toHaveBeenCalledOnce();
+    } finally {
+      vi.unstubAllGlobals();
+      vi.useRealTimers();
+    }
+  });
   it('finishes audio before fetching required companions and leaves failed imports out of the queue', async () => {
     const app = setup();
     const { controller, library, player, actions } = app;

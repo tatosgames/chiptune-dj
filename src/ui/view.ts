@@ -92,6 +92,8 @@ export class View {
   private visual = el('canvas', 'visual');
   readonly visualizer: Visualizer;
   private playBtn = iconButton('play', 'play', 'Play');
+  private prevBtn = iconButton('', 'prev', 'Previous track');
+  private nextBtn = iconButton('', 'next', 'Next track');
   private autoBtn = iconButton('autodj', 'autoDj', 'Auto DJ', true);
   private normalizeBtn = iconButton('normalize', 'volumeMatch', 'Volume matching');
   private loopBtn = iconButton('', 'loop', 'Loop pattern');
@@ -99,6 +101,7 @@ export class View {
   private forwardBtn = iconButton('', 'patternForward', 'Next pattern');
   private shownPlayIcon: 'play' | 'pause' = 'play';
   private channels = el('div', 'channels');
+  private unmuteBtn = iconButton('unmute-all', 'volumeMatch', 'Unmute all');
   private list = el('ul', 'list');
   private error = el('div', 'error');
   private lastError = '';
@@ -115,20 +118,32 @@ export class View {
     this.root = el('div', 'app');
     mount.append(this.root);
     this.build();
-    player.onChange(() => this.update());
-    onError((info) => {
+    this.disconnect.push(player.onChange(() => this.update()));
+    this.disconnect.push(onError((info) => {
       if (info.outcome === 'recovered' || info.outcome === 'deferred') return;
       if (info.where === 'player.preloadNext') return;
       if (!/^(?:player\.|mixer\.(?:processor|stream|seek)$|worklet\.render$)/.test(info.where)) return;
       const track = typeof info.details.track === 'string' ? `${info.details.track}: ` : '';
       this.lastError = `${track}${info.message}`;
       this.update();
-    });
-    player.onTrackChange(() => {
+    }));
+    this.disconnect.push(player.onTrackChange(() => {
       this.lastError = '';
       this.update();
-    });
+    }));
     this.visualizer = new Visualizer(this.visual, mixer, player);
+    this.update();
+  }
+
+  private readonly disconnect: (() => void)[] = [];
+  private clearBtn = this.clearButton();
+
+  dispose(): void {
+    for (const disconnect of this.disconnect.splice(0)) disconnect();
+    if (this.mixFrame) cancelAnimationFrame(this.mixFrame);
+    this.mixFrame = 0;
+    this.visualizer.dispose();
+    this.root.remove();
   }
 
   setTracks(tracks: Track[]): void {
@@ -214,9 +229,11 @@ export class View {
       }
       this.player.setAutoDj(!this.player.autoDj);
     };
-    document.addEventListener('pointerdown', (e) => {
+    const closeOnOutsidePress = (e: PointerEvent) => {
       if (!menu.hidden && !menu.contains(e.target as Node) && !this.autoBtn.contains(e.target as Node)) this.closeTransitionMenu(false);
-    });
+    };
+    document.addEventListener('pointerdown', closeOnOutsidePress);
+    this.disconnect.push(cancelHold, () => document.removeEventListener('pointerdown', closeOnOutsidePress));
   }
 
   /** Header toggle for volume matching between tracks; remembered on this device. */
@@ -281,19 +298,19 @@ export class View {
     now.append(this.title, meta, this.visual, this.mixBanner);
 
     const transport = el('div', 'row transport');
-    const prev = iconButton('', 'prev', 'Previous track');
-    const next = iconButton('', 'next', 'Next track');
-    prev.onclick = () => this.player.prev();
-    next.onclick = () => this.player.next();
+    this.prevBtn.onclick = () => this.player.prev();
+    this.nextBtn.onclick = () => this.player.next();
     this.playBtn.onclick = () => this.player.togglePlay();
-    transport.append(prev, this.playBtn, next);
+    transport.append(this.prevBtn, this.playBtn, this.nextBtn);
 
     const pattern = el('div', 'row');
     this.backBtn.onclick = () => this.player.jumpBy(-1);
     this.forwardBtn.onclick = () => this.player.jumpBy(1);
     this.loopBtn.onclick = () => this.player.toggleLoop();
     this.loopBtn.setAttribute('aria-pressed', 'false');
-    pattern.append(this.backBtn, this.loopBtn, this.forwardBtn);
+    this.unmuteBtn.title = 'Unmute all and clear solos';
+    this.unmuteBtn.onclick = () => this.player.unmuteAll();
+    pattern.append(this.backBtn, this.loopBtn, this.forwardBtn, this.unmuteBtn);
 
     const listCard = el('section', 'card');
     const add = iconButton('add', 'add', 'Add files');
@@ -310,12 +327,50 @@ export class View {
     };
     const library = iconButton('library-open', 'library', 'Library', true);
     library.onclick = () => this.handlers.onOpenLibrary(library);
-    const clear = this.clearButton();
     const tools = el('div', 'row queue-tools');
-    tools.append(add, library, clear);
+    tools.append(add, library, this.clearBtn);
     listCard.append(this.list, tools, input);
 
     this.root.append(top, now, transport, pattern, this.channels, this.error, listCard);
+  }
+
+  private bindChannelGesture(button: HTMLButtonElement, ch: number, mode: 'muted' | 'solo') {
+    let dragged = false;
+    button.onclick = (event) => {
+      // Captured drags can still produce a click. Keep keyboard activation available.
+      if (dragged && event.detail !== 0) return;
+      if (mode === 'solo') this.player.toggleSolo(ch);
+      else this.player.toggleMute(ch);
+    };
+    button.onpointerdown = (down) => {
+      if (!down.isPrimary || down.button !== 0) return;
+      dragged = false;
+      button.setPointerCapture(down.pointerId);
+      const state = this.player[mode];
+      const enabled = !state[ch];
+      const bounds = this.strips.map(strip => strip.root.getBoundingClientRect());
+      const origin = bounds[ch];
+      let last = ch;
+      const apply = (index: number) => {
+        if (mode === 'solo') this.player.setSolo(index, enabled);
+        else this.player.setMute(index, enabled);
+      };
+      // Wait for a horizontal crossing so scrolling vertically never toggles a channel.
+      button.onpointermove = button.onpointerup = (event) => {
+        if (event.pointerId !== down.pointerId || this.player[mode] !== state) return;
+        const step = event.clientX > bounds[last].right ? 1 : -1;
+        for (let i = last + step; bounds[i]?.top === origin.top; i += step) {
+          if (step > 0 ? event.clientX < bounds[i].left : event.clientX > bounds[i].right) break;
+          if (!dragged) apply(ch);
+          dragged = true;
+          apply(i);
+          last = i;
+        }
+      };
+      button.onlostpointercapture = () => {
+        button.onpointermove = button.onpointerup = null;
+      };
+    };
   }
 
   private buildStrips(count: number) {
@@ -330,9 +385,9 @@ export class View {
       const tags = el('span', 'tags');
       hit.append(num, note, tags);
       hit.setAttribute('aria-label', `Mute channel ${ch + 1}`);
-      hit.onclick = () => this.player.toggleMute(ch);
       const solo = iconButton('solo', 'solo', `Solo channel ${ch + 1}`);
-      solo.onclick = () => this.player.toggleSolo(ch);
+      this.bindChannelGesture(hit, ch, 'muted');
+      this.bindChannelGesture(solo, ch, 'solo');
       root.append(vu, hit, solo);
       this.channels.append(root);
       this.strips.push({ root, vu, level: 0, note, solo, tags, hit: hit as HTMLButtonElement, shown: '' });
@@ -355,9 +410,18 @@ export class View {
     const playLabel = v.needsResume ? 'Resume'
       : v.awaitingNext ? 'Cancel automatic playback' : v.playing ? 'Pause' : 'Play';
     this.playBtn.setAttribute('aria-label', playLabel);
+    const count = p.playlist.length;
+    this.prevBtn.disabled = v.index <= 0;
+    this.nextBtn.disabled = v.index < 0 || v.index + 1 >= count;
+    this.playBtn.disabled = !v.awaitingNext && (v.loading || count === 0);
+    this.clearBtn.disabled = count === 0 || (count === 1 && v.retainedTrackId !== undefined);
     this.loopBtn.setAttribute('aria-pressed', String(s.loopPattern));
     this.loopBtn.setAttribute('aria-label', !onGrid(meta) ? 'Loop two bars' : 'Loop pattern');
-    this.backBtn.disabled = this.forwardBtn.disabled = !capabilitiesOf(meta).seek;
+    const ready = v.index >= 0 && !v.loading && s.loaded;
+    const canJump = ready && capabilitiesOf(meta).seek;
+    this.backBtn.disabled = !canJump || !info || info.pos <= 0;
+    this.forwardBtn.disabled = !canJump || !info || info.pos >= info.length - 1;
+    this.loopBtn.disabled = !ready || (!onGrid(meta) && !!v.mix);
     this.backBtn.setAttribute('aria-label', !onGrid(meta) ? 'Previous time segment' : 'Previous pattern');
     this.forwardBtn.setAttribute('aria-label', !onGrid(meta) ? 'Next time segment' : 'Next pattern');
 
@@ -412,13 +476,16 @@ export class View {
     if (channels !== this.strips.length) this.buildStrips(channels);
     const roles = meta?.roles ?? meta?.analysis?.roles;
     const waves = meta?.waves;
+    const hasSolo = v.solo.some(Boolean);
+    this.unmuteBtn.disabled = !hasSolo && !v.muted.some(Boolean);
     for (let ch = 0; ch < this.strips.length; ch++) {
       const strip = this.strips[ch];
       const c = info?.channel[ch];
-      const effectiveMuted = v.solo >= 0 ? ch !== v.solo : !!v.muted[ch];
+      const effectiveMuted = hasSolo ? !v.solo[ch] : !!v.muted[ch];
       strip.root.classList.toggle('muted', effectiveMuted);
-      strip.root.classList.toggle('soloed', v.solo === ch);
-      strip.solo.setAttribute('aria-pressed', String(v.solo === ch));
+      strip.root.classList.toggle('soloed', v.solo[ch]);
+      strip.solo.setAttribute('aria-pressed', String(v.solo[ch]));
+      strip.hit.setAttribute('aria-pressed', String(v.muted[ch]));
       const level = c && v.playing ? Math.max(0, Math.min(1, c.volume / 64)) : 0;
       if (level !== strip.level) {
         strip.level = level;
@@ -429,7 +496,7 @@ export class View {
     }
 
     this.error.textContent = v.error ?? this.lastError;
-    this.renderList(v.index, v.nextReady);
+    this.renderList(v.index, v.nextReady, v.retainedTrackId);
   }
 
   /** Role icon and chip voice type of a channel, drawn over the top right corner; nothing when unknown. */
@@ -492,11 +559,12 @@ export class View {
       this.handlers.onClearQueue();
     };
     clear.addEventListener('blur', reset);
+    this.disconnect.push(reset);
     return clear;
   }
 
-  private renderList(index: number, nextReady: boolean) {
-    const key = `${this.tracks.map((t) => t.id).join('|')}#${index}#${nextReady}`;
+  private renderList(index: number, nextReady: boolean, retainedTrackId?: string) {
+    const key = `${this.tracks.map((t) => t.id).join('|')}#${index}#${nextReady}#${retainedTrackId}`;
     if (key === this.renderedListKey) return;
     this.renderedListKey = key;
     this.list.replaceChildren(
@@ -511,6 +579,7 @@ export class View {
         pick.onclick = () => void this.player.playIndex(i);
         li.append(pick);
         const rm = iconButton('remove', 'remove', `Remove ${t.name} from queue`);
+        rm.disabled = t.id === retainedTrackId;
         rm.onclick = () => this.handlers.onRemove(t);
         li.append(rm);
         return li;

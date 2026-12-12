@@ -4,7 +4,8 @@
  */
 import { readFileSync } from 'node:fs';
 import { gunzipSync } from 'node:zlib';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
+import { analyzeConsoleTrack } from '../src/audio/console-analysis';
 import { ConsoleEngine, SEGMENT_SECONDS } from '../src/audio/console-engine';
 import { consoleDecoder } from '../src/audio/console-format';
 import type { DeckEngine } from '../src/audio/deck-engine';
@@ -89,6 +90,49 @@ const open = (sample: Sample, seekMs?: number) => openTrack({
 
 describe('memory images', () => {
   const list = samples();
+
+  it('reuses instances across cloned module messages while preserving playback', async () => {
+    const tracker = list.find((sample) => sample.engine === 'tracker')!;
+    const consoleSample = list.find((sample) => sample.format === 'SPC')!;
+    const requests = [
+      { ...tracker, decoder: 'xmp' as const },
+      { ...consoleSample, decoder: 'gme' as const },
+    ] as const;
+    const create = vi.spyOn(XmpEngine, 'create');
+    const retarget = vi.spyOn(ConsoleEngine.prototype, 'retarget');
+    try {
+      for (const { module, bytes, ...sample } of requests) {
+        const request = { ...sample, data: bytes.slice().buffer, rate: 48000 };
+        const firstModule = structuredClone(module);
+        const secondModule = structuredClone(module);
+        expect(firstModule).not.toBe(secondModule);
+        const first = await openTrack({ ...request, module: firstModule });
+        const second = await openTrack({ ...request, module: secondModule });
+        if (sample.engine === 'tracker') expect(create).toHaveBeenCalledTimes(1);
+        else expect(retarget).toHaveBeenCalledTimes(1);
+        const direct = await fresh({ ...sample, module, bytes });
+        direct.load(bytes, 48000);
+        const expected = hash(direct, 100);
+        for (const { image } of [first, second]) {
+          const adopted = await fresh({ ...sample, module, bytes });
+          adopt(adopted, image);
+          expect(hash(adopted, 100)).toBe(expected);
+        }
+      }
+
+      const { decoder, format, bytes, module } = requests[1];
+      const analysis = { decoder, format, data: bytes.slice().buffer };
+      retarget.mockClear();
+      const first = analyzeConsoleTrack({ ...analysis, module: structuredClone(module) });
+      const second = analyzeConsoleTrack({ ...analysis, module: structuredClone(module) });
+      expect(second).toBeDefined();
+      expect(second).toEqual(first);
+      expect(retarget).toHaveBeenCalledTimes(1);
+    } finally {
+      create.mockRestore();
+      retarget.mockRestore();
+    }
+  });
 
   it('covers every decoder', () => {
     const decoders = new Set(list.map((s) => s.engine === 'tracker' ? 'xmp' : consoleDecoder(s.format, s.bytes)));

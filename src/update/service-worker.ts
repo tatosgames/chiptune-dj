@@ -7,12 +7,13 @@ export function registerOnReconnect(
   onRegistered: (registration: ServiceWorkerRegistration) => void,
   network: { events: EventTarget; isOnline(): boolean },
   onUnavailable?: (message: string) => void,
-): void {
+): () => void {
   let connection = 0;
   let wasOffline = !network.isOnline();
   let lastAttempt = -1;
   let pending = false;
   let firstError: unknown;
+  let disposed = false;
 
   function stop() {
     network.events.removeEventListener('offline', disconnected);
@@ -31,13 +32,14 @@ export function registerOnReconnect(
   }
 
   async function attempt() {
-    if (pending || lastAttempt === connection || !network.isOnline()) return;
+    if (disposed || pending || lastAttempt === connection || !network.isOnline()) return;
     lastAttempt = connection;
     pending = true;
     let registration: ServiceWorkerRegistration;
     try {
       registration = await register();
     } catch (error) {
+      if (disposed) return;
       const transient = networkErrorKind(error) === 'transient' ||
         (error instanceof DOMException ? error.name === 'AbortError' : !network.isOnline());
       if (!transient) stop();
@@ -52,6 +54,7 @@ export function registerOnReconnect(
       return;
     }
     stop();
+    if (disposed) return;
     if (firstError !== undefined || lastAttempt > 0) {
       reportError(new AppError('NETWORK_FAILED', 'Offline support restored', { cause: firstError }),
         'main.serviceWorker', { used: 'service-worker-registration' }, 'recovered');
@@ -62,25 +65,35 @@ export function registerOnReconnect(
   network.events.addEventListener('offline', disconnected);
   network.events.addEventListener('online', reconnected);
   void attempt();
+  return () => {
+    disposed = true;
+    stop();
+  };
 }
 
 /** A first install works silently. An installed update stays waiting for the update button. */
-export function watchWaitingWorker(registration: ServiceWorkerRegistration, onWaiting: () => void): void {
+export function watchWaitingWorker(registration: ServiceWorkerRegistration, onWaiting: () => void): () => void {
   let offered: ServiceWorker | null = null;
+  let installing: ServiceWorker | null = null;
+  const check = () => {
+    const waiting = registration.waiting;
+    if (waiting && waiting !== offered && registration.active) {
+      offered = waiting;
+      onWaiting();
+    }
+  };
   const watch = () => {
-    const installing = registration.installing;
-    const check = () => {
-      const waiting = registration.waiting;
-      if (waiting && waiting !== offered && registration.active) {
-        offered = waiting;
-        onWaiting();
-      }
-    };
+    installing?.removeEventListener('statechange', check);
+    installing = registration.installing;
     installing?.addEventListener('statechange', check);
     check();
   };
   registration.addEventListener('updatefound', watch);
   watch();
+  return () => {
+    registration.removeEventListener('updatefound', watch);
+    installing?.removeEventListener('statechange', check);
+  };
 }
 
 /** Activation includes precache cleanup. Wait for it before navigating, even from an uncontrolled tab. */

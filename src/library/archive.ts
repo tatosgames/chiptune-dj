@@ -21,9 +21,11 @@ interface Folder {
   count: number;
 }
 
+export type ArchiveFolderId = number | { name: string; sources: readonly number[] };
+
 export interface ArchiveDirectory {
   type: 'directory';
-  id: number;
+  id: ArchiveFolderId;
   name: string;
   count: number;
 }
@@ -59,7 +61,8 @@ export interface ArchiveFilters {
 
 const PAGE_SIZE = 48;
 const MAGIC_MIX_SAMPLE_CHUNKS = 16;
-type ArchiveEntry = ArchiveDirectory | ArchiveFile;
+type SourceDirectory = ArchiveDirectory & { id: number };
+type ArchiveEntry<Directory = SourceDirectory> = Directory | ArchiveFile;
 
 function archiveFileAllowed(file: ArchiveFile): boolean {
   return archiveAudioSizeAllowed(file.size) && !isShortTrack(file.duration_ms) &&
@@ -84,8 +87,6 @@ export class LibraryArchive {
   private titleRanks?: Uint32Array;
   private titlePrefixes?: string;
   private aliasGroups?: Map<number, number>;
-  private readonly mergedFolders = new Map<number, { name: string; sources: ArchiveDirectory[] }>();
-  private readonly mergedIds = new Map<string, number>();
 
   async sampleMagicMix(signal: AbortSignal, hiddenCollections: ReadonlySet<string> = new Set()): Promise<CollectionTrack[]> {
     const manifest = await this.loadManifest(signal);
@@ -168,9 +169,9 @@ export class LibraryArchive {
     return minimum;
   }
 
-  async browse(id: number, page: number, online: boolean, signal: AbortSignal): Promise<ArchivePage> {
+  async browse(id: ArchiveFolderId, page: number, online: boolean, signal: AbortSignal): Promise<ArchivePage> {
     const manifest = await this.loadManifest(signal);
-    if (id < 0) return this.browseMerged(id, page, online, manifest, signal);
+    if (typeof id !== 'number') return this.browseMerged(id, page, online, manifest, signal);
     const folder = await this.readFolder(id, manifest, signal);
     const pages = Math.max(1, Math.ceil(folder.count / PAGE_SIZE));
     const current = Math.max(0, Math.min(page, pages - 1));
@@ -209,7 +210,7 @@ export class LibraryArchive {
       ? { ...entry, numbered: true } : entry);
   }
 
-  private browsePage(path: string, entries: ArchiveEntry[], page: number, pages: number,
+  private browsePage(path: string, entries: ArchiveEntry<ArchiveDirectory>[], page: number, pages: number,
     online: boolean, manifest: ArchiveManifest): ArchivePage {
     const directories: ArchiveDirectory[] = [];
     const tracks: CollectionTrack[] = [];
@@ -225,12 +226,12 @@ export class LibraryArchive {
 
   private async browseRoot(folder: Folder, online: boolean, manifest: ArchiveManifest, signal: AbortSignal): Promise<ArchivePage> {
     const entries = await this.readFolderEntries(folder, manifest, signal);
-    const directories = entries.filter((entry): entry is ArchiveDirectory => entry.type === 'directory');
+    const directories = entries.filter((entry): entry is SourceDirectory => entry.type === 'directory');
     const sources = directories.filter(({ name }) => PLATFORM_SOURCES.has(name));
     const sourceEntries = (await Promise.all(sources.map(async ({ id }) =>
       this.readFolderEntries(await this.readFolder(id, manifest, signal), manifest, signal)))).flat();
-    const platforms = new Map<string, ArchiveDirectory[]>();
-    const addPlatform = (directory: ArchiveDirectory, nested: boolean) => {
+    const platforms = new Map<string, SourceDirectory[]>();
+    const addPlatform = (directory: SourceDirectory, nested: boolean) => {
       const name = archivePlatform(directory.name, nested);
       const sources = platforms.get(name) ?? [];
       sources.push(directory);
@@ -248,25 +249,17 @@ export class LibraryArchive {
     return this.browsePage('', [...merged, ...tracks], 0, 1, online, manifest);
   }
 
-  private mergeDirectory(name: string, sources: ArchiveDirectory[]): ArchiveDirectory {
+  private mergeDirectory(name: string, sources: SourceDirectory[]): ArchiveDirectory {
     if (sources.length === 1) return { ...sources[0], name };
-    const key = sources.map(({ id }) => id).join('/');
-    let id = this.mergedIds.get(key);
-    if (id === undefined) {
-      id = -this.mergedIds.size - 1;
-      this.mergedIds.set(key, id);
-      this.mergedFolders.set(id, { name, sources });
-    }
+    const id = { name, sources: sources.map((source) => source.id) };
     return { type: 'directory', id, name, count: sources.reduce((sum, source) => sum + source.count, 0) };
   }
 
-  private async browseMerged(id: number, page: number, online: boolean, manifest: ArchiveManifest,
+  private async browseMerged(merged: Exclude<ArchiveFolderId, number>, page: number, online: boolean, manifest: ArchiveManifest,
     signal: AbortSignal): Promise<ArchivePage> {
-    const merged = this.mergedFolders.get(id);
-    if (!merged) throw new AppError('CORRUPT_FILE', 'The catalog folder could not be found');
     const listings = await Promise.all(merged.sources.map(async (source) =>
-      this.readFolderEntries(await this.readFolder(source.id, manifest, signal), manifest, signal)));
-    const directories = new Map<string, ArchiveDirectory[]>();
+      this.readFolderEntries(await this.readFolder(source, manifest, signal), manifest, signal)));
+    const directories = new Map<string, SourceDirectory[]>();
     const tracks = new Map<string, { first: ArchiveFile; alternatives: ArchiveFile[] }>();
     for (const entry of listings.flat()) {
       if (entry.type === 'directory') {

@@ -1,9 +1,33 @@
 import { describe, expect, it } from 'vitest';
-import { ByteLru } from '../src/library/byte-lru';
+import { audioCacheBudgetBytes, ByteLru, SharedByteBudget } from '../src/library/byte-lru';
 
 const cacheOf = (entries = 2, bytes = 10) => new ByteLru<string, ArrayBuffer>(entries, bytes, (buffer) => buffer.byteLength);
 
 describe('audio cache limits', () => {
+  it('evicts the oldest entry across caches and accounts for local removals', () => {
+    const budget = new SharedByteBudget(10);
+    const makeCache = (maxEntries: number) => new ByteLru<string, ArrayBuffer>(
+      maxEntries, 10, (buffer) => buffer.byteLength, budget,
+    );
+    const first = makeCache(2);
+    const second = makeCache(1);
+    first.set('one', new ArrayBuffer(4));
+    second.set('two', new ArrayBuffer(4));
+    first.get('one');
+    first.set('three', new ArrayBuffer(4));
+    expect(second.stats()).toMatchObject({ entries: 0, bytes: 0, evictions: 1 });
+    expect(first.has('one')).toBe(true);
+    first.delete('one');
+    second.set('replacement', new ArrayBuffer(4));
+    second.set('newest', new ArrayBuffer(5));
+    expect(first.has('three')).toBe(true);
+    expect(second.has('newest')).toBe(true);
+  });
+
+  it('uses a smaller default budget on devices reporting at most 4 GiB', () => {
+    expect(audioCacheBudgetBytes(2)).toBeLessThan(audioCacheBudgetBytes(undefined));
+    expect(audioCacheBudgetBytes(4)).toBeLessThan(audioCacheBudgetBytes(8));
+  });
   it('promotes only reads and keeps probes and diagnostic visits from changing order', () => {
     const cache = cacheOf();
     const a = new ArrayBuffer(2);

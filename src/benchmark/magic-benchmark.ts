@@ -33,7 +33,7 @@ export async function runMagicBenchmark({ player, library, fixtures, start, sign
   let limitedAt: number | undefined;
   let resumedAt: number | undefined;
   let deckFetchedAt: number | undefined;
-  const online = new OnlineLibrary({ base: '/api', backgroundIntervalMs: 200, fetcher: async (input) => {
+  const online = new OnlineLibrary({ base: '/api', backgroundIntervalMs: 200, cacheBudget: library.audioCacheBudget, fetcher: async (input) => {
     signal.throwIfAborted();
     const url = new URL(String(input), location.origin);
     const route = url.pathname.split('/').at(-1);
@@ -65,7 +65,7 @@ export async function runMagicBenchmark({ player, library, fixtures, start, sign
   const downloads = new MagicDownloads({
     magicAudioKeys: async () => [], readMagicAudio: async (key) => saved.get(key),
     saveMagicAudio: async (key, audio) => { saved.set(key, audio); },
-  }, online, () => undefined, () => {}, () => player.playing);
+  }, online, () => undefined, () => {}, () => player.playing, library.audioCacheBudget);
   const snapshot = (phase: 'cold' | 'crossfade' | 'downloaded' | 'stopped' | 'replayed', cycle?: number) => {
     const buffers = new Set<ArrayBuffer>();
     const caches = {

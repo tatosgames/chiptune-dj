@@ -2,7 +2,7 @@ import { icon } from './icons';
 import type { Updater } from '../update/updater';
 
 /** Adds the update button to the header's button group, before its last button (Auto DJ). */
-export function mountUpdateUi(group: HTMLElement, updater: Updater): void {
+export function mountUpdateUi(group: HTMLElement, updater: Updater): () => void {
   const button = document.createElement('button');
   button.type = 'button';
   button.className = 'icon-btn update-btn';
@@ -30,6 +30,11 @@ export function mountUpdateUi(group: HTMLElement, updater: Updater): void {
     status.textContent = state.kind === 'ready' || state.kind === 'unavailable' ? state.message ?? '' : '';
     status.hidden = !status.textContent;
   };
-  updater.onChange(render);
+  const unsubscribe = updater.onChange(render);
   render(updater.state);
+  return () => {
+    unsubscribe();
+    button.remove();
+    status.remove();
+  };
 }

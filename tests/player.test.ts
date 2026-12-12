@@ -938,7 +938,7 @@ describe('Player with Auto DJ', () => {
     expect(m.fades).toHaveLength(0);
   });
 
-  it('solo mutes every other channel and toggling it back restores previous mutes', async () => {
+  it('plays all soloed channels together and restores previous mutes after the last solo', async () => {
     const m = new FakeMixer();
     const p = new Player(m);
     p.setPlaylist(tracks);
@@ -947,8 +947,41 @@ describe('Player with Auto DJ', () => {
     expect(m.last('muteMask')!.muted).toEqual([false, true, false, false]);
     p.toggleSolo(2);
     expect(m.last('muteMask')!.muted).toEqual([true, true, false, true]);
+    p.setSolo(1, true);
+    expect(m.last('muteMask')!.muted).toEqual([true, false, false, true]);
     p.toggleSolo(2);
+    expect(m.last('muteMask')!.muted).toEqual([true, false, true, true]);
+    p.setSolo(1, false);
     expect(m.last('muteMask')!.muted).toEqual([false, true, false, false]);
+  });
+
+  it('leaves solo when applying mute and changes only the requested saved mutes', async () => {
+    const m = new FakeMixer();
+    const p = new Player(m);
+    p.setPlaylist(tracks);
+    await p.playIndex(0);
+    p.toggleMute(1);
+    p.toggleSolo(0);
+    p.toggleSolo(3);
+    p.setMute(2, true);
+    p.setMute(3, true);
+    p.setMute(2, false);
+    expect(p.solo).toEqual([false, false, false, false]);
+    expect(m.last('muteMask')!.muted).toEqual([false, true, false, true]);
+  });
+
+  it('unmutes every channel and clears the active solos together', async () => {
+    const m = new FakeMixer();
+    const p = new Player(m);
+    p.setPlaylist(tracks);
+    await p.playIndex(0);
+    p.toggleMute(1);
+    p.toggleSolo(0);
+    p.toggleSolo(2);
+    p.unmuteAll();
+    expect(p.solo).toEqual([false, false, false, false]);
+    expect(p.muted).toEqual([false, false, false, false]);
+    expect(m.last('muteMask')!.muted).toEqual([false, false, false, false]);
   });
 
   it('tapping a track during a mix cancels it and plays the track on the live deck', async () => {

@@ -10,7 +10,7 @@ import { ConsoleEngine } from './console-engine';
 import { StreamEngine } from './stream-engine';
 import { BeatTracker, LOOP_MAX_SECONDS, TimeLoop, loopSeconds } from './time-loop';
 import type { DeckEngine } from './deck-engine';
-import { isMidi } from '../formats/registry';
+import { isMidi, type ConsoleEngineId } from '../formats/registry';
 import { AppError, describeBytes, toErrorInfo } from '../errors';
 import { rowsPerSecond } from '../dj/tempo';
 import { LoudnessMeter } from './loudness';
@@ -124,7 +124,7 @@ class Deck {
    * The console decoder this deck used last, kept for the next track of the same decoder: an instance holds tens of
    * megabytes for the console emulators, and a new one per track left the old ones waiting for garbage collection.
    */
-  private console: { module: WebAssembly.Module; engine: ConsoleEngine } | null = null;
+  private console: { key: ConsoleEngineId | WebAssembly.Module; engine: ConsoleEngine } | null = null;
   /** Plays heavy decoders from the ring its Web Worker renders ahead (set by the `stream` command). */
   stream: StreamEngine | null = null;
 
@@ -134,13 +134,26 @@ class Deck {
     if (previous !== this.xmp) previous?.dispose?.();
   }
 
-  consoleEngine(module: WebAssembly.Module, format: string, name?: string, companions?: Record<string, ArrayBuffer>, subsong?: number): ConsoleEngine {
-    if (this.console?.module === module) {
+  unload(): void {
+    this.playing = this.loaded = this.seeking = this.loopPattern = false;
+    this.pendingLoad = this.pendingStart = this.pendingJump = null;
+    this.aheadFrames = 0;
+    this.meter = null;
+    this.timeLoop = null;
+    this.beats = null;
+    this.resetEngine();
+    this.dropConsole();
+  }
+
+  consoleEngine({ module, format, decoder }: NonNullable<Extract<MixerCommand, { type: 'load' }>['console']>,
+    name?: string, companions?: Record<string, ArrayBuffer>, subsong?: number): ConsoleEngine {
+    const key = decoder ?? module;
+    if (this.console?.key === key) {
       this.console.engine.retarget(format, name, companions, subsong);
       return this.console.engine;
     }
     const engine = new ConsoleEngine(module, format, name, companions, subsong);
-    this.console = { module, engine };
+    this.console = { key, engine };
     return engine;
   }
 
@@ -210,10 +223,11 @@ class DjMixerProcessor extends AudioWorkletProcessor {
       this.perf = cmd.on ? new PerfMeter() : null;
       return;
     }
-    if (cmd.type === 'stream') {
-      // A new worker: the old engine, if it is playing, goes with it.
+    if (cmd.type === 'stream' || cmd.type === 'releaseStream') {
+      // The old ring belongs to a worker that was replaced or retired.
       if (d.engine === d.stream) d.resetEngine();
-      d.stream = new StreamEngine(cmd.ring, cmd.port, sampleRate);
+      d.stream?.close();
+      d.stream = cmd.type === 'stream' ? new StreamEngine(cmd.ring, cmd.port, sampleRate) : null;
       return;
     }
     // Any command for a deck that is still measuring ahead gets it back at the start first.
@@ -233,7 +247,7 @@ class DjMixerProcessor extends AudioWorkletProcessor {
             engine = d.stream;
             d.stream.prepare(cmd.stream.meta);
           } else if (cmd.console) {
-            engine = d.consoleEngine(cmd.console.module, cmd.console.format, cmd.name, cmd.companions, cmd.subsong);
+            engine = d.consoleEngine(cmd.console, cmd.name, cmd.companions, cmd.subsong);
           } else if (cmd.opened ? 'midi' in cmd.opened.image.state : isMidi(bytes)) {
             if (!soundBank) throw new AppError('SOUNDFONT_MISSING', 'MIDI needs a SoundFont, but none is loaded');
             const bank = soundBank;
@@ -350,17 +364,7 @@ class DjMixerProcessor extends AudioWorkletProcessor {
         if (d.loaded) engine.setTempoRelative(cmd.factor);
         break;
       case 'unload':
-        d.playing = false;
-        d.loaded = false;
-        d.pendingLoad = null;
-        d.pendingStart = null;
-        d.pendingJump = null;
-        d.seeking = false;
-        d.meter = null;
-        d.timeLoop = null;
-        d.loopPattern = false;
-        d.resetEngine();
-        d.dropConsole();
+        d.unload();
         break;
     }
     this.sendState(cmd.deck, true);
@@ -398,11 +402,7 @@ class DjMixerProcessor extends AudioWorkletProcessor {
   }
 
   private failLoad(id: DeckId, loadId: number, err: unknown, details: Record<string, unknown>) {
-    const d = this.decks[id];
-    d.loaded = false;
-    d.pendingLoad = null;
-    d.resetEngine();
-    d.dropConsole();
+    this.decks[id].unload();
     this.emit({ type: 'error', deck: id, id: loadId, error: toErrorInfo(err, 'worklet.load', { deck: id === 0 ? 'A' : 'B', ...details }) });
   }
 
@@ -449,15 +449,11 @@ class DjMixerProcessor extends AudioWorkletProcessor {
   private failPlayback(deck: DeckId, cause: unknown, where = 'worklet.process',
     message = 'Playback stopped because of an engine error'): void {
     const d = this.decks[deck];
-    d.playing = false;
-    d.loaded = false;
-    d.seeking = false;
-    d.aheadFrames = 0;
-    d.pendingStart = null;
-    d.dropConsole();
+    const engine = d.engine?.kind ?? 'none';
+    d.unload();
     const error = new AppError('AUDIO_PROCESSOR_CRASHED', message, { cause });
     this.emit({ type: 'error', deck, error: toErrorInfo(error, where, {
-      deck: deck === 0 ? 'A' : 'B', engine: d.engine?.kind ?? 'none', order: d.lastPos, row: d.lastRow,
+      deck: deck === 0 ? 'A' : 'B', loadId: d.loadId, engine, order: d.lastPos, row: d.lastRow,
     }) });
     this.sendState(deck, true);
   }

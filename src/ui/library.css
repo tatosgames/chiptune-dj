@@ -151,6 +151,30 @@ body:has(.library-dialog[open]) { overflow: hidden; }
 }
 .library-search-form:focus-within { border-color: var(--accent); }
 .library-magic-actions { gap: 6px; }
+.mix-downloads {
+  width: min(440px, 94vw);
+  max-height: 90dvh;
+  padding: 16px;
+  color: var(--text);
+  background: var(--panel);
+  border: 1px solid #46525b;
+  border-radius: 14px;
+}
+.mix-downloads::backdrop { background: #000a; }
+.mix-downloads nav { margin-bottom: 12px; }
+.mix-downloads header, .mix-downloads label, .mix-downloads li, .mix-downloads nav {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+.mix-downloads header button, .mix-downloads p { color: var(--accent); }
+.mix-downloads select { min-height: 44px; padding: 0 8px; border-radius: 8px; font: inherit; }
+.mix-downloads ul { max-height: 42dvh; overflow-y: auto; padding: 0; }
+.mix-downloads li { padding: 8px 0; border-top: 1px solid var(--line); font-size: 14px; overflow-wrap: anywhere; }
+.mix-downloads small { display: block; color: #b6bac6; margin-top: 4px; }
+.mix-downloads li button, .mix-downloads nav button { flex: none; display: grid; place-items: center; padding: 0; }
+.mix-downloads > button { width: 100%; color: #ff98a6; }
 .library-dialog .library-new-mix {
   display: flex;
   align-items: center;

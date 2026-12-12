@@ -1,4 +1,4 @@
-import type { ArchiveDirectory, ArchiveFilters, ArchivePage } from '../library/archive';
+import type { ArchiveDirectory, ArchiveFilters, ArchiveFolderId, ArchivePage } from '../library/archive';
 import { ARCHIVE_HIDDEN_KEY } from '../library/archive-visibility';
 import { icon, type IconName } from './icons';
 import { button, el } from './library-dom';
@@ -9,7 +9,7 @@ interface ArchivePosition {
 }
 
 interface ArchiveLocation extends ArchivePosition {
-  id: number;
+  id: ArchiveFolderId;
   name: string;
 }
 
@@ -42,7 +42,7 @@ const ARCHIVE_COLLECTION_GROUP = new Map(ARCHIVE_GROUPS.flatMap(([group, names])
   names.map((name): [string, string] => [name, group])));
 
 interface LibraryBrowseHandlers {
-  onBrowse(folder: number, page: number, filters?: ArchiveFilters): void;
+  onBrowse(folder: ArchiveFolderId, page: number, filters?: ArchiveFilters): void;
   onOnlineSearch(): void;
   onRootFocus(): void;
   onRefresh(): void;
@@ -219,7 +219,7 @@ export class LibraryBrowse {
     this.previous.hidden = this.next.hidden = this.page.hidden = !archive || archive.pages < 2;
     const pageLabel = archive ? `${archive.page + 1} / ${archive.pages}` : '';
     if (this.page.textContent !== pageLabel) this.page.textContent = pageLabel;
-    const pathKey = this.filtered ? 'results' : this.trail.map(({ id }) => id).join('/');
+    const pathKey = this.filtered ? 'results' : JSON.stringify(this.trail.map(({ id }) => id));
     if (this.pathKey !== pathKey) {
       this.pathKey = pathKey;
       this.path.replaceChildren(...(this.filtered ? [el('strong', '', 'Search results')]

@@ -168,6 +168,9 @@ button:disabled { opacity: 0.35; cursor: default; transform: none; }
 .row > button { flex: 1; font-size: 18px; }
 .transport button.play { flex: 1.6; font-size: 22px; }
 
+.unmute-all:not(:disabled) { color: var(--accent); border-color: var(--accent); }
+.strip button { touch-action: pan-y pinch-zoom; -webkit-touch-callout: none; }
+.strip .hit[aria-pressed='true'] { color: inherit; }
 .channels {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(72px, 1fr));

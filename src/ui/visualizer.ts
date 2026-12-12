@@ -78,6 +78,8 @@ export class Visualizer {
   private lastFrame = 0;
   private ctx2d: CanvasRenderingContext2D | null;
   private readonly timeline: VisualTimeline;
+  private readonly events = new AbortController();
+  private readonly disconnect: (() => void)[] = [];
   private sprites = new Map<string, Sprite>();
   private quality: VisualizerStats['quality'] = 'full';
   private lastDraw = -Infinity;
@@ -104,13 +106,15 @@ export class Visualizer {
   ) {
     this.ctx2d = canvas.getContext('2d');
     this.cssSize = { w: canvas.clientWidth, h: canvas.clientHeight };
-    new ResizeObserver((entries) => {
+    const resize = new ResizeObserver((entries) => {
       const box = entries[entries.length - 1].contentRect;
       this.cssSize = { w: box.width, h: box.height };
-    }).observe(canvas);
+    });
+    resize.observe(canvas);
     // A 2D context can be dropped by the GPU process; re-acquire it and keep drawing.
-    canvas.addEventListener('contextlost', (e) => e.preventDefault());
-    canvas.addEventListener('contextrestored', () => (this.ctx2d = canvas.getContext('2d')));
+    const { signal } = this.events;
+    canvas.addEventListener('contextlost', (e) => e.preventDefault(), { signal });
+    canvas.addEventListener('contextrestored', () => (this.ctx2d = canvas.getContext('2d')), { signal });
     this.timeline = new VisualTimeline(canvas, () => {
       const deck = this.player.active;
       const info = this.mixer.state[deck].info;
@@ -120,23 +124,35 @@ export class Visualizer {
         canSeek: capabilitiesOf(this.mixer.meta[deck]).seek,
       };
     }, (order, rowFraction) => void this.player.seek(order, rowFraction));
-    mixer.on((ev) => {
+    this.disconnect.push(mixer.on((ev) => {
       if (ev.type === 'row' && this.frameRequest !== null) this.queue.push(ev);
-    });
-    player.onTrackChange(() => {
+    }));
+    this.disconnect.push(player.onTrackChange(() => {
       this.timeline.cancelScrub();
       this.glyphs = this.glyphs.filter((g) => g.deck !== this.player.active);
-    });
-    player.onChange(() => this.timeline.update());
-    new IntersectionObserver(([entry]) => {
+    }));
+    this.disconnect.push(player.onChange(() => this.timeline.update()));
+    const intersection = new IntersectionObserver(([entry]) => {
       this.inViewport = entry.isIntersecting;
       this.updateRendering();
-    }).observe(canvas);
-    document.addEventListener('visibilitychange', () => this.updateRendering());
+    });
+    intersection.observe(canvas);
+    this.disconnect.push(() => resize.disconnect(), () => intersection.disconnect());
+    document.addEventListener('visibilitychange', () => this.updateRendering(), { signal });
+  }
+
+  dispose(): void {
+    this.events.abort();
+    for (const disconnect of this.disconnect.splice(0)) disconnect();
+    this.inViewport = false;
+    this.updateRendering();
+    this.timeline.dispose();
+    this.sprites.clear();
+    this.ctx2d = null;
   }
 
   private updateRendering() {
-    if (this.inViewport && document.visibilityState === 'visible') {
+    if (!this.events.signal.aborted && this.inViewport && document.visibilityState === 'visible') {
       if (this.frameRequest === null) {
         this.lastFrame = performance.now();
         this.lastDraw = -Infinity;
@@ -303,7 +319,8 @@ export class Visualizer {
     const stripH = STRIP_H * dpr;
     const rainH = h - stripH - 4 * dpr;
     const laneW = w / lanes;
-    const muted = (ch: number) => (view.solo >= 0 ? ch !== view.solo : !!view.muted[ch]);
+    const hasSolo = view.solo.some(Boolean);
+    const muted = (ch: number) => (hasSolo ? !view.solo[ch] : !!view.muted[ch]);
 
     const decay = Math.exp(-dt * 5);
     this.pulse[0] *= decay;

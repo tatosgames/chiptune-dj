@@ -17,7 +17,7 @@ import type { Visualizer } from './visualizer';
 
 type Perf = Extract<MixerEvent, { type: 'perf' }>;
 
-export function mountDebugOverlay(mixer: Mixer, visualizer: Visualizer): void {
+export function mountDebugOverlay(mixer: Mixer, visualizer: Visualizer): () => void {
   const box = document.createElement('pre');
   box.className = 'debug-overlay';
   // Updated every second: not announced to screen readers.
@@ -29,13 +29,15 @@ export function mountDebugOverlay(mixer: Mixer, visualizer: Visualizer): void {
 
   let perf: Perf | null = null;
   let perfOn = false;
-  mixer.on((ev) => { if (ev.type === 'perf') perf = ev; });
+  const unsubscribe = mixer.on((ev) => { if (ev.type === 'perf') perf = ev; });
 
   let longTasks = 0, longMs = 0;
+  let observer: PerformanceObserver | undefined;
   try {
-    new PerformanceObserver((list) => {
+    observer = new PerformanceObserver((list) => {
       for (const e of list.getEntries()) { longTasks++; longMs += e.duration; }
-    }).observe({ type: 'longtask' });
+    });
+    observer.observe({ type: 'longtask' });
   } catch { /* not supported */ }
 
   let frames = 0, worstFrame = 0, lastFrame = performance.now();
@@ -43,9 +45,9 @@ export function mountDebugOverlay(mixer: Mixer, visualizer: Visualizer): void {
     frames++;
     worstFrame = Math.max(worstFrame, t - lastFrame);
     lastFrame = t;
-    requestAnimationFrame(tick);
+    frame = requestAnimationFrame(tick);
   };
-  requestAnimationFrame(tick);
+  let frame = requestAnimationFrame(tick);
 
   /**
    * Audio and wall time read together. getOutputTimestamp pairs the audio position with the moment it was heard,
@@ -120,5 +122,13 @@ export function mountDebugOverlay(mixer: Mixer, visualizer: Visualizer): void {
   };
 
   render();
-  setInterval(sample, 1000);
+  const timer = setInterval(sample, 1000);
+  return () => {
+    clearInterval(timer);
+    cancelAnimationFrame(frame);
+    observer?.disconnect();
+    unsubscribe();
+    if (perfOn && mixer.ctx.state !== 'closed') mixer.send({ type: 'perf', deck: 0, on: false });
+    box.remove();
+  };
 }

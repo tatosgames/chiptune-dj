@@ -18,6 +18,7 @@ let producer: StreamProducer | null = null;
 scope.onmessage = (ev) => {
   const message = ev.data;
   if (!('type' in message)) {
+    producer?.stop();
     producer = new StreamProducer(message.ring, message.port as unknown as PortLike, message.sampleRate);
     return;
   }

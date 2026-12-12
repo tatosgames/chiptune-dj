@@ -16,7 +16,7 @@ export class VisualTimeline {
   private scrub: Scrub | null = null;
 
   constructor(
-    canvas: HTMLCanvasElement,
+    private readonly canvas: HTMLCanvasElement,
     private readonly state: () => TimelineState,
     seek: (order: number, rowFraction: number) => void,
   ) {
@@ -75,6 +75,16 @@ export class VisualTimeline {
 
   get scrubPosition(): number | undefined {
     return this.scrub?.position;
+  }
+
+  dispose(): void {
+    this.cancelScrub();
+    const { element } = this;
+    element.onpointerdown = element.onpointermove = element.onpointerup = null;
+    element.onpointercancel = element.onlostpointercapture = element.onkeydown = null;
+    const wrapper = element.parentElement;
+    element.remove();
+    if (wrapper?.parentNode) wrapper.replaceWith(this.canvas);
   }
 
   private positionAt(clientX: number, length: number): number {

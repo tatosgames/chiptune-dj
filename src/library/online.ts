@@ -1,9 +1,10 @@
 import { AppError } from '../errors';
 import { hiddenOnline, namesCompanions } from '../formats/registry';
-import { ByteLru } from './byte-lru';
+import { ByteLru, type SharedByteBudget } from './byte-lru';
+import type { TrackAudio } from '../audio/track-audio';
 import { chiptunePage, type CollectionTrack } from './collection';
 import { titleFromFile } from './library';
-import { companionReferences, resolveCompanions } from './psf-companions';
+import { resolveCompanions } from './psf-companions';
 
 interface SearchItem {
   id: string;
@@ -31,6 +32,7 @@ interface OnlineOptions {
   base?: string;
   fetcher?: typeof fetch;
   backgroundIntervalMs?: number;
+  cacheBudget?: SharedByteBudget;
 }
 
 type Consumers = Map<object, OnlineDownloadOptions | undefined>;
@@ -63,16 +65,18 @@ export class OnlineLibrary {
     lookup: { backgroundAt: 0, retryAt: 0 },
     audio: { backgroundAt: 0, retryAt: 0 },
   };
-  private readonly recentAudio = new ByteLru<string, ArrayBuffer>(RECENT_AUDIO_LIMIT, RECENT_AUDIO_BYTES, (data) => data.byteLength);
+  private readonly recentAudio: ByteLru<string, ArrayBuffer>;
   private readonly pendingAudio = new Map<string, SharedJob<ArrayBuffer>>();
-  private readonly tickets = new Map<string, Ticket>();
-  private readonly companionCache = new ByteLru<string, ArrayBuffer>(COMPANION_LIMIT, COMPANION_BYTES, (data) => data.byteLength);
+  private readonly tickets = new ByteLru<string, Ticket>(COMPANION_LIMIT + RECENT_AUDIO_LIMIT, 0, () => 0);
+  private readonly companionCache: ByteLru<string, ArrayBuffer>;
   private readonly pendingCompanions = new Map<string, SharedJob<ArrayBuffer | undefined>>();
 
   constructor(options: OnlineOptions = {}) {
     this.base = (options.base ?? import.meta.env.VITE_LIBRARY_WORKER_URL)?.trim().replace(/\/+$/, '');
     this.fetcher = options.fetcher ?? ((...args) => fetch(...args));
     this.backgroundIntervalMs = options.backgroundIntervalMs ?? DEFAULT_BACKGROUND_INTERVAL_MS;
+    this.recentAudio = new ByteLru(RECENT_AUDIO_LIMIT, RECENT_AUDIO_BYTES, (data) => data.byteLength, options.cacheBudget);
+    this.companionCache = new ByteLru(COMPANION_LIMIT, COMPANION_BYTES, (data) => data.byteLength, options.cacheBudget);
   }
 
   get available(): boolean { return !!this.base; }
@@ -109,17 +113,27 @@ export class OnlineLibrary {
   }
 
   async download(track: CollectionTrack, options?: OnlineDownloadOptions): Promise<ArrayBuffer> {
+    // Public download buffers can be transferred by callers.
+    return (await this.downloadShared(track, options)).slice(0);
+  }
+
+  /** Shared read-only buffers for Magic Mix, which clones them when handing them to a player. */
+  async readAudio(track: CollectionTrack, options: OnlineDownloadOptions): Promise<TrackAudio> {
+    const data = await this.downloadShared(track, options);
+    const companions = this.hasCompanions(track) ? await this.resolveCompanions(track, data, options) : {};
+    return { data, companions };
+  }
+
+  private async downloadShared(track: CollectionTrack, options?: OnlineDownloadOptions): Promise<ArrayBuffer> {
     const key = audioKey(track);
     const cached = this.recentAudio.get(key);
-    if (cached) return cached.slice(0);
+    if (cached) return cached;
 
-    const data = await this.share(this.pendingAudio, key, options, async (consumers) => {
+    return this.share(this.pendingAudio, key, options, async (consumers) => {
       const data = await this.fetchAudio(track, key, consumers);
       this.recentAudio.set(key, data);
       return data;
     });
-    // The preview mixer transfers ownership of its buffer to the AudioWorklet.
-    return data.slice(0);
   }
 
   private async share<T>(pending: Map<string, SharedJob<T>>, key: string, options: OnlineDownloadOptions | undefined,
@@ -191,12 +205,15 @@ export class OnlineLibrary {
   /** Companion files of an online track, fetched from the track's folder through the Worker. */
   async companions(track: CollectionTrack, options?: OnlineDownloadOptions): Promise<Record<string, ArrayBuffer>> {
     if (!this.hasCompanions(track)) return {};
-    const data = await this.download(track, options);
-    if (!companionReferences(data).names.length) return {};
-    const key = audioKey(track);
-    const loaded = await resolveCompanions(data, (path) => this.companion(track, key, path, options));
+    const data = await this.downloadShared(track, options);
+    const loaded = await this.resolveCompanions(track, data, options);
     // Buffers move to the AudioWorklet on load, so every caller gets copies.
     return Object.fromEntries(Object.entries(loaded).map(([path, bytes]) => [path, bytes.slice(0)]));
+  }
+
+  private resolveCompanions(track: CollectionTrack, data: ArrayBuffer, options?: OnlineDownloadOptions) {
+    const key = audioKey(track);
+    return resolveCompanions(data, (path) => this.companion(track, key, path, options));
   }
 
   private async companion(track: CollectionTrack, audio: string, path: string, options?: OnlineDownloadOptions): Promise<ArrayBuffer | undefined> {

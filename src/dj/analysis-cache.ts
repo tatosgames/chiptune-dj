@@ -11,6 +11,7 @@ const OLD_KEYS = ['chiptune-dj.audio-analysis'];
 const MAX = 150;
 
 let analyses: Map<string, TrackAnalysis> | null = null;
+let pending: ReturnType<typeof setTimeout> | undefined;
 
 function load(): Map<string, TrackAnalysis> {
   try {
@@ -18,7 +19,7 @@ function load(): Map<string, TrackAnalysis> {
     const raw = JSON.parse(globalThis.localStorage?.getItem(KEY) ?? '[]') as unknown;
     if (!Array.isArray(raw)) return new Map();
     return new Map(raw.filter((entry): entry is [string, TrackAnalysis] =>
-      Array.isArray(entry) && typeof entry[0] === 'string' && !!entry[1] && Array.isArray(entry[1].steps) && !!entry[1].intro && !!entry[1].outro));
+      Array.isArray(entry) && typeof entry[0] === 'string' && !!entry[1] && Array.isArray(entry[1].steps) && !!entry[1].intro && !!entry[1].outro).slice(-MAX));
   } catch {
     return new Map();
   }
@@ -35,6 +36,22 @@ export function rememberAudioAnalysis(key: string, analysis: TrackAnalysis): voi
   analyses.delete(key);
   analyses.set(key, analysis);
   while (analyses.size > MAX) analyses.delete(analyses.keys().next().value!);
+  if (pending !== undefined) return;
+  pending = setTimeout(flush, 1000);
+  globalThis.window?.addEventListener('pagehide', flush);
+  globalThis.document?.addEventListener('visibilitychange', flushIfHidden);
+}
+
+function flushIfHidden(): void {
+  if (document.hidden) flush();
+}
+
+function flush(): void {
+  if (pending === undefined || !analyses) return;
+  clearTimeout(pending);
+  pending = undefined;
+  globalThis.window?.removeEventListener('pagehide', flush);
+  globalThis.document?.removeEventListener('visibilitychange', flushIfHidden);
   try {
     globalThis.localStorage?.setItem(KEY, JSON.stringify([...analyses]));
   } catch {

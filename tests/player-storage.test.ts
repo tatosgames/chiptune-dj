@@ -1,7 +1,25 @@
 import { afterEach, expect, it, vi } from 'vitest';
-import { loadLoudness, loadSubsongs, saveLoudness, saveSubsongs, trackKey } from '../src/dj/player-storage';
+import { loadLoudness, loadSubsongs, rememberMeasurement, saveLoudness, saveSubsongs, trackKey } from '../src/dj/player-storage';
 
 afterEach(() => vi.unstubAllGlobals());
+
+it('bounds memory on restore and refreshes the most recently changed measurement without storage', () => {
+  const entries = Array.from({ length: 2010 }, (_, i) => ['song-' + i, 1]);
+  vi.stubGlobal('localStorage', { getItem: () => JSON.stringify(Object.fromEntries(entries)) });
+  const subsongs = loadSubsongs();
+  const loudness = new Map(Object.entries(loadLoudness()));
+  expect(subsongs.size).toBe(500);
+  expect(loudness.size).toBe(2000);
+  for (const [cache, kind] of [[subsongs, 'subsongs'], [loudness, 'loudness']] as const) {
+    const [oldest, second] = cache.keys();
+    const size = cache.size;
+    rememberMeasurement(cache, kind, oldest, 2);
+    rememberMeasurement(cache, kind, 'new', 3);
+    expect(cache.size).toBe(size);
+    expect(cache.get(oldest)).toBe(2);
+    expect(cache.has(second)).toBe(false);
+  }
+});
 
 it('loads the numeric values accepted by existing player caches', () => {
   const saved = new Map([

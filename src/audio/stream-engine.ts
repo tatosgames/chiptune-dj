@@ -193,6 +193,12 @@ export class StreamEngine implements DeckEngine {
     this.send({ type: 'release' });
   }
 
+  /** The worker has ended. Unlike dispose(), this ring cannot be reused. */
+  close(): void {
+    this.port.onmessage = null;
+    this.port.close();
+  }
+
   /** Starts an epoch on this side; the worker tags its blocks with it once it gets the command. */
   private next(): number {
     this.epoch++;

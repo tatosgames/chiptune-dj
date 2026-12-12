@@ -1,7 +1,7 @@
 import { AppError, networkErrorKind, retryOnce, type RetryResult } from '../errors';
 import { reportError } from '../error-center';
 import { collectTrackAudioBuffers, readTrackAudio, trackAudioAvailableOffline, trackAudioByteLength } from '../audio/track-audio';
-import { ByteLru } from './byte-lru';
+import { ByteLru, type SharedByteBudget } from './byte-lru';
 import type { CollectionTrack } from './collection';
 import type { Library, LibraryTrack, MagicAudio } from './library';
 import type { OnlineDownloadOptions, OnlineLibrary } from './online';
@@ -10,7 +10,7 @@ export type { MagicAudio } from './library';
 
 type Priority = 'high' | 'normal';
 type Storage = Pick<Library, 'magicAudioKeys' | 'readMagicAudio' | 'saveMagicAudio'>;
-type Source = Pick<OnlineLibrary, 'download' | 'companions'>;
+type Source = Pick<OnlineLibrary, 'download' | 'companions'> & Partial<Pick<OnlineLibrary, 'readAudio'>>;
 
 interface Waiter {
   priority: Priority;
@@ -50,7 +50,7 @@ function urgent(job: Preparation): boolean {
 /** Shared audio preparation for Magic Mix previews, offline saves and queued remote tracks. */
 export class MagicDownloads {
   private readonly pending = new Map<string, Preparation>();
-  private readonly ready = new ByteLru<string, MagicAudio>(MAX_READY, MAX_READY_BYTES, trackAudioByteLength);
+  private readonly ready: ByteLru<string, MagicAudio>;
   private readonly offline = new Set<string>();
   private tracks = new Map<string, CollectionTrack>();
   private offlineHydration?: Promise<void>;
@@ -62,7 +62,10 @@ export class MagicDownloads {
     private readonly local: (id: string) => LibraryTrack | undefined,
     private readonly changed: () => void,
     private readonly isPlaying: () => boolean = () => false,
-  ) {}
+    cacheBudget?: SharedByteBudget,
+  ) {
+    this.ready = new ByteLru(MAX_READY, MAX_READY_BYTES, trackAudioByteLength, cacheBudget);
+  }
 
   playbackChanged(): void {
     const playing = this.isPlaying();
@@ -98,6 +101,13 @@ export class MagicDownloads {
     return [...this.tracks].flatMap(([key, track]) => this.stored(track, key) ? [track.id] : []);
   }
 
+  async refreshOffline(keys: string[]): Promise<void> {
+    await this.offlineHydration;
+    this.offline.clear();
+    for (const key of keys) this.offline.add(key);
+    this.changed();
+  }
+
   async availableOffline(track: CollectionTrack): Promise<boolean> {
     const key = keyOf(track);
     if (this.ready.has(key)) return true;
@@ -131,8 +141,9 @@ export class MagicDownloads {
     signal?.throwIfAborted();
     if (this.stored(track, key)) return;
     try {
-      await this.storage.saveMagicAudio(key, audio);
+      await this.storage.saveMagicAudio(key, audio, track.name);
     } catch (error) {
+      if (error instanceof AppError) throw error;
       if (error instanceof DOMException && error.name === 'QuotaExceededError' && !this.ready.has(key)) {
         this.remember(key, audio);
       }
@@ -265,7 +276,7 @@ export class MagicDownloads {
     };
     if (!job.waiters.size) throw new AppError('NETWORK_FAILED', 'Magic Mix download cancelled');
     return retryOnce(
-      () => readTrackAudio({
+      () => this.online.readAudio?.(track, options) ?? readTrackAudio({
         getData: () => this.online.download(track, options),
         getCompanions: () => this.online.companions(track, options),
       }, priority),

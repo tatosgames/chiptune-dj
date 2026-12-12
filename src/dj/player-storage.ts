@@ -1,5 +1,12 @@
 const SUBSONG_KEY = 'chiptune-dj.subsongs';
 const LOUDNESS_KEY = 'chiptune-dj.loudness';
+const limits = { subsongs: 500, loudness: 2000 };
+
+export function rememberMeasurement(cache: Map<string, number>, kind: keyof typeof limits, key: string, value: number): void {
+  cache.delete(key);
+  cache.set(key, value);
+  while (cache.size > limits[kind]) cache.delete(cache.keys().next().value!);
+}
 
 /** Cache key of a track, including its selected subsong when there is one. */
 export function trackKey(id: string, subsong?: number): string {
@@ -7,19 +14,19 @@ export function trackKey(id: string, subsong?: number): string {
 }
 
 export function loadSubsongs(): Map<string, number> {
-  return new Map(loadEntries(SUBSONG_KEY, (value) => Number.isInteger(value) && value >= 0 && value < 256));
+  return new Map(loadEntries(SUBSONG_KEY, (value) => Number.isInteger(value) && value >= 0 && value < 256).slice(-limits.subsongs));
 }
 
 export function saveSubsongs(values: Map<string, number>): void {
-  saveEntries(SUBSONG_KEY, values, 500);
+  saveEntries(SUBSONG_KEY, values, limits.subsongs);
 }
 
 export function loadLoudness(): Record<string, number> {
-  return Object.fromEntries(loadEntries(LOUDNESS_KEY, (value) => value > -80 && value < 10));
+  return Object.fromEntries(loadEntries(LOUDNESS_KEY, (value) => value > -80 && value < 10).slice(-limits.loudness));
 }
 
-export function saveLoudness(values: Record<string, number>): void {
-  saveEntries(LOUDNESS_KEY, values, 2000);
+export function saveLoudness(values: Map<string, number> | Record<string, number>): void {
+  saveEntries(LOUDNESS_KEY, values, limits.loudness);
 }
 
 function loadEntries(key: string, isValid: (value: number) => boolean): [string, number][] {

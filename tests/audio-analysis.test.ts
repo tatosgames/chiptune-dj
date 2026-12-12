@@ -103,14 +103,18 @@ describe('audio analysis', () => {
     try {
       vi.resetModules();
       await import('../src/audio/dj-worklet');
+      const { ConsoleEngine } = await import('../src/audio/console-engine');
+      const retarget = vi.spyOn(ConsoleEngine.prototype, 'retarget');
       const xmp = new WebAssembly.Module(readFileSync(new URL('../public/xmp.wasm', import.meta.url)));
       const gme = new WebAssembly.Module(readFileSync(new URL('../public/console/gme.wasm', import.meta.url)));
       const worklet = make!({ processorOptions: { module: xmp } });
       await workletReady;
       const spc = readFileSync(new URL(`../public/song/spc/${encodeURIComponent('SNS - Super Mario Kart - 07 Mario Circuit - ~132 BPM.spc')}`, import.meta.url));
-      for (const deck of [0, 1] as const) {
-        send({ type: 'load', deck, id: deck + 1, data: Uint8Array.from(spc).buffer, console: { module: gme, format: 'SPC' } });
+      for (const [deck, id] of [[0, 1], [0, 2], [1, 3]] as const) {
+        send({ type: 'load', deck, id, data: Uint8Array.from(spc).buffer,
+          console: { module: structuredClone(gme), format: 'SPC', decoder: 'gme' } });
       }
+      expect(retarget).toHaveBeenCalledTimes(1);
       send({ type: 'play', deck: 0 });
       send({ type: 'play', deck: 1, syncTo: 0, quantize: 'beat', grid: { periodMs: 700, phaseMs: 100 } });
       const outputs = Array.from({ length: 2 }, () => [new Float32Array(128), new Float32Array(128)]);
@@ -125,6 +129,7 @@ describe('audio analysis', () => {
       expect(startedAt).toBeGreaterThan(0.095);
       expect(startedAt).toBeLessThan(0.106);
     } finally {
+      vi.restoreAllMocks();
       vi.unstubAllGlobals();
     }
   });

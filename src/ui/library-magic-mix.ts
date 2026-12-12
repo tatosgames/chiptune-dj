@@ -1,6 +1,7 @@
 import type { MagicMixAction, MagicMixViewState } from '../library/magic-mix';
 import type { IconName } from './icons';
 import { button, el } from './library-dom';
+import { showDownloads, type ManageDownloads } from './library-downloads';
 
 export class LibraryMagicMixControls {
   readonly element = el('div', 'library-actions library-magic-actions');
@@ -11,7 +12,9 @@ export class LibraryMagicMixControls {
   private readonly download = this.actionButton('download', 'Download for offline', 'download');
   private readonly cancel = this.actionButton('cancel', 'Cancel download', 'remove');
 
-  constructor(private readonly onAction: (action: MagicMixAction) => void) {
+  private readonly manage = button('Manage downloads', 'library-text-action', 'library');
+
+  constructor(private readonly onAction: (action: MagicMixAction) => void, manageDownloads?: ManageDownloads) {
     this.element.setAttribute('role', 'group');
     this.element.setAttribute('aria-label', 'Magic Mix controls');
     this.generate.append(el('span', '', 'New Mix'));
@@ -23,6 +26,14 @@ export class LibraryMagicMixControls {
     this.menu.setAttribute('role', 'group');
     this.menu.setAttribute('aria-label', 'Magic Mix downloads');
     this.menu.append(this.preload, this.download, this.cancel);
+    if (manageDownloads) {
+      this.manage.append(el('span', '', 'Manage downloads'));
+      this.manage.onclick = () => {
+        this.closeMenu(true);
+        showDownloads(this.element, manageDownloads);
+      };
+      this.menu.append(this.manage);
+    }
     this.options.title = 'Magic Mix options';
     this.options.setAttribute('aria-controls', this.menu.id);
     this.options.setAttribute('aria-expanded', 'false');
@@ -51,7 +62,8 @@ export class LibraryMagicMixControls {
     const offline = new Set(mix?.offline);
 
     this.generate.disabled = busy || !onlineAvailable;
-    this.options.hidden = tracks.length === 0;
+    this.options.hidden = tracks.length === 0 && !this.manage.parentNode;
+    this.manage.disabled = busy || downloading;
     if (this.options.hidden) this.closeMenu();
     this.preload.disabled = busy || downloading || !onlineAvailable || scope.length === 0;
     this.download.disabled = this.preload.disabled || scope.every(({ id }) => offline.has(id));

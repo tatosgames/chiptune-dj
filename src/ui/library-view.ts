@@ -1,5 +1,5 @@
 import { filterCollection, type CollectionTrack } from '../library/collection';
-import type { ArchiveFilters, ArchivePage } from '../library/archive';
+import type { ArchiveFilters, ArchiveFolderId, ArchivePage } from '../library/archive';
 import type { MagicMixAction, MagicMixViewState } from '../library/magic-mix';
 import { camelotLabel, keyColor } from '../dj/key';
 import { bpmNumber, button, el, setPressed } from './library-dom';
@@ -7,6 +7,7 @@ import { renderLibraryTrackRow, type LibraryTrackRow } from './library-track-row
 import { icon } from './icons';
 import { LibraryBrowse } from './library-browse';
 import { LibraryMagicMixControls, magicMixSummary } from './library-magic-mix';
+import type { ManageDownloads } from './library-downloads';
 import './library.css';
 
 type Mode = 'tracks' | 'favorites' | 'online' | 'archive' | 'magic';
@@ -19,12 +20,13 @@ export interface LibraryViewHandlers {
   onQueue(mode: 'append' | 'replace', scope?: 'magic'): void;
   onRemoteQueryChanged(): void;
   onOnlineSearch(query: string): void;
-  onArchiveBrowse(folder: number, page: number, filters?: ArchiveFilters): void;
+  onArchiveBrowse(folder: ArchiveFolderId, page: number, filters?: ArchiveFilters): void;
   onOnlineImport(track: CollectionTrack): void;
   onAddFiles(files: File[]): void;
   onExport(): void;
   onImport(file: File): void;
   onMagicMix?(action: MagicMixAction): void;
+  manageDownloads?: ManageDownloads;
 }
 
 export interface LibraryViewState {
@@ -116,7 +118,7 @@ export class LibraryView {
         this.setMode('magic');
       }
       this.handlers.onMagicMix?.(action);
-    });
+    }, handlers.manageDownloads);
     this.dialog.setAttribute('aria-labelledby', 'library-title');
     this.dialog.addEventListener('cancel', (event) => {
       event.preventDefault();
@@ -267,6 +269,13 @@ export class LibraryView {
     this.opener?.focus();
     this.opener = undefined;
     this.handlers.onClose();
+  }
+
+  dispose(): void {
+    this.browse.cancelSearch();
+    if (this.dialog.open) this.dialog.close();
+    this.opener = undefined;
+    this.dialog.remove();
   }
 
   showFavorites(): void {

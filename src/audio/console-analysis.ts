@@ -5,11 +5,14 @@
 import { ConsoleEngine } from './console-engine';
 import { KEEP_MAX_BYTES } from './engine-image';
 import { AudioAnalyzer } from '../dj/audio-analysis';
+import type { ConsoleEngineId } from '../formats/registry';
 import type { TrackAnalysis } from '../dj/analysis';
 
 export interface AnalysisRequest {
   id: number;
   module: WebAssembly.Module;
+  /** Stable ID of the bundled module after structured cloning. */
+  decoder?: ConsoleEngineId;
   format: string;
   data: ArrayBuffer;
   companions?: Record<string, ArrayBuffer>;
@@ -24,11 +27,13 @@ const MAX_ANALYSIS_MS = 8 * 60 * 1000;
 const SEGMENT_SECONDS = 10;
 
 /** The decoder used last, kept for the next track of the same decoder (its memory is tens of megabytes). */
-let last: { module: WebAssembly.Module; engine: ConsoleEngine } | null = null;
+type DecoderKey = ConsoleEngineId | WebAssembly.Module;
+let last: { key: DecoderKey; engine: ConsoleEngine } | null = null;
 
 export function analyzeConsoleTrack(request: Omit<AnalysisRequest, 'id'>): TrackAnalysis | undefined {
   let engine: ConsoleEngine;
-  if (last?.module === request.module) {
+  const key = request.decoder ?? request.module;
+  if (last?.key === key) {
     engine = last.engine;
     engine.retarget(request.format, '', request.companions, request.subsong);
   } else {
@@ -40,7 +45,7 @@ export function analyzeConsoleTrack(request: Omit<AnalysisRequest, 'id'>): Track
     const meta = engine.load(new Uint8Array(request.data), RATE);
     if (meta.durationMs > MAX_ANALYSIS_MS) {
       engine.dispose();
-      keep(request.module, engine);
+      keep(key, engine);
       return undefined;
     }
     const analyzer = new AudioAnalyzer(RATE);
@@ -48,11 +53,11 @@ export function analyzeConsoleTrack(request: Omit<AnalysisRequest, 'id'>): Track
     for (let done = 0; done < frames && !engine.ended; done += FRAMES) {
       const { left, right } = engine.render(FRAMES);
       analyzer.addAudio(left, right, FRAMES);
-      if (meta.capabilities.meters) analyzer.addMeters(engine.info().channel, FRAMES);
+      if (meta.capabilities.meters) analyzer.addMeters(engine.channelStates(), FRAMES);
     }
     const analysis = analyzer.finish(meta.durationMs, SEGMENT_SECONDS);
     engine.dispose();
-    keep(request.module, engine);
+    keep(key, engine);
     return analysis;
   } catch (error) {
     // The instance may be inconsistent after an error: it is not kept.
@@ -68,10 +73,10 @@ let largeInstance = false;
 export function analysisWasLarge(): boolean { return largeInstance; }
 
 /** Keeps the instance for the next analysis, and lets its memory go when none follows within half a minute. */
-function keep(module: WebAssembly.Module, engine: ConsoleEngine): void {
+function keep(key: DecoderKey, engine: ConsoleEngine): void {
   largeInstance = engine.memoryBytes > KEEP_MAX_BYTES;
   if (largeInstance) return;
-  last = { module, engine };
+  last = { key, engine };
   clearTimeout(release);
   release = setTimeout(() => { last = null; }, 30_000);
   (release as { unref?: () => void }).unref?.();

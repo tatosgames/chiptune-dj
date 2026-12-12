@@ -51,6 +51,21 @@ function setup() {
 }
 
 describe('isolated library preview', () => {
+  it('closes the preview context and ignores in-flight audio after disposal', async () => {
+    const { preview, mixer, main } = setup();
+    let finish!: (data: ArrayBuffer) => void;
+    const pending = preview.play(track('loading', () => new Promise((resolve) => { finish = resolve; })));
+    await preview.dispose();
+    finish(new ArrayBuffer(8));
+    await pending;
+    await preview.dispose();
+    await preview.play(track('later'));
+    expect(mixer.load).not.toHaveBeenCalled();
+    expect(mixer.close).toHaveBeenCalledOnce();
+    expect(main.resumeFromPreview).toHaveBeenCalledOnce();
+    expect(preview.busy).toBe(false);
+  });
+
   it('reports a decoded duration only for the current single-song preview', async () => {
     const { preview, mixer } = setup();
     const onDuration = vi.fn();

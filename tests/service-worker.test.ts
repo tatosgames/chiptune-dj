@@ -13,6 +13,35 @@ function testRegistration() {
 describe('service worker recovery', () => {
   afterEach(() => vi.restoreAllMocks());
 
+  it('ignores registration completion and reconnect events after disposal', async () => {
+    const registration = testRegistration() as unknown as ServiceWorkerRegistration;
+    const registered = vi.fn();
+    let finish!: (value: ServiceWorkerRegistration) => void;
+    const register = vi.fn(() => new Promise<ServiceWorkerRegistration>((resolve) => { finish = resolve; }));
+    const events = new EventTarget();
+    const dispose = registerOnReconnect(register, registered, { events, isOnline: () => true });
+    dispose();
+    finish(registration);
+    await Promise.resolve();
+    events.dispatchEvent(new Event('offline'));
+    events.dispatchEvent(new Event('online'));
+    expect(registered).not.toHaveBeenCalled();
+    expect(register).toHaveBeenCalledOnce();
+  });
+
+  it('unsubscribes from installing worker and registration events on disposal', () => {
+    const registration = testRegistration();
+    const worker = new EventTarget() as ServiceWorker;
+    registration.active = registration.installing = worker;
+    const available = vi.fn();
+    const dispose = watchWaitingWorker(registration as unknown as ServiceWorkerRegistration, available);
+    dispose();
+    registration.waiting = worker;
+    worker.dispatchEvent(new Event('statechange'));
+    registration.dispatchEvent(new Event('updatefound'));
+    expect(available).not.toHaveBeenCalled();
+  });
+
   it('retries once per disconnect and stops listening after registration succeeds', async () => {
     vi.spyOn(console, 'info').mockImplementation(() => {});
     vi.spyOn(console, 'groupCollapsed').mockImplementation(() => {});

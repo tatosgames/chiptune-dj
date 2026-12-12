@@ -26,6 +26,7 @@ export class LibraryPreview {
   private preparation: AbortController | null = null;
   private engine: PreviewEngine | null = null;
   private stopping: Promise<void> | null = null;
+  private disposed = false;
 
   constructor(
     private main: Pick<Mixer, 'suspendForPreview' | 'resumeFromPreview'> & Partial<Pick<Mixer, 'analyzeAudio' | 'cancelAudioAnalysis'>>,
@@ -40,6 +41,7 @@ export class LibraryPreview {
   private pendingTempo: { id: string; meta: ModuleMeta } | null = null;
 
   async play(track: Track): Promise<void> {
+    if (this.disposed) return;
     const revision = ++this.revision;
     this.preparation?.abort();
     const preparation = this.preparation = new AbortController();
@@ -88,7 +90,7 @@ export class LibraryPreview {
     const known = audioAnalysis(track.id);
     const measured = known ? Promise.resolve(known) : this.main.analyzeAudio?.(data, track.ext, companions);
     void measured?.then((analysis) => {
-      if (!analysis) return;
+      if (this.disposed || !analysis) return;
       if (!known) rememberAudioAnalysis(track.id, analysis);
       this.onMeasured(track.id, { bpm: analysis.beat && Math.round(analysis.beat.bpm * 10) / 10, key: analysis.key?.key });
     });
@@ -108,6 +110,20 @@ export class LibraryPreview {
     });
     this.stopping = stopping;
     return stopping;
+  }
+
+  async dispose(): Promise<void> {
+    if (this.disposed) return;
+    this.disposed = true;
+    ++this.revision;
+    this.preparation?.abort();
+    this.preparation = null;
+    this.main.cancelAudioAnalysis?.('preview');
+    const resumeMain = this.busy;
+    this.id = null;
+    this.loading = this.busy = false;
+    if (this.engine) await this.discard(this.engine);
+    if (resumeMain) await this.main.resumeFromPreview().catch(this.onError);
   }
 
   private initEngine(): PreviewEngine {

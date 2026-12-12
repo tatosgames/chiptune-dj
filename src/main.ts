@@ -58,6 +58,10 @@ function mountPlayer() {
   }
   const player = new Player(mixer, !benchmarkMode);
   const collection = benchmarkMode ? undefined : new LibraryController(new Library(), player, mixer);
+  const lifetime = new AbortController();
+  const { signal } = lifetime;
+  const disconnect: (() => void)[] = [];
+  let audioReady = false;
 
   // Test hook: ?debug exposes the audio objects to automated browser tests.
   if (params.has('debug')) {
@@ -72,46 +76,51 @@ function mountPlayer() {
   });
 
   // ?debug also shows the performance diagnostics overlay (src/ui/debug-overlay.ts).
-  if (params.has('debug') && !benchmarkMode) mountDebugOverlay(mixer, view.visualizer);
+  if (params.has('debug') && !benchmarkMode) disconnect.push(mountDebugOverlay(mixer, view.visualizer));
 
   let shownPlaylist = player.playlist;
-  player.onChange(() => {
+  disconnect.push(player.onChange(() => {
     if (shownPlaylist === player.playlist) return;
     shownPlaylist = player.playlist;
     view.setTracks([...shownPlaylist]);
-  });
+  }));
 
   function setupMediaSession() {
     if (!('mediaSession' in navigator)) return;
     const ms = navigator.mediaSession;
-    ms.setActionHandler('play', () => { if (!collection?.preview.busy && !player.playing) player.togglePlay(); });
-    ms.setActionHandler('pause', () => { if (!collection?.preview.busy && player.playing) player.togglePlay(); });
-    ms.setActionHandler('nexttrack', () => { if (!collection?.preview.busy) player.next(); });
-    ms.setActionHandler('previoustrack', () => { if (!collection?.preview.busy) player.prev(); });
-    player.onTrackChange(() => {
+    function bind(action: MediaSessionAction, handler: MediaSessionActionHandler) {
+      ms.setActionHandler(action, handler);
+      disconnect.push(() => ms.setActionHandler(action, null));
+    }
+    bind('play', () => { if (!collection?.preview.busy && !player.playing) player.togglePlay(); });
+    bind('pause', () => { if (!collection?.preview.busy && player.playing) player.togglePlay(); });
+    bind('nexttrack', () => { if (!collection?.preview.busy) player.next(); });
+    bind('previoustrack', () => { if (!collection?.preview.busy) player.prev(); });
+    disconnect.push(player.onTrackChange(() => {
       const meta = mixer.meta[player.active];
       ms.metadata = new MediaMetadata({
         title: meta?.title || player.track?.name || 'Chiptune DJ',
         artist: meta?.format ?? '',
         album: 'Chiptune DJ',
       });
-    });
-    player.onChange(() => {
+    }));
+    disconnect.push(player.onChange(() => {
       ms.playbackState = player.playing ? 'playing' : 'paused';
-    });
+    }));
   }
 
   // The context can be interrupted by the OS (calls, other apps); resume on the next touch.
   if (!benchmarkMode) {
     const networkChanged = () => player.networkChanged();
-    window.addEventListener('online', networkChanged);
-    window.addEventListener('offline', networkChanged);
+    window.addEventListener('online', networkChanged, { signal });
+    window.addEventListener('offline', networkChanged, { signal });
     document.addEventListener('pointerdown', () => {
       if (gate.hidden) void mixer.unlock().catch(() => {
+        if (signal.aborted) return;
         startBtn.setAttribute('aria-label', 'Resume');
         gate.hidden = false;
       });
-    }, { passive: true });
+    }, { passive: true, signal });
   }
 
   startBtn.onclick = async () => {
@@ -119,6 +128,7 @@ function mountPlayer() {
       await mixer.unlock();
       if (mixer.ctx.state !== 'running') throw new Error('Audio context is not running');
     } catch (cause) {
+      if (signal.aborted) return;
       const info = reportError(new AppError('AUDIO_INIT_FAILED', 'Tap Resume to enable audio', { cause }),
         'main.unlock', { retry: 'user-gesture' }, 'deferred');
       startBtn.setAttribute('aria-label', 'Resume');
@@ -126,6 +136,7 @@ function mountPlayer() {
       startError.hidden = false;
       return;
     }
+    if (signal.aborted) return;
     startError.hidden = true;
     gate.hidden = true;
     if (player.index < 0 && player.playlist.length) await player.playIndex(0);
@@ -134,24 +145,43 @@ function mountPlayer() {
   (async () => {
     try {
       await mixer.init();
+      if (signal.aborted) return;
+      audioReady = true;
       if (benchmarkMode) {
         const { mountBenchmark } = await import('./benchmark/benchmark');
+        if (signal.aborted) return;
         mountBenchmark({ app, gate, startBtn, player, mixer, visualizer: view.visualizer, params });
       } else {
         await collection?.init().catch((err) => reportError(err, 'main.library'));
+        if (signal.aborted) return;
         setupMediaSession();
       }
       startBtn.disabled = false;
     } catch (err) {
+      if (signal.aborted) return;
       showStartError(err);
       void mixer.close().catch(() => {});
     }
   })();
 
+  window.addEventListener('pagehide', (event) => {
+    if (event.persisted) return;
+    lifetime.abort();
+    for (const dispose of disconnect.splice(0)) dispose();
+    collection?.dispose();
+    view.dispose();
+    gate.remove();
+    if (params.has('debug')) Reflect.deleteProperty(window, '__dj');
+    if (audioReady && mixer.ctx.state !== 'closed') player.stop();
+    void mixer.close().catch((error) => reportError(error, 'main.close'));
+  }, { signal });
+
   // PWA updates (src/update/updater.ts): version.json is checked at start, every 15 minutes, when the app
   // returns to the foreground and when back online; the service worker downloads the new version in the
   // background and the top-bar update button applies it and reloads the app.
-  if ('serviceWorker' in navigator && !import.meta.env.DEV && !benchmarkMode) mountUpdates(navigator.serviceWorker);
+  if ('serviceWorker' in navigator && !import.meta.env.DEV && !benchmarkMode) {
+    disconnect.push(mountUpdates(navigator.serviceWorker));
+  }
 }
 
 function mountUpdates(serviceWorkers: ServiceWorkerContainer) {
@@ -172,12 +202,16 @@ function mountUpdates(serviceWorkers: ServiceWorkerContainer) {
       location.reload();
     },
   });
-  registerOnReconnect(() => serviceWorkers.register(`${import.meta.env.BASE_URL}sw.js`), (reg) => {
+  const disconnect: (() => void)[] = [];
+  disconnect.push(registerOnReconnect(() => serviceWorkers.register(`${import.meta.env.BASE_URL}sw.js`), (reg) => {
     registration = reg;
-    watchWaitingWorker(reg, () => updater.downloaded());
-    updater.startAutoCheck();
-  }, { events: window, isOnline: () => navigator.onLine }, (message) => updater.unavailable(message));
+    disconnect.push(watchWaitingWorker(reg, () => updater.downloaded()), updater.startAutoCheck());
+  }, { events: window, isOnline: () => navigator.onLine }, (message) => updater.unavailable(message)));
   const actions = document.querySelector<HTMLElement>('.top-actions');
-  if (actions) mountUpdateUi(actions, updater);
+  if (actions) disconnect.push(mountUpdateUi(actions, updater));
   Object.assign(window, { __djUpdater: updater });
+  return () => {
+    for (const dispose of disconnect.splice(0)) dispose();
+    Reflect.deleteProperty(window, '__djUpdater');
+  };
 }

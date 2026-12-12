@@ -114,6 +114,192 @@ afterEach(() => {
 });
 
 describe('Mixer load lifecycle', () => {
+  it('releases the stream even if a processor crash has no recovery owner', async () => {
+    const { mixer, workers, loads, loaded, load, metadata, crash } = await setupMixer(true);
+    try {
+      const first = load(0);
+      await vi.waitFor(() => expect(workers[0]?.requests).toHaveLength(1));
+      workers[0].open(workers[0].requests[0].id, metadata());
+      await vi.waitFor(() => expect(loads).toHaveLength(1));
+      loaded(loads[0]);
+      await first;
+      crash();
+      expect(workers[0].terminate).toHaveBeenCalledOnce();
+    } finally {
+      await mixer.close();
+    }
+  });
+
+  it('discards the previous stream if the decoder rejects its replacement', async () => {
+    const { mixer, workers, loads, loaded, load, metadata, commands } = await setupMixer(true);
+    vi.useFakeTimers();
+    try {
+      const first = load(0);
+      await vi.waitFor(() => expect(workers[0]?.requests).toHaveLength(1));
+      workers[0].open(workers[0].requests[0].id, metadata());
+      await vi.waitFor(() => expect(loads).toHaveLength(1));
+      loaded(loads[0]);
+      await first;
+      const next = load(0);
+      await vi.waitFor(() => expect(workers[0].requests).toHaveLength(2));
+      workers[0].onmessage!({ data: { id: workers[0].requests[1].id } });
+      await expect(next).rejects.toMatchObject({ code: 'ENGINE_INIT_FAILED' });
+      expect(mixer.meta[0]).toBeNull();
+      expect(commands).toContainEqual({ type: 'unload', deck: 0 });
+      vi.advanceTimersByTime(11_000);
+      expect(workers[0].terminate).toHaveBeenCalledOnce();
+    } finally {
+      await mixer.close();
+      vi.useRealTimers();
+    }
+  });
+
+  it('expires only the stream of a failed load, ignoring a late fault from its predecessor', async () => {
+    const { mixer, workers, loads, loaded, load, metadata, emit } = await setupMixer(true);
+    vi.useFakeTimers();
+    try {
+      const fault = (loadId: number) => emit({ type: 'error', deck: 0,
+        error: toErrorInfo(new AppError('AUDIO_PROCESSOR_CRASHED', 'Decoder stopped'), 'worklet.process', { loadId }) });
+      for (let i = 0; i < 2; i++) {
+        const next = load(0);
+        await vi.waitFor(() => expect(workers[0]?.requests).toHaveLength(i + 1));
+        workers[0].open(workers[0].requests[i].id, metadata());
+        await vi.waitFor(() => expect(loads).toHaveLength(i + 1));
+        loaded(loads[i]);
+        await next;
+      }
+      fault(loads[0].id);
+      vi.advanceTimersByTime(11_000);
+      expect(workers[0].terminate).not.toHaveBeenCalled();
+      fault(loads[1].id);
+      vi.advanceTimersByTime(11_000);
+      expect(workers[0].terminate).toHaveBeenCalledOnce();
+    } finally {
+      await mixer.close();
+      vi.useRealTimers();
+    }
+  });
+
+  it('retires the idle open worker without interrupting a new request or its loaded deck', async () => {
+    const { mixer, workers, TestWorker, loads, loaded, load, metadata } = await setupMixer();
+    vi.stubGlobal('Worker', TestWorker);
+    vi.useFakeTimers();
+    try {
+      const first = load(0);
+      await vi.waitFor(() => expect(workers[0]?.requests).toHaveLength(1));
+      workers[0].openImage(workers[0].requests[0].id, metadata());
+      await vi.waitFor(() => expect(loads).toHaveLength(1));
+      loaded(loads[0]);
+      await first;
+      vi.advanceTimersByTime(25_000);
+      const next = load(1);
+      await vi.waitFor(() => expect(workers[0].requests).toHaveLength(2));
+      vi.advanceTimersByTime(10_000);
+      expect(workers[0].terminate).not.toHaveBeenCalled();
+      workers[0].openImage(workers[0].requests[1].id, metadata());
+      await vi.waitFor(() => expect(loads).toHaveLength(2));
+      loaded(loads[1]);
+      await next;
+      vi.advanceTimersByTime(30_000);
+      expect(workers[0].terminate).toHaveBeenCalledOnce();
+      expect(mixer.meta.every(Boolean)).toBe(true);
+    } finally {
+      await mixer.close();
+      vi.useRealTimers();
+    }
+  });
+
+  it('keeps a paused or opening stream, frees its worker and ring after unload and recreates both', async () => {
+    const { mixer, workers, commands, loads, loaded, load, metadata } = await setupMixer(true);
+    vi.useFakeTimers();
+    try {
+      for (let i = 0; i < 3; i++) {
+        const pending = load(0);
+        const worker = i === 2 ? 1 : 0;
+        await vi.waitFor(() => expect(workers[worker]?.requests).toHaveLength(i === 1 ? 2 : 1));
+        vi.advanceTimersByTime(12_000);
+        expect(workers[worker].terminate).not.toHaveBeenCalled();
+        workers[worker].open(workers[worker].requests.at(-1)!.id, metadata());
+        await vi.waitFor(() => expect(loads).toHaveLength(i + 1));
+        loaded(loads[i]);
+        await pending;
+        mixer.send({ type: 'pause', deck: 0 });
+        vi.advanceTimersByTime(35_000);
+        expect(workers[worker].terminate).not.toHaveBeenCalled();
+        mixer.send({ type: 'unload', deck: 0 });
+        vi.advanceTimersByTime(i === 0 ? 5000 : 11_000);
+        if (i > 0) expect(workers[worker].terminate).toHaveBeenCalledOnce();
+      }
+      expect(commands.filter(cmd => cmd.type === 'stream')).toHaveLength(2);
+      expect(commands.filter(cmd => cmd.type === 'releaseStream')).toHaveLength(2);
+    } finally {
+      await mixer.close();
+      vi.useRealTimers();
+    }
+  });
+
+  it('discards queued opens on the same deck while the other deck finishes', async () => {
+    const { mixer, load, loads, loaded, metadata, TestWorker, workers } = await setupMixer();
+    vi.stubGlobal('Worker', TestWorker);
+    try {
+      const other = load(1);
+      await vi.waitFor(() => expect(workers[0]?.requests).toHaveLength(1));
+      // Tracker opens reach the queue synchronously, with no decoder fetch to absorb the burst.
+      const data = new Uint8Array(readFileSync(new URL('../public/song/mod/TRK - plastic.mod', import.meta.url))).buffer;
+      const copy = vi.spyOn(data, 'slice');
+      const open = () => mixer.load(0, data, 'plastic.mod', { ext: 'MOD' }).catch((error: unknown) => error);
+      const replaced = Array.from({ length: 19 }, open);
+      const latest = open();
+
+      for (const obsolete of replaced) await expect(obsolete).resolves.toMatchObject({
+        message: 'This load was replaced by a newer request',
+      });
+      expect(workers[0].terminate).not.toHaveBeenCalled();
+      expect(workers[0].requests).toHaveLength(1);
+      expect(copy).not.toHaveBeenCalled();
+      workers[0].openImage(workers[0].requests[0].id, metadata());
+      await vi.waitFor(() => expect(workers[0].requests).toHaveLength(2));
+      expect(copy).toHaveBeenCalledOnce();
+      workers[0].openImage(workers[0].requests[1].id, metadata());
+      await vi.waitFor(() => expect(loads.map(({ deck }) => deck)).toEqual([1, 0]));
+      const otherMeta = loaded(loads[0]);
+      const latestMeta = loaded(loads[1]);
+      expect(await other).toBe(otherMeta);
+      expect(await latest).toBe(latestMeta);
+    } finally {
+      await mixer.close();
+    }
+  });
+
+  it('stops an active worker open when its deck is unloaded', async () => {
+    const { mixer, load, loads, TestWorker, workers } = await setupMixer();
+    vi.stubGlobal('Worker', TestWorker);
+    try {
+      const obsolete = load(0).catch((error: unknown) => error);
+      await vi.waitFor(() => expect(workers[0]?.requests).toHaveLength(1));
+      mixer.send({ type: 'unload', deck: 0 });
+      expect(workers[0].terminate).toHaveBeenCalledOnce();
+      await expect(obsolete).resolves.toMatchObject({ message: 'This load was replaced by a newer request' });
+      expect(loads).toHaveLength(0);
+    } finally {
+      await mixer.close();
+    }
+  });
+
+  it('cancels both active and waiting opens when the mixer closes', async () => {
+    const { mixer, load, loads, TestWorker, workers } = await setupMixer();
+    vi.stubGlobal('Worker', TestWorker);
+    const active = load(0).catch((error: unknown) => error);
+    await vi.waitFor(() => expect(workers[0]?.requests).toHaveLength(1));
+    const waiting = load(1).catch((error: unknown) => error);
+    await mixer.close();
+    for (const result of [active, waiting]) await expect(result).resolves.toBeInstanceOf(AppError);
+    expect(workers).toHaveLength(1);
+    expect(workers[0].requests).toHaveLength(1);
+    expect(workers[0].terminate).toHaveBeenCalledOnce();
+    expect(loads).toHaveLength(0);
+  });
+
   it('compiles a valid WASM response served with a fallback MIME type', async () => {
     vi.mocked(reportError).mockClear();
     const fetchAsset = vi.fn(async () => new Response(wasmBytes, { headers: { 'Content-Type': 'application/octet-stream' } }));
