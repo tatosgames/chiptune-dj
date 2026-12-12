@@ -2,7 +2,7 @@ import { capabilitiesOf, onGrid } from '../audio/deck-engine';
 import type { Mixer } from '../audio/mixer';
 import type { DeckId, MixerEvent } from '../audio/protocol';
 import type { Player } from '../dj/player';
-import { exitOrder, rowsPerSecond, TIME_EXIT_MS } from '../dj/tempo';
+import { deckBpm, exitOrder, rowsPerSecond, TIME_EXIT_MS } from '../dj/tempo';
 import { VisualTimeline } from './visual-timeline';
 
 /**
@@ -118,12 +118,15 @@ export class Visualizer {
     this.timeline = new VisualTimeline(canvas, () => {
       const deck = this.player.active;
       const info = this.mixer.state[deck].info;
+      const meta = this.mixer.meta[deck];
+      const view = this.player.view();
       return {
         length: info?.length ?? 0,
         order: info?.pos ?? 0,
-        canSeek: capabilitiesOf(this.mixer.meta[deck]).seek,
+        canSeek: !view.loading && capabilitiesOf(meta).seek && (onGrid(meta) || !view.mix),
+        baseBpm: deckBpm(meta, info, 1),
       };
-    }, (order, rowFraction) => void this.player.seek(order, rowFraction));
+    }, player);
     this.disconnect.push(mixer.on((ev) => {
       if (ev.type === 'row' && this.frameRequest !== null) this.queue.push(ev);
     }));

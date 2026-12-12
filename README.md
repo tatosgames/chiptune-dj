@@ -87,7 +87,7 @@ The Browse home groups collections into six sections. Related releases, VGM Rips
 
 Use the selection bar to append tracks or replace upcoming tracks in the queue. On a Chiptune.app result not yet on the device, the blue + saves it locally and adds it to the end of the queue in one step. The **Favorites** menu imports and exports a text file with one track per line. Existing JSON backups can also be imported. Imported files, favorites, and the queue are stored on the device.
 
-Open **Magic Mix** in the Library to generate 64 preselected tracks from the online catalog. Adjust the selection, then use **Add to queue** or **Replace upcoming tracks** in the shared selection bar. The main player keeps its current playback and Auto DJ settings. The queue remembers remote tracks and loads their audio as needed. Use **Preload 8** or **Download for offline** in the Magic Mix options to prepare the selection, or the whole draft when nothing is selected. Saved audio is reused by the main queue after reloading offline.
+In **Library → Magic Mix**, tap **New Mix** to generate 64 preselected tracks. The list scrolls to the queue controls. Adjust the selection, then choose **Add to queue** or **Replace** to return to the player. Playback and Auto DJ settings stay unchanged. Queued online tracks download in the background for offline playback, subject to your storage limit. Use **Download for offline** to save a selection without changing the queue, or the whole draft when nothing is selected.
 
 Choose **Magic Mix → … → Manage downloads** to see saved audio sizes, including companion files, and remove individual tracks or all downloads across mixes. Imported library files and the queue stay intact. The optional download limit blocks additional saves that exceed it. Lowering the limit keeps existing downloads. By default only the browser’s storage quota applies.
 
@@ -102,7 +102,10 @@ Console tracks show position by elapsed time. The first time one loads, its beat
 | Control | Action |
 |---|---|
 | ▶ (gate) | Unlocks audio and starts the first queued track, if any |
+| ? | Start the 16-step interactive tutorial. Try the live controls at your own pace. Back and Continue navigate the guide. × or Escape exits without undoing your changes. |
+| BPM | Tap the tempo to adjust playback speed by up to ±20% with the slider or ±1 BPM buttons. Reset restores the original speed. The next song returns to its own tempo after an Auto DJ mix. |
 | ⏮ ▶ ⏭ | Previous (restart if past 3 s), play/pause, next (with Auto DJ: mix in on the next beat). Previous is disabled on the first track and Next on the last. |
+| Now playing | Drag horizontally anywhere on the card to preview a position, then release to seek. A tap on the bottom strip jumps directly. Swipe up to speed up or down to slow down (80–120% of original tempo). Tap Reset to return to the original speed. With the timeline focused, use Left/Right for position, Up/Down for tempo and 0 to reset. |
 | ◀ Pat / Pat ▶ | Jump one order position back or forward, landing at the end of the current pattern |
 | ⟲ Loop | Repeat the current pattern until turned off (switches seamlessly at pattern end). On console tracks: repeat two bars from now; mutes changed while it repeats apply when it is released |
 | Channel icon | What the channel plays, fixed for the song and shown only when the file says so: drums, percussion, bass, piano, bells, organ, guitar, strings, choir, brass, reeds, flutes, synth lead, synth pad, effects or world instruments. MIDI uses channel 10 and the General MIDI program family, and calls any part that stays below C3 bass; trackers use instrument names; console chips mark a noise voice as drums. Console strips also show the chip voice type (square, triangle, saw, noise, wavetable, FM, samples). The level bar takes the instrument colour |

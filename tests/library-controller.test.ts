@@ -9,12 +9,13 @@ import { LibraryArchive, type ArchivePage } from '../src/library/archive';
 import { OnlineLibrary } from '../src/library/online';
 
 type ViewActions = ConstructorParameters<typeof LibraryView>[0];
-const view = vi.hoisted(() => ({ render: vi.fn(), open: vi.fn(), actions: null as ViewActions | null }));
+const view = vi.hoisted(() => ({ render: vi.fn(), open: vi.fn(), close: vi.fn(), actions: null as ViewActions | null }));
 
 vi.mock('../src/ui/library-view', () => ({
   LibraryView: class {
     render = view.render;
     open = view.open;
+    close = view.close;
     dispose = vi.fn();
     constructor(actions: ViewActions) { view.actions = actions; }
   },
@@ -55,6 +56,7 @@ function setup() {
     }),
     magicAudioKeys: vi.fn(async () => [...offline.keys()]),
     readMagicAudio: vi.fn(async (key: string) => offline.get(key)),
+    saveMagicAudio: vi.fn(async (key: string, audio: MagicAudio) => { offline.set(key, audio); }),
   };
   const playlist = [current, next].map(({ id, name, ext, getData }): Track => ({ id, name, ext, getData, source: 'set' }));
   const player = {
@@ -459,6 +461,8 @@ describe('library controller', () => {
   });
 
   it('queues the chosen Magic Mix tracks in draft order and restores them as ordinary offline-capable entries', async () => {
+    view.close.mockClear();
+    const download = vi.spyOn(OnlineLibrary.prototype, 'readAudio').mockResolvedValue({ data: new ArrayBuffer(8) });
     const fetch = vi.fn();
     vi.stubGlobal('fetch', fetch);
     vi.stubEnv('VITE_LIBRARY_WORKER_URL', '/api');
@@ -477,6 +481,9 @@ describe('library controller', () => {
       actions.onSelect(skipped, 'magic');
       actions.onSelect(first, 'magic');
       actions.onQueue('append', 'magic');
+      expect(view.close).toHaveBeenCalledOnce();
+      await vi.waitFor(() => expect(library.saveMagicAudio).toHaveBeenCalledTimes(2));
+      expect(download.mock.calls.map(([track]) => track.id)).toEqual([first.id, last.id]);
       await vi.waitFor(() => expect(library.saveCollection).toHaveBeenCalledOnce());
       const saved = library.saveCollection.mock.lastCall![0];
       expect(saved.queue).toEqual([current.id, next.id, first.id, last.id]);
@@ -496,14 +503,18 @@ describe('library controller', () => {
       const queue = restored.player.setPlaylist.mock.lastCall![0];
       expect(queue.map(({ id }) => id)).toEqual(saved.queue);
       await expect(queue[2].getAudio?.('high')).resolves.toEqual([data, { 'fixture.lib': companion }]);
+      expect(download).toHaveBeenCalledTimes(2);
       expect(fetch).not.toHaveBeenCalled();
     } finally {
+      download.mockRestore();
       vi.unstubAllEnvs();
       vi.unstubAllGlobals();
     }
   });
 
   it('replaces only the upcoming queue with the Magic Mix selection during a transition', async () => {
+    view.close.mockClear();
+    const download = vi.spyOn(OnlineLibrary.prototype, 'readAudio').mockResolvedValue({ data: new ArrayBuffer(8) });
     vi.stubEnv('VITE_LIBRARY_WORKER_URL', '/api');
     try {
       const { controller, library, player, current, next, other, actions } = setup();
@@ -514,12 +525,16 @@ describe('library controller', () => {
       await controller.init();
       player.mix = { seek: false };
       actions.onQueue('replace', 'magic');
+      expect(view.close).toHaveBeenCalledOnce();
+      await vi.waitFor(() => expect(library.saveMagicAudio).toHaveBeenCalledOnce());
+      expect(download.mock.calls.map(([track]) => track.id)).toEqual([picked.id]);
       await vi.waitFor(() => expect(library.saveCollection).toHaveBeenCalledOnce());
       expect(library.saveCollection.mock.lastCall?.[0].queue).toEqual([current.id, next.id, picked.id]);
       expect(player.setPlaylist.mock.lastCall?.[0].map(({ id }) => id)).toEqual([current.id, next.id, picked.id]);
       expect(player.playIndex).not.toHaveBeenCalled();
       expect(player.setAutoDj).not.toHaveBeenCalled();
     } finally {
+      download.mockRestore();
       vi.unstubAllEnvs();
     }
   });

@@ -2,6 +2,7 @@ import { capabilitiesOf, onGrid } from '../audio/deck-engine';
 import type { Mixer } from '../audio/mixer';
 import type { Player, Track } from '../dj/player';
 import { deckBpm } from '../dj/tempo';
+import { TempoControl } from './tempo-control';
 import { tagLine } from '../formats/tags';
 import { Visualizer } from './visualizer';
 import { icon, type IconName } from './icons';
@@ -41,6 +42,7 @@ function el<K extends keyof HTMLElementTagNameMap>(tag: K, cls?: string, text?: 
 }
 
 export interface ViewHandlers {
+  onTutorial?(): void;
   onAddFiles(files: File[]): void;
   onRemove(track: Track): void;
   onClearQueue(): void;
@@ -75,10 +77,13 @@ const WAVE_LABELS: Record<VoiceWave, string> = {
 };
 
 export class View {
+  private readonly tempo: TempoControl;
   private root: HTMLElement;
   private title = el('div', 'title');
   private trackMeta = el('div', 'tag');
   private mixBanner = el('div', 'mix');
+  private gestureHint = el('span', 'gesture-hint');
+  private resetTempo = el('button', 'reset-tempo');
   private mixFrame = 0;
   private mixIcon = el('span', 'mix-icon');
   private mixText = el('span', 'mix-text');
@@ -116,6 +121,7 @@ export class View {
     private handlers: ViewHandlers,
   ) {
     this.root = el('div', 'app');
+    this.tempo = new TempoControl(player);
     mount.append(this.root);
     this.build();
     this.disconnect.push(player.onChange(() => this.update()));
@@ -139,6 +145,7 @@ export class View {
   private clearBtn = this.clearButton();
 
   dispose(): void {
+    this.tempo.destroy();
     for (const disconnect of this.disconnect.splice(0)) disconnect();
     if (this.mixFrame) cancelAnimationFrame(this.mixFrame);
     this.mixFrame = 0;
@@ -284,18 +291,37 @@ export class View {
     const actions = el('div', 'top-actions');
     actions.append(this.normalizeBtn, this.autoBtn);
     top.append(el('h1', '', 'CHIPTUNE DJ'), actions);
+    if (this.handlers.onTutorial) {
+      const help = el('button', 'tutorial-open', '?');
+      help.setAttribute('aria-label', 'Start tutorial');
+      help.dataset.tutorial = 'help';
+      help.onclick = this.handlers.onTutorial;
+      top.insertBefore(help, actions);
+    }
     this.buildNormalize();
     this.autoBtn.setAttribute('aria-pressed', 'false');
     this.buildTransitionMenu(top);
 
     const now = el('section', 'card now');
     const meta = el('div', 'now-meta');
-    meta.append(this.trackMeta, this.keyChip, this.songSelect);
+    meta.append(this.tempo.element, this.trackMeta, this.keyChip, this.songSelect);
     this.songSelect.setAttribute('aria-label', 'Song in this file');
     this.songSelect.hidden = true;
     this.songSelect.onchange = () => this.player.setSubsong(Number(this.songSelect.value));
     this.mixBanner.append(this.mixIcon, this.mixText);
-    now.append(this.title, meta, this.visual, this.mixBanner);
+    const status = el('div', 'track-status');
+    this.resetTempo.onclick = () => this.player.setTempoRate(1);
+    // A fast swipe can suppress the next synthesized click. Handle a touch release
+    // inside Reset directly and prevent a second click after the button disappears.
+    this.resetTempo.ontouchend = (event) => {
+      const touch = event.changedTouches[0];
+      if (event.touches.length || !this.resetTempo.contains(document.elementFromPoint(touch.clientX, touch.clientY))) return;
+      event.preventDefault();
+      this.resetTempo.click();
+    };
+    this.resetTempo.setAttribute('aria-label', 'Reset tempo to original speed');
+    status.append(this.mixBanner, this.gestureHint, this.resetTempo);
+    now.append(this.title, meta, this.visual, status);
 
     const transport = el('div', 'row transport');
     this.prevBtn.onclick = () => this.player.prev();
@@ -329,6 +355,15 @@ export class View {
     library.onclick = () => this.handlers.onOpenLibrary(library);
     const tools = el('div', 'row queue-tools');
     tools.append(add, library, this.clearBtn);
+    library.dataset.tutorial = 'library';
+    transport.dataset.tutorial = 'transport';
+    this.nextBtn.dataset.tutorial = 'next';
+    this.visual.dataset.tutorial = 'timeline';
+    this.loopBtn.dataset.tutorial = 'loop';
+    this.channels.dataset.tutorial = 'channels';
+    this.normalizeBtn.dataset.tutorial = 'normalize';
+    this.autoBtn.dataset.tutorial = 'auto';
+    this.transitionMenu.dataset.tutorial = 'transitions';
     listCard.append(this.list, tools, input);
 
     this.root.append(top, now, transport, pattern, this.channels, this.error, listCard);
@@ -378,6 +413,7 @@ export class View {
     this.strips = [];
     for (let ch = 0; ch < count; ch++) {
       const root = el('div', 'strip');
+      if (ch === 0) root.dataset.tutorial = 'channel';
       const vu = el('div', 'vu');
       const hit = el('button', 'hit');
       const num = el('span', 'num', String(ch + 1));
@@ -419,6 +455,18 @@ export class View {
     this.loopBtn.setAttribute('aria-label', !onGrid(meta) ? 'Loop two bars' : 'Loop pattern');
     const ready = v.index >= 0 && !v.loading && s.loaded;
     const canJump = ready && capabilitiesOf(meta).seek;
+    const adjustable = p.canAdjustTempo;
+    const modified = adjustable && Math.abs(p.tempoRate - 1) > 0.0001;
+    const hint = !ready || v.mix ? '' : [
+      canJump ? 'Swipe sideways to seek' : '',
+      adjustable && !modified ? (deckBpm(meta, info, 1) ? 'Up/down for BPM' : 'Up/down for speed') : '',
+    ].filter(Boolean).join(' · ');
+    if (this.gestureHint.textContent !== hint) this.gestureHint.textContent = hint;
+    this.resetTempo.hidden = !modified;
+    if (modified) {
+      const label = `${(p.tempoRate * 100).toFixed(1)}% · Reset`;
+      if (this.resetTempo.textContent !== label) this.resetTempo.textContent = label;
+    }
     this.backBtn.disabled = !canJump || !info || info.pos <= 0;
     this.forwardBtn.disabled = !canJump || !info || info.pos >= info.length - 1;
     this.loopBtn.disabled = !ready || (!onGrid(meta) && !!v.mix);
@@ -427,9 +475,8 @@ export class View {
 
     const track = p.track;
     this.title.textContent = meta?.title || track?.name || '';
-    const liveBpm = deckBpm(meta, info, s.tempoFactor);
-    const tempo = Number.isFinite(liveBpm) && liveBpm > 0 ? bpmLabel(liveBpm) : '';
-    const trackMeta = meta ? [meta.format, tempo, tagLine(meta.tags)].filter(Boolean).join(' · ') : '';
+    this.tempo.update();
+    const trackMeta = meta ? [meta.format, tagLine(meta.tags)].filter(Boolean).join(' · ') : '';
     if (this.trackMeta.textContent !== trackMeta) this.trackMeta.textContent = trackMeta;
     this.trackMeta.hidden = !trackMeta;
 

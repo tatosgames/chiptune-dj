@@ -4,6 +4,7 @@ import { Player } from './dj/player';
 import { Library } from './library/library';
 import { LibraryController } from './library/controller';
 import { View } from './ui/view';
+import { Tutorial } from './tutorial/tutorial';
 import { icon } from './ui/icons';
 import { AppError } from './errors';
 import { installGlobalErrorHandlers, reportError } from './error-center';
@@ -68,7 +69,10 @@ function mountPlayer() {
     Object.assign(window, { __dj: { mixer, player, preview: collection?.preview } });
   }
 
+  const tutorial = benchmarkMode ? undefined : new Tutorial();
+  if (tutorial) disconnect.push(() => tutorial.destroy());
   const view = new View(app, player, mixer, {
+    onTutorial: tutorial && (() => tutorial.start()),
     onAddFiles: (files) => void collection?.addFiles(files),
     onRemove: (track) => collection?.removeFromQueue(track.id),
     onClearQueue: () => collection?.clearQueue(),

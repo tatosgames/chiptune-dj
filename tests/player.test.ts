@@ -1028,6 +1028,149 @@ describe('Player with Auto DJ', () => {
     expect(m.last('jump')).toMatchObject({ deck: 1, order: 1, row: 24, quantize: 'now' });
   });
 
+  it('changes BPM linearly on the audio clock and retargets from the current rate', async () => {
+    const m = new FakeMixer();
+    const p = new Player(m);
+    p.setPlaylist(tracks);
+    expect(p.canAdjustTempo).toBe(false);
+    await p.playIndex(0);
+    expect(p.canAdjustTempo).toBe(true);
+
+    p.setTempoRate(2);
+    expect(p.tempoRate).toBe(1.2);
+    vi.advanceTimersByTime(90);
+    const middle = 1 / m.state[0].tempoFactor;
+    expect(middle).toBeCloseTo(1.1, 2);
+
+    m.freezeClock();
+    p.setTempoRate(0.5);
+    expect(p.tempoRate).toBe(0.8);
+    vi.advanceTimersByTime(600);
+    expect(1 / m.state[0].tempoFactor).toBe(middle);
+    m.resumeClock();
+    vi.advanceTimersByTime(300);
+    expect(1 / m.state[0].tempoFactor).toBe(0.8);
+  });
+
+  it('sets the displayed BPM, follows the native tempo, and resets immediately', async () => {
+    const m = new FakeMixer();
+    const p = new Player(m);
+    p.setPlaylist(tracks);
+    expect(p.tempoControl()).toMatchObject({ enabled: false, bpm: 0 });
+    await p.playIndex(0);
+    expect(p.tempoControl()).toMatchObject({ enabled: true, reason: '' });
+    expect(p.tempoControl().original).toBeCloseTo(125);
+    expect(p.tempoControl().bpm).toBeCloseTo(125);
+
+    p.setBpm(128);
+    expect(p.tempoControl().bpm).toBeCloseTo(128);
+    vi.advanceTimersByTime(200);
+    expect(m.state[0].tempoFactor).toBeCloseTo(125 / 128);
+
+    p.togglePlay();
+    vi.advanceTimersByTime(2000);
+    expect(p.playing).toBe(false);
+    p.togglePlay();
+    expect(p.playing).toBe(true);
+    expect(m.state[0].tempoFactor).toBeCloseTo(125 / 128);
+
+    m.state[0].info = info({ bpm: 150 });
+    expect(p.tempoControl().original).toBeCloseTo(150);
+    expect(p.tempoControl().bpm).toBeCloseTo(153.6);
+
+    p.setBpm(1000);
+    expect(p.tempoControl().bpm).toBeCloseTo(180);
+    p.resetTempo();
+    expect(p.tempoControl().bpm).toBeCloseTo(150);
+    expect(m.state[0].tempoFactor).toBe(1);
+    vi.advanceTimersByTime(300);
+    expect(m.state[0].tempoFactor).toBe(1);
+  });
+
+  it('requires a measured console BPM and disables adjustments during a console loop', async () => {
+    const m = new FakeMixer();
+    const consoleMeta = { ...META, format: 'VGM', capabilities: { ...GRID_CAPABILITIES, grid: false } };
+    m.metaByLoad = [consoleMeta];
+    const p = new Player(m);
+    p.setPlaylist(tracks);
+    await p.playIndex(0);
+    expect(p.tempoControl()).toMatchObject({ enabled: false, reason: 'The original BPM is not available yet.' });
+    p.setBpm(108);
+    expect(m.last('tempo')).toBeUndefined();
+
+    const beat = { bpm: 100, periodMs: 600, firstMs: 0, downbeatMs: 0, confidence: 0.8 };
+    m.meta[0] = { ...consoleMeta, analysis: { ...analysisOf([]), beat } };
+    expect(p.tempoControl()).toMatchObject({ enabled: true, original: 100 });
+    p.toggleLoop();
+    expect(p.tempoControl()).toMatchObject({ enabled: false, reason: 'Turn off the loop to adjust the tempo.' });
+    p.setBpm(108);
+    p.resetTempo();
+    vi.advanceTimersByTime(200);
+    expect(m.last('tempo')).toBeUndefined();
+
+    p.toggleLoop();
+    p.setBpm(108);
+    vi.advanceTimersByTime(200);
+    expect(m.state[0].tempoFactor).toBeCloseTo(100 / 108);
+  });
+
+  it('keeps the manual rate through a seek and releases it on the next song', async () => {
+    const m = new FakeMixer();
+    const p = new Player(m);
+    p.setPlaylist(tracks);
+    await p.playIndex(0);
+    p.setTempoRate(1.15);
+    await p.seek(3, 0);
+    expect(p.canAdjustTempo).toBe(false);
+    expect(m.last('play')).toMatchObject({ deck: 1, matchTempo: false });
+    expect(m.state[1].tempoFactor).toBeCloseTo(1 / 1.15);
+
+    m.emit({ type: 'started', deck: 1, contextTime: m.ctx.currentTime });
+    vi.advanceTimersByTime(10_000);
+    expect(p.active).toBe(1);
+    expect(p.tempoRate).toBe(1.15);
+    expect(m.state[1].tempoFactor).toBeCloseTo(1 / 1.15);
+    await p.playIndex(1);
+    expect(p.tempoRate).toBe(1);
+    expect(m.state[1].tempoFactor).toBe(1);
+  });
+
+  it('does not send manual tempo commands to unsupported decoders', async () => {
+    const m = new FakeMixer();
+    m.metaByLoad = [{ ...META, capabilities: { ...GRID_CAPABILITIES, tempo: false } }];
+    const p = new Player(m);
+    p.setPlaylist(tracks);
+    await p.playIndex(0);
+    expect(p.canAdjustTempo).toBe(false);
+    expect(p.tempoControl()).toMatchObject({ enabled: false, reason: 'This format does not support tempo adjustment.' });
+    p.setTempoRate(1.1);
+    vi.advanceTimersByTime(300);
+    expect(m.last('tempo')).toBeUndefined();
+  });
+
+  it('uses the audible manual tempo for Auto DJ, then settles the next track to its original rate', async () => {
+    const m = new FakeMixer();
+    const p = new Player(m);
+    p.setPlaylist(tracks);
+    p.setAutoDj(true);
+    await p.playIndex(0);
+    await flush();
+    p.setTempoRate(1.2);
+    vi.advanceTimersByTime(90);
+    const audibleFactor = m.state[0].tempoFactor;
+
+    p.startMix();
+    expect(p.mix?.match.factor).toBeCloseTo(audibleFactor);
+    expect(p.canAdjustTempo).toBe(false);
+    m.emit({ type: 'started', deck: 1, contextTime: m.ctx.currentTime });
+    vi.advanceTimersByTime(300);
+    expect(m.state[0].tempoFactor).toBe(audibleFactor);
+    vi.advanceTimersByTime(30_000);
+    expect(p.track?.id).toBe('b');
+    expect(p.tempoRate).toBe(1);
+    expect(m.state[1].tempoFactor).toBe(1);
+  });
+
   it('keeps the incoming song and applies the latest queue after the mix', async () => {
     const m = new FakeMixer();
     const p = new Player(m);

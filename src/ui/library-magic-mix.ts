@@ -8,7 +8,6 @@ export class LibraryMagicMixControls {
   private readonly generate = button('New Mix', 'library-new-mix', 'transitionAuto');
   private readonly options = button('Magic Mix options', 'library-heading-icon', 'more');
   private readonly menu = el('div', 'library-actions-menu');
-  private readonly preload = this.actionButton('preload', 'Preload 8', 'importFile');
   private readonly download = this.actionButton('download', 'Download for offline', 'download');
   private readonly cancel = this.actionButton('cancel', 'Cancel download', 'remove');
 
@@ -25,7 +24,7 @@ export class LibraryMagicMixControls {
     this.menu.id = 'library-magic-options';
     this.menu.setAttribute('role', 'group');
     this.menu.setAttribute('aria-label', 'Magic Mix downloads');
-    this.menu.append(this.preload, this.download, this.cancel);
+    this.menu.append(this.download, this.cancel);
     if (manageDownloads) {
       this.manage.append(el('span', '', 'Manage downloads'));
       this.manage.onclick = () => {
@@ -63,10 +62,9 @@ export class LibraryMagicMixControls {
 
     this.generate.disabled = busy || !onlineAvailable;
     this.options.hidden = tracks.length === 0 && !this.manage.parentNode;
-    this.manage.disabled = busy || downloading;
+    this.manage.disabled = busy;
     if (this.options.hidden) this.closeMenu();
-    this.preload.disabled = busy || downloading || !onlineAvailable || scope.length === 0;
-    this.download.disabled = this.preload.disabled || scope.every(({ id }) => offline.has(id));
+    this.download.disabled = busy || downloading || !onlineAvailable || scope.every(({ id }) => offline.has(id));
     this.cancel.hidden = !downloading;
   }
 

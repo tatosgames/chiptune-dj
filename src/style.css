@@ -66,11 +66,26 @@ button:disabled { opacity: 0.35; cursor: default; transform: none; }
 .transition-badge .icon { width: 13px; height: 13px; }
 .top { position: relative; }
 .top-actions { display: flex; align-items: center; gap: 6px; flex: none; }
+.top:has(.tutorial-open) { display: grid; grid-template-columns: minmax(0, 1fr) 44px minmax(0, 1fr); }
+.top-actions { justify-self: end; }
+.tutorial-open {
+  border-radius: 50%; min-width: 44px; min-height: 44px; padding: 0;
+  font-weight: 700; font-size: 20px; color: var(--accent);
+}
 /* One line on a phone: the title and Auto DJ label never wrap; the title gives way first. */
 .top h1, .autodj > span:not(.transition-badge) { white-space: nowrap; }
 /* Small phones: Auto DJ shows its icon only (the label stays for screen readers). */
-@media (max-width: 379px) {
+@media (max-width: 429px) {
   .autodj > span:not(.transition-badge) { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+}
+@media (max-width: 539px) {
+  .top:has(.update-btn:not([hidden])) .autodj > span:not(.transition-badge) {
+    position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%);
+  }
+}
+@media (max-width: 397px) {
+  .top:has(.update-btn:not([hidden])) .update-btn { position: absolute; left: 0; top: 0; }
+  .top:has(.update-btn:not([hidden])) h1 { margin-left: 52px; }
 }
 /* Small header toggle: lit (the shared pressed style) when volume matching is on, dimmed when off. */
 .normalize { width: 44px; height: 44px; min-height: 0; padding: 0; display: grid; place-items: center; opacity: 0.55; }
@@ -131,6 +146,37 @@ button:disabled { opacity: 0.35; cursor: default; transform: none; }
 }
 
 .now { display: flex; flex-direction: column; gap: 8px; }
+.now.gestures { touch-action: pinch-zoom; user-select: none; -webkit-touch-callout: none; }
+.track-status { display: flex; align-items: center; min-height: 32px; gap: 6px; }
+.track-status .mix { flex: 1; min-width: 0; }
+.track-status .mix:not(.on), .gesture-hint:empty { display: none; }
+.gesture-hint { font-size: 12px; color: #a7afc1; }
+.reset-tempo {
+  margin-left: auto;
+  min-height: 32px;
+  padding: 0 8px;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  color: var(--accent);
+  white-space: nowrap;
+}
+.gesture-feedback {
+  position: absolute;
+  top: 12px;
+  left: 50%;
+  transform: translateX(-50%);
+  pointer-events: none;
+  background: #101114f5;
+  color: var(--accent);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 6px 12px;
+  font-size: 18px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+.gesture-feedback:empty { display: none; }
 .title { font-size: 20px; font-weight: 700; overflow-wrap: anywhere; min-height: 1.2em; }
 .visual { width: 100%; height: 210px; display: block; border-radius: 8px; background: #0b0c0f; }
 .visual-wrap { position: relative; }

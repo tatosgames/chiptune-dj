@@ -88,6 +88,7 @@ export function renderLibraryTrackRow(
   }
 
   const actions = el('div', 'library-track-actions');
+  actions.dataset.tutorial = 'track-actions';
   const play = button(previewing ? `Stop preview of ${track.name}` : `Preview ${track.name}`, 'library-track-action', previewing ? 'pause' : 'play');
   play.dataset.libraryFocus = `preview:${track.id}`;
   play.disabled = !canPlay;

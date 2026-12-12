@@ -50,6 +50,7 @@ function urgent(job: Preparation): boolean {
 /** Shared audio preparation for Magic Mix previews, offline saves and queued remote tracks. */
 export class MagicDownloads {
   private readonly pending = new Map<string, Preparation>();
+  private readonly writes = new Map<string, { audio: MagicAudio; done: Promise<void> }>();
   private readonly ready: ByteLru<string, MagicAudio>;
   private readonly offline = new Set<string>();
   private tracks = new Map<string, CollectionTrack>();
@@ -129,10 +130,6 @@ export class MagicDownloads {
     return copyAudio(await this.request(track, priority, signal));
   }
 
-  async preload(track: CollectionTrack, priority: Priority = 'normal', signal?: AbortSignal): Promise<void> {
-    await this.request(track, priority, signal);
-  }
-
   async save(track: CollectionTrack, signal?: AbortSignal): Promise<void> {
     signal?.throwIfAborted();
     const key = keyOf(track);
@@ -140,6 +137,18 @@ export class MagicDownloads {
     const audio = await this.request(track, 'normal', signal, false);
     signal?.throwIfAborted();
     if (this.stored(track, key)) return;
+    const pending = this.writes.get(key);
+    if (pending) return pending.done;
+    const done = this.persist(track, key, audio);
+    this.writes.set(key, { audio, done });
+    try {
+      await done;
+    } finally {
+      this.writes.delete(key);
+    }
+  }
+
+  private async persist(track: CollectionTrack, key: string, audio: MagicAudio): Promise<void> {
     try {
       await this.storage.saveMagicAudio(key, audio, track.name);
     } catch (error) {
@@ -161,6 +170,8 @@ export class MagicDownloads {
   private async request(track: CollectionTrack, priority: Priority, signal?: AbortSignal, keepReady = true): Promise<MagicAudio> {
     signal?.throwIfAborted();
     const key = keyOf(track);
+    const writing = this.writes.get(key);
+    if (writing) return writing.audio;
     let savedError: unknown;
     if (!this.ready.has(key) && (!this.offlineHydration || this.stored(track, key))) {
       try {
@@ -176,7 +187,7 @@ export class MagicDownloads {
       }
       signal?.throwIfAborted();
     }
-    const cached = this.ready.get(key);
+    const cached = this.ready.get(key) ?? this.writes.get(key)?.audio;
     if (cached) return cached;
 
     return new Promise<MagicAudio>((resolve, reject) => {

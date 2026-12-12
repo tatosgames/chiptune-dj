@@ -101,6 +101,9 @@ export class LibraryView {
   private state = EMPTY;
   private localQuery = '';
   private magicQuery = '';
+  private generatingFrom?: string;
+  private readonly append = button('Add to queue', 'library-append', 'queueAdd');
+  private readonly replace = button('Replace upcoming tracks', 'library-replace', 'queueReplace');
   private matching = false;
   private rowKey = '';
   private chipKey = '';
@@ -116,6 +119,7 @@ export class LibraryView {
         this.magicQuery = '';
         this.localFilters.magic.clear();
         this.setMode('magic');
+        this.generatingFrom = this.state.magicMix?.tracks[0]?.id ?? '';
       }
       this.handlers.onMagicMix?.(action);
     }, handlers.manageDownloads);
@@ -134,20 +138,26 @@ export class LibraryView {
 
     const frame = el('div', 'library-frame');
     const header = el('header', 'library-header');
+    this.dialog.dataset.tutorial = 'library-dialog';
+    this.selection.dataset.tutorial = 'selection';
+    this.magicControls.element.dataset.tutorial = 'magic-controls';
     const heading = el('div', 'library-heading');
     const title = el('h1', '', 'Library');
     title.id = 'library-title';
     const back = button('Back to player', 'library-back', 'patternBack');
+    back.dataset.tutorial = 'return';
     back.onclick = () => this.close();
     heading.append(back, title);
 
     const tabs = el('nav', 'library-tabs');
+    tabs.dataset.tutorial = 'tabs';
     tabs.setAttribute('aria-label', 'Library sections');
     for (const [mode, label] of Object.entries(MODES) as [Exclude<Mode, 'online'>, string][]) {
       const tab = button(label, 'library-tab', mode === 'magic' ? 'transitionAuto' : undefined);
       if (mode === 'magic') tab.append(el('span', '', label));
       tab.onclick = () => this.setMode(mode);
       this.modeButtons.set(mode, tab);
+      if (mode === 'magic') tab.dataset.tutorial = 'magic';
       tabs.append(tab);
     }
 
@@ -233,10 +243,11 @@ export class LibraryView {
     };
     this.preview.setAttribute('aria-label', 'Preview');
     this.preview.append(icon('solo'), this.previewTitle, stop);
-    const append = button('Add to queue', 'library-append', 'queueAdd');
+    const { append, replace } = this;
+    append.append(el('span', '', 'Add to queue'));
     append.title = append.getAttribute('aria-label')!;
     append.onclick = () => this.handlers.onQueue('append', this.mode === 'magic' ? 'magic' : undefined);
-    const replace = button('Replace upcoming tracks', 'library-replace', 'queueReplace');
+    replace.append(el('span', '', 'Replace'));
     replace.title = replace.getAttribute('aria-label')!;
     replace.onclick = () => this.handlers.onQueue('replace', this.mode === 'magic' ? 'magic' : undefined);
     this.selectedCount.setAttribute('aria-live', 'polite');
@@ -259,8 +270,17 @@ export class LibraryView {
     if (this.mode === 'archive' && this.browse.hasPendingQuery) this.browse.scheduleSearch();
   }
 
+  private showMagicSelection(): void {
+    this.scroll.scrollTo({
+      top: this.scroll.scrollHeight,
+      behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'instant' : 'smooth',
+    });
+    this.append.focus({ preventScroll: true });
+  }
+
   close(): void {
     if (!this.dialog.open) return;
+    this.generatingFrom = undefined;
     this.browse.rememberScroll();
     this.browse.cancelSearch();
     this.setFavoritesMenu(false);
@@ -285,6 +305,12 @@ export class LibraryView {
   render(state: LibraryViewState): void {
     this.state = state;
     if (this.dialog.open) this.refreshResults();
+    if (this.generatingFrom !== undefined && !state.magicMix?.busy) {
+      const previous = this.generatingFrom;
+      this.generatingFrom = undefined;
+      if (this.dialog.open && this.mode === 'magic' && !this.selection.hidden &&
+          state.magicMix?.tracks[0]?.id !== previous) this.showMagicSelection();
+    }
   }
 
   private fileInput(multiple: boolean, accept: string, onFiles: (files: File[]) => void): HTMLInputElement {
@@ -331,6 +357,7 @@ export class LibraryView {
     this.setFavoritesMenu(false);
     this.magicControls.closeMenu();
     this.mode = mode;
+    if (mode !== 'magic') this.generatingFrom = undefined;
     this.platforms.scrollLeft = 0;
     for (const [key, tab] of this.modeButtons) {
       if (key === (mode === 'online' ? 'archive' : mode)) tab.setAttribute('aria-current', 'page');
@@ -515,6 +542,8 @@ export class LibraryView {
       this.modeButtons.get('magic')?.focus({ preventScroll: true });
     }
     this.selection.hidden = selected.size === 0;
+    this.selection.classList.toggle('magic-selection', magic);
+    this.append.disabled = this.replace.disabled = !!mix?.busy;
     this.bottom.hidden = !active && this.selection.hidden;
     const selectedText = `${selected.size} selected`;
     if (this.selectedCount.textContent !== selectedText) this.selectedCount.textContent = selectedText;

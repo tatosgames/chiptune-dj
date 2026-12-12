@@ -1,0 +1,120 @@
+.tutorial-spotlight {
+  position: fixed;
+  z-index: 40;
+  inset: 0;
+  pointer-events: none;
+  overflow: hidden;
+}
+
+.tutorial-safe-area {
+  position: absolute;
+  inset: env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left);
+}
+
+.tutorial-shade,
+.tutorial-ring,
+.tutorial-card {
+  position: absolute;
+}
+
+.tutorial-shade {
+  inset: 0;
+  background: rgb(0 0 0 / 75%);
+}
+
+.tutorial-ring {
+  border: 2px solid var(--accent);
+  border-radius: 12px;
+  box-shadow: 0 0 0 200vmax rgb(0 0 0 / 75%);
+}
+
+.tutorial-ring.is-round {
+  border-radius: 50%;
+}
+
+.tutorial-ring::after {
+  content: '';
+  position: absolute;
+  inset: -2px;
+  border-radius: inherit;
+  box-shadow: 0 0 12px 1px var(--accent);
+  animation: tutorial-pulse 1.8s ease-in-out 2;
+  opacity: 0.6;
+}
+
+@keyframes tutorial-pulse {
+  0%, 100% { opacity: 0.45; }
+  50% { opacity: 0.9; }
+}
+
+.tutorial-card {
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--panel);
+  color: var(--text);
+  box-shadow: 0 10px 24px #0009;
+  padding: 8px 14px 14px;
+  overflow: auto;
+  overscroll-behavior: contain;
+  pointer-events: auto;
+}
+
+.tutorial-card-header,
+.tutorial-card-footer {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.tutorial-card-header {
+  margin-bottom: 4px;
+}
+
+.tutorial-card-header span {
+  color: var(--dim);
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.tutorial-card-header progress {
+  flex: 1;
+  min-width: 0;
+  height: 6px;
+  accent-color: var(--accent);
+}
+
+.tutorial-card .tutorial-close {
+  border-color: transparent;
+  background: transparent;
+  font-size: 26px;
+  line-height: 1;
+  padding: 0;
+  margin-right: -6px;
+}
+
+.tutorial-card h2 {
+  margin: 0 0 14px;
+  font-size: 16px;
+  font-weight: 500;
+  line-height: 1.35;
+}
+
+.tutorial-card h2:focus {
+  outline: none;
+}
+
+.tutorial-card-footer {
+  justify-content: space-between;
+}
+
+.tutorial-card .tutorial-continue {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--bg);
+  font-weight: 650;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .tutorial-ring::after { animation: none; }
+}

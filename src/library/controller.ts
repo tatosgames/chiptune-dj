@@ -37,6 +37,7 @@ export class LibraryController {
   private stateLoaded = false;
   private readonly selection = new Set<string>();
   private readonly magicSelection = new Set<string>();
+  private readonly queuedDownloads = new Set<string>();
   private results: CollectionTrack[] = [];
   private onlineTotal = 0;
   private readonly onlineRequest = new LibraryRequest<string>();
@@ -119,6 +120,7 @@ export class LibraryController {
       onExport: () => this.downloadFavorites(),
       onImport: (file) => void this.importFavorites(file),
       manageDownloads: async (edit) => {
+        if (edit && 'clear' in edit) this.magic.action('cancel');
         const list = await this.library.magicDownloads(edit);
         if (edit && !('limit' in edit)) this.magic.clearMessage();
         await this.downloads.refreshOffline(list.files.map(file => file.key));
@@ -272,14 +274,22 @@ export class LibraryController {
   private syncQueue(): void {
     if (this.disposed) return;
     const queuedOnline = new Map(this.state.queuedOnline?.map((track) => [track.id, track]));
+    const downloads: CollectionTrack[] = [];
     const tracks = this.state.queue.flatMap((id) => {
       const entry = this.local.get(id);
       const remote = queuedOnline.get(id);
       if (this.isShort(entry) || this.isShort(remote)) return [];
       if (entry?.playable) return [this.asPlayerTrack(entry, entry)];
+      if (remote && this.queuedDownloads.has(id)) downloads.push(remote);
       return remote ? [{ ...this.playbackTrack(remote, true), waitAtEnd: true }] : [];
     });
     this.player.setPlaylist(tracks);
+    // Only confirmed mixes start downloads. Restoring a queue must not undo storage cleanup.
+    if (this.queuedDownloads.size) {
+      this.queuedDownloads.clear();
+      for (const track of downloads) this.queuedDownloads.add(track.id);
+      this.magic.syncQueue(downloads);
+    }
   }
 
   private updateFiles(imported: LibraryTrack[]): void {
@@ -543,8 +553,10 @@ export class LibraryController {
     }
     const retained = magic && mode === 'replace' ? [current, incoming].filter((id): id is string => !!id) : [];
     (magic ? this.magicSelection : this.selection).clear();
-    this.message = 'Queue updated.';
+    this.message = magic ? '' : 'Queue updated.';
+    if (magic) for (const id of selected) this.queuedDownloads.add(id);
     this.saveQueue((queue) => updateQueue(queue, [...retained, ...selected], mode), draft.filter(({ id }) => !this.local.get(id)?.playable));
+    if (magic) this.screen.close();
     this.render();
   }
 

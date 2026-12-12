@@ -16,7 +16,7 @@ import { positionPlaylist } from './player-playlist';
 import { loadLoudness, loadSubsongs, rememberMeasurement, saveLoudness, saveSubsongs, trackKey } from './player-storage';
 import { planFadeTiming } from './transition-fade';
 import { resolveTransition, swapMasks, type TransitionKind, type TransitionMode } from './transitions';
-import { BEATS_PER_BAR, matchTempo, ROWS_PER_BAR, ROWS_PER_BEAT, rowsPerSecond, secondsForRows, type TempoMatch } from './tempo';
+import { BEATS_PER_BAR, deckBpm, matchTempo, ROWS_PER_BAR, ROWS_PER_BEAT, rowsPerSecond, secondsForRows, type TempoMatch } from './tempo';
 
 /** What the player needs from the audio side (the real Mixer, or a fake in tests). */
 export interface MixerPort {
@@ -116,6 +116,10 @@ export interface PlayerView {
 }
 
 const SETTLE_STEPS = 24;
+export const MIN_TEMPO_RATE = 0.8;
+export const MAX_TEMPO_RATE = 1.2;
+const TEMPO_RAMP_SECONDS = 0.18;
+const TEMPO_STEP_SECONDS = 0.015;
 /** A silent opening shorter than this is not worth a jump through the worker. */
 const MIN_CUED_INTRO_MS = 250;
 
@@ -162,6 +166,7 @@ export class Player {
   private recoveredTrackId: string | null = null;
   private needsResume = false;
   private fadeInDeck: DeckId | null = null;
+  private manualTempo: { target: number; applied: number; from: number; started: number; lastStep: number } | null = null;
   private readonly clock: PlayerClock;
   private listeners = new Set<() => void>();
   private trackChange = new Set<(index: number) => void>();
@@ -188,6 +193,90 @@ export class Player {
 
   get playlist(): readonly Track[] {
     return this.tracks;
+  }
+
+  get canAdjustTempo(): boolean {
+    return this.tempoUnavailableReason() === '';
+  }
+
+  private tempoUnavailableReason(): string {
+    const meta = this.mixer.meta[this.active];
+    const state = this.mixer.state[this.active];
+    if (this.mix) return 'Tempo is unavailable during a transition.';
+    if (!meta || !state.loaded || this.loading || this.waitingAtEnd || this.processorUnavailable) {
+      return 'Tempo is available when a track is ready.';
+    }
+    if (!capabilitiesOf(meta).tempo) return 'This format does not support tempo adjustment.';
+    if (!onGrid(meta) && state.loopPattern) return 'Turn off the loop to adjust the tempo.';
+    return '';
+  }
+
+  get tempoRate(): number {
+    return this.manualTempo?.target ?? 1 / this.mixer.state[this.active].tempoFactor;
+  }
+
+  tempoControl(): { bpm: number; original: number; enabled: boolean; reason: string } {
+    const { info } = this.mixer.state[this.active];
+    const original = deckBpm(this.mixer.meta[this.active], info, 1);
+    const reason = this.tempoUnavailableReason() || (original ? '' : 'The original BPM is not available yet.');
+    return { bpm: original * this.tempoRate, original, enabled: !reason, reason };
+  }
+
+  setBpm(bpm: number): void {
+    const control = this.tempoControl();
+    if (control.enabled) this.setTempoRate(bpm / control.original);
+  }
+
+  resetTempo(): void {
+    if (!this.canAdjustTempo) return;
+    this.applyTempoImmediately(1);
+    this.changed();
+  }
+
+  private applyTempoImmediately(rate: number): void {
+    this.clock.cancel('settle');
+    const now = this.mixer.ctx.currentTime;
+    this.manualTempo = { target: rate, applied: rate, from: rate, started: now, lastStep: now };
+    this.mixer.send({ type: 'tempo', deck: this.active, factor: 1 / rate });
+  }
+
+  setTempoRate(rate: number): void {
+    if (!this.canAdjustTempo || !Number.isFinite(rate)) return;
+    const target = Math.max(MIN_TEMPO_RATE, Math.min(MAX_TEMPO_RATE, rate));
+    if (target === this.tempoRate) return;
+    const deck = this.active;
+    const now = this.mixer.ctx.currentTime;
+    const previous = this.manualTempo;
+    const applied = previous?.applied ?? 1 / this.mixer.state[deck].tempoFactor;
+    const continuing = previous !== null && this.clock.pending('settle');
+    this.manualTempo = {
+      target,
+      applied,
+      from: applied,
+      started: continuing ? previous.lastStep : now,
+      lastStep: continuing ? previous.lastStep : now,
+    };
+    if (!continuing) this.clock.run('settle', (time) => {
+      const ramp = this.manualTempo;
+      if (!ramp || deck !== this.active) return null;
+      const elapsed = time - ramp.started;
+      const fraction = Math.min(1, (elapsed + 1e-8) / TEMPO_RAMP_SECONDS);
+      if (time > ramp.lastStep) {
+        // Engines accept an inverse rate. Interpolating the rate makes the audible BPM change linearly.
+        ramp.applied = fraction === 1 ? ramp.target : ramp.from + (ramp.target - ramp.from) * fraction;
+        ramp.lastStep = time;
+        this.mixer.send({ type: 'tempo', deck, factor: 1 / ramp.applied });
+      }
+      return fraction === 1 ? null : Math.min(time + TEMPO_STEP_SECONDS, ramp.started + TEMPO_RAMP_SECONDS);
+    });
+    this.changed();
+  }
+
+  /** Freeze the current musical rate before handing control of the deck to a transition or load. */
+  private holdManualTempo(): void {
+    if (!this.manualTempo) return;
+    this.clock.cancel('settle');
+    this.manualTempo.target = this.manualTempo.applied;
   }
 
   view(): PlayerView {
@@ -272,6 +361,7 @@ export class Player {
     this.currentPreparation?.abort();
     const controller = this.currentPreparation = prefetched?.controller ?? new AbortController();
     this.loading = true;
+    this.holdManualTempo();
     this.recovering = false;
     this.recoveredTrackId = null;
     this.retryTrackId = null;
@@ -294,6 +384,7 @@ export class Player {
       const result = await this.prepareTrack(this.active, track, current, prefetched?.bytes, controller.signal);
       if (!current() || !result) return;
       const { meta, retry } = result;
+      this.manualTempo = null;
       if (retry) reportError(retry.error, 'player.playIndex', { track: track.name, alternative: 'retry' }, 'recovered');
       this.resetChannels(meta.channels);
       if (fadeIn) {
@@ -367,6 +458,7 @@ export class Player {
 
   /** Interrupts pending loads and transitions before starting a new playback session. */
   stop(): void {
+    this.holdManualTempo();
     if (this.waitingAtEnd) this.error = null;
     this.currentLoadToken++;
     this.currentPreparation?.abort();
@@ -495,6 +587,10 @@ export class Player {
       return;
     }
     const row = Math.floor(position / ROWS_PER_BEAT) * ROWS_PER_BEAT;
+    if (this.manualTempo && this.clock.pending('settle')) {
+      // Bring the live deck to the selected rate before cueing the same song at that rate.
+      this.applyTempoImmediately(this.manualTempo.target);
+    }
     this.cancelMix();
     if (!live.playing) {
       this.mixer.send({ type: 'jump', deck: from, order, row, quantize: 'now' });
@@ -517,12 +613,12 @@ export class Player {
       if (this.mix !== mix) return;
       this.clock.cancel('settle');
       mix.phase = 'waiting';
-      mix.match.factor = this.mixer.state[from].tempoFactor;
+      mix.match.factor = this.manualTempo ? 1 / this.manualTempo.applied : this.mixer.state[from].tempoFactor;
       this.mixer.send({ type: 'tempo', deck: to, factor: mix.match.factor });
       this.mixer.send({ type: 'jump', deck: to, order, row, quantize: 'now' });
       this.mixer.send({ type: 'muteMask', deck: to, muted: this.effectiveMutes() });
       if (this.mixer.state[from].loopPattern) this.mixer.send({ type: 'loopPattern', deck: to, enabled: true, order });
-      this.mixer.send({ type: 'play', deck: to, syncTo: from, quantize: 'beat', matchTempo: true });
+      this.mixer.send({ type: 'play', deck: to, syncTo: from, quantize: 'beat', matchTempo: !this.manualTempo });
       this.changed();
     } catch (err) {
       if (this.mix !== mix) return;
@@ -539,10 +635,12 @@ export class Player {
     if (!onGrid(this.mixer.meta[this.active])) {
       // Console tracks have no patterns: loop two bars of audio, from the track's BPM when known.
       if (this.mix) return;
+      if (!s.loopPattern) this.holdManualTempo();
       const bpm = this.track?.bpm;
       const measured = this.mixer.meta[this.active]?.analysis?.beat;
-      const beat = measured ? (measured.periodMs / 1000) * s.tempoFactor
-        : bpm && bpm.min > 0 && Math.abs(bpm.max - bpm.min) < 0.5 ? (60 / bpm.min) * s.tempoFactor : 0;
+      const factor = this.manualTempo ? 1 / this.manualTempo.applied : s.tempoFactor;
+      const beat = measured ? (measured.periodMs / 1000) * factor
+        : bpm && bpm.min > 0 && Math.abs(bpm.max - bpm.min) < 0.5 ? (60 / bpm.min) * factor : 0;
       this.mixer.send({ type: 'loopPattern', deck: this.active, enabled: !s.loopPattern, ...(beat ? { seconds: loopSeconds(beat) } : {}) });
       return;
     }
@@ -778,6 +876,8 @@ export class Player {
     if (trackId === null || this.clock.pending('pause')) return;
     const index = this.tracks.findIndex(({ id }) => id === trackId);
     if (index < 0) return;
+    this.holdManualTempo();
+    this.manualTempo = null;
     this.mixer.send({ type: 'unload', deck: this.active });
     this.active = this.idle;
     this.index = index;
@@ -883,6 +983,7 @@ export class Player {
     }
     if (!track || this.recoveredTrackId === track.id) {
       if (processor) {
+        this.holdManualTempo();
         this.cancelMix();
         this.invalidateNext();
         this.clock.cancel('pause');
@@ -904,6 +1005,7 @@ export class Player {
     const current = () => token === this.currentLoadToken;
     this.recovering = true;
     this.loading = true;
+    this.holdManualTempo();
     this.recoveredTrackId = track.id;
     this.clock.cancel('pause');
     this.clock.cancel('settle');
@@ -917,6 +1019,7 @@ export class Player {
       if (!current()) return;
       await this.loadDeck(deck, track, audio);
       if (!current()) return;
+      if (this.manualTempo) this.mixer.send({ type: 'tempo', deck, factor: 1 / this.manualTempo.applied });
       this.mixer.setDeckGain(deck, 1);
       this.mixer.send({ type: 'muteMask', deck, muted: this.effectiveMutes() });
       const restored = info && this.mixer.restorePosition ? await this.mixer.restorePosition(deck, info).catch(() => false) : false;
@@ -953,6 +1056,7 @@ export class Player {
   /** Starts the incoming deck in sync with the live one, tempo-matched when the BPMs are close enough. */
   startMix(quantize: Quantize = 'pattern'): void {
     if (this.mix || !this.nextReady || this.preparedNextId === null || this.clock.pending('pause')) return;
+    this.holdManualTempo();
     const from = this.active;
     const to = this.idle;
     const match = this.tempoMatch(from, to);
@@ -1012,7 +1116,8 @@ export class Player {
   }
 
   /** Beats per second a deck plays at its tempo factor (or at `factor`), 0 when unknown. */
-  private beatRate(deck: DeckId, factor = this.mixer.state[deck].tempoFactor): number {
+  private beatRate(deck: DeckId, factor = deck === this.active && this.manualTempo
+    ? 1 / this.manualTempo.applied : this.mixer.state[deck].tempoFactor): number {
     const info = this.mixer.state[deck].info;
     const meta = this.mixer.meta[deck];
     if (onGrid(meta)) return info ? rowsPerSecond(info.bpm, info.speed) / ROWS_PER_BEAT / factor : 0;
@@ -1106,7 +1211,8 @@ export class Player {
     this.invalidateNext();
     this.applyQueuedPlaylist(this.track, outgoing?.id);
     this.releaseRetainedTrack();
-    this.settleTempo(mix.match.factor);
+    if (!mix.seek) this.manualTempo = null;
+    if (!this.manualTempo) this.settleTempo(mix.match.factor);
     if (!mix.seek) {
       this.resetChannels(this.mixer.meta[this.active]?.channels ?? 0);
       this.emitTrackChange();

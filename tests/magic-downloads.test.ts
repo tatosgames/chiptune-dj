@@ -227,6 +227,28 @@ describe('Magic Mix audio downloads', () => {
     expect(disk.saveMagicAudio).toHaveBeenCalledTimes(1);
   });
 
+  it('shares one download and storage write across overlapping saves and playback', async () => {
+    const disk = storage();
+    const song = track('song');
+    const source = {
+      download: vi.fn(async () => new Uint8Array([3]).buffer),
+      companions: vi.fn(async () => ({})),
+    };
+    const stored = deferred<void>();
+    disk.saveMagicAudio.mockImplementationOnce(() => stored.promise);
+    const downloads = new MagicDownloads(disk, source, () => undefined, () => {});
+    await downloads.setTracks([song]);
+    const background = downloads.save(song);
+    const offline = downloads.save(song);
+    await vi.waitFor(() => expect(disk.saveMagicAudio).toHaveBeenCalledOnce());
+    const audio = await downloads.prepare(song, 'high');
+    expect(new Uint8Array(audio.data)[0]).toBe(3);
+    stored.resolve();
+    await Promise.all([background, offline]);
+    expect(source.download).toHaveBeenCalledOnce();
+    expect(disk.saveMagicAudio).toHaveBeenCalledOnce();
+  });
+
   it('cancels pending saves without interrupting playback waiting for the same track', async () => {
     const [song, other, queued] = ['song', 'other', 'queued'].map(track);
     const one = deferred<ArrayBuffer>();

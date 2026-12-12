@@ -6,7 +6,7 @@ import type { MagicDownloads } from './magic-downloads';
 import { selectMagicTracks } from './magic-selection';
 import type { MagicSelectionRequest } from './magic-selection-worker';
 
-export type MagicMixAction = 'generate' | 'preload' | 'download' | 'cancel';
+export type MagicMixAction = 'generate' | 'download' | 'cancel';
 
 export interface MagicMixViewState {
   tracks: CollectionTrack[];
@@ -29,10 +29,8 @@ interface MagicMixHost {
 }
 
 export const MAGIC_MIX_SIZE = 64;
-const PRELOAD_SIZE = 8;
 
 interface DownloadBatch {
-  offline: boolean;
   tracks: CollectionTrack[];
   completed: Set<string>;
   fullMix: boolean;
@@ -80,6 +78,9 @@ export class MagicMix {
   private tracks: CollectionTrack[] = [];
   private busy = false;
   private batch?: DownloadBatch;
+  private queue: readonly CollectionTrack[] = [];
+  private readonly queueAttempted = new Set<string>();
+  private queueRequest?: { id: string; controller: AbortController };
   private message = '';
   private generation?: AbortController;
   private disposed = false;
@@ -87,13 +88,13 @@ export class MagicMix {
   constructor(
     private readonly archive: Pick<LibraryArchive, 'sampleMagicMix'>,
     private readonly downloads: Pick<MagicDownloads, 'setTracks' | 'readyIds' | 'offlineIds' |
-      'waitingForRateLimit' | 'preload' | 'save'>,
+      'waitingForRateLimit' | 'save'>,
     private readonly host: MagicMixHost,
   ) {}
 
   async restore(tracks: CollectionTrack[]): Promise<void> {
     if (this.disposed) return;
-    this.cancelBatch(false);
+    this.cancelBatch();
     this.tracks = tracks.slice(0, MAGIC_MIX_SIZE);
     await this.downloads.setTracks(this.tracks);
   }
@@ -105,7 +106,61 @@ export class MagicMix {
   dispose(): void {
     this.disposed = true;
     this.generation?.abort();
-    this.cancelBatch(false);
+    this.cancelBatch();
+    this.queueRequest?.controller.abort();
+    this.queue = [];
+    this.queueAttempted.clear();
+  }
+
+  syncQueue(tracks: readonly CollectionTrack[]): void {
+    if (this.disposed) return;
+    this.queue = tracks.filter((track) => track.playable && !track.unavailable &&
+      !isShortTrack(this.host.measured(track).durationMs));
+    const ids = new Set(this.queue.map(({ id }) => id));
+    for (const id of this.queueAttempted) {
+      if (!ids.has(id)) this.queueAttempted.delete(id);
+    }
+    if (this.queueRequest && !ids.has(this.queueRequest.id)) this.queueRequest.controller.abort();
+    this.pumpQueue();
+  }
+
+  private pumpQueue(): void {
+    if (this.disposed || this.queueRequest || !this.host.online()) return;
+    const track = this.queue.find(({ id }) => !this.queueAttempted.has(id));
+    if (!track) return;
+    this.queueAttempted.add(track.id);
+    const controller = new AbortController();
+    this.queueRequest = { id: track.id, controller };
+    void this.downloadQueuedTrack(track, controller.signal);
+  }
+
+  private async downloadQueuedTrack(track: CollectionTrack, signal: AbortSignal): Promise<void> {
+    try {
+      await this.downloads.save(track, signal);
+    } catch (error) {
+      if (!signal.aborted) {
+        if (!this.host.online()) this.queueAttempted.delete(track.id);
+        else reportError(error, 'library.magicMix.queueDownload', { id: track.id });
+      }
+    } finally {
+      this.queueRequest = undefined;
+      this.pumpQueue();
+      if (!this.disposed) this.host.changed();
+    }
+  }
+
+  private get queueDownloading(): boolean {
+    return (!!this.queueRequest && !this.queueRequest.controller.signal.aborted) ||
+      this.queue.some(({ id }) => !this.queueAttempted.has(id));
+  }
+
+  private cancelDownloads(): void {
+    if (!this.batch && !this.queueDownloading) return;
+    this.cancelBatch();
+    for (const { id } of this.queue) this.queueAttempted.add(id);
+    this.queueRequest?.controller.abort();
+    this.message = 'Download paused.';
+    this.host.changed();
   }
 
   view(): MagicMixViewState {
@@ -120,12 +175,14 @@ export class MagicMix {
         playable: track.playable && (online || readySet.has(track.id)),
       })),
       busy: this.busy,
-      downloading: !!this.batch,
-      savingOffline: this.batch?.offline ?? false,
+      downloading: !!this.batch || this.queueDownloading,
+      savingOffline: !!this.batch || this.queueDownloading,
       ready,
       offline: this.downloads.offlineIds().filter((id) => ids.has(id)),
       message: this.downloads.waitingForRateLimit()
-        ? 'Server limit reached. Downloads will resume automatically.' : this.message || undefined,
+        ? 'Server limit reached. Downloads will resume automatically.'
+        : !online && this.queueDownloading ? 'Waiting for a connection. Downloads will resume automatically.'
+          : this.message || undefined,
     };
   }
 
@@ -137,19 +194,25 @@ export class MagicMix {
     if (this.disposed) return;
     switch (action) {
       case 'generate': void this.generate(); break;
-      case 'preload': void this.runBatch(false, selected); break;
-      case 'download': void this.runBatch(true, selected); break;
-      case 'cancel': this.cancelBatch(); break;
+      case 'download': this.runBatch(selected); break;
+      case 'cancel': this.cancelDownloads(); break;
     }
   }
 
   connectionChanged(): void {
+    const online = this.host.online();
+    if (online) this.pumpQueue();
+    else if (this.queueRequest && !this.queueRequest.controller.signal.aborted) {
+      this.queueAttempted.delete(this.queueRequest.id);
+      this.queueRequest.controller.abort();
+    }
     const batch = this.batch;
-    if (!batch) return;
-    if (this.host.online()) {
-      if (!batch.controller) void this.download(batch);
-    } else {
-      this.waitForConnection(batch, new AppError('NETWORK_FAILED', 'Connection to the download source was lost.'));
+    if (batch) {
+      if (online) {
+        if (!batch.controller) void this.download(batch);
+      } else {
+        this.waitForConnection(batch, new AppError('NETWORK_FAILED', 'Connection to the download source was lost.'));
+      }
     }
   }
 
@@ -180,7 +243,7 @@ export class MagicMix {
         // Adding to the queue while the worker runs must not commit an already queued track.
       } while (tracks.some(({ id }) => queued.has(id)));
       if (tracks.length < MAGIC_MIX_SIZE) throw new AppError('CORRUPT_FILE', 'Not enough tracks to create a full mix.');
-      this.cancelBatch(false);
+      this.cancelBatch();
       this.tracks = tracks;
       this.host.save(tracks);
       await this.downloads.setTracks(tracks);
@@ -193,13 +256,12 @@ export class MagicMix {
     }
   }
 
-  private runBatch(offline: boolean, selected?: ReadonlySet<string>): void {
+  private runBatch(selected?: ReadonlySet<string>): void {
     if (this.batch || this.busy) return;
     const eligible = this.eligibleTracks();
-    const scoped = selected ? eligible.filter(({ id }) => selected.has(id)) : eligible;
-    const tracks = offline ? scoped : scoped.slice(0, PRELOAD_SIZE);
+    const tracks = selected ? eligible.filter(({ id }) => selected.has(id)) : eligible;
     if (!tracks.length) return;
-    const batch = this.batch = { offline, tracks, completed: new Set<string>(), fullMix: tracks.length === eligible.length };
+    const batch = this.batch = { tracks, completed: new Set<string>(), fullMix: tracks.length === eligible.length };
     this.message = '';
     this.host.changed();
     if (this.host.online()) void this.download(batch);
@@ -215,63 +277,52 @@ export class MagicMix {
   }
 
   private async download(batch: DownloadBatch): Promise<void> {
-    const { offline, tracks, completed, fullMix } = batch;
+    const { tracks, completed, fullMix } = batch;
     const controller = batch.controller = new AbortController();
     const pending = tracks.filter(({ id }) => !completed.has(id));
     this.message = '';
     this.host.changed();
-    const prepare = (track: CollectionTrack) => offline
-      ? this.downloads.save(track, controller.signal)
-      : this.downloads.preload(track, 'normal', controller.signal);
     try {
       let next = 0;
       const run = async () => {
         while (next < pending.length && !controller.signal.aborted) {
           const track = pending[next++];
           try {
-            await prepare(track);
+            await this.downloads.save(track, controller.signal);
             if (!controller.signal.aborted) completed.add(track.id);
           } catch (error) {
             if (controller.signal.aborted) return;
             if (!this.host.online() || (error instanceof AppError && error.code === 'STORAGE_FAILED')) throw error;
-            reportError(error, 'library.magicMix.batchTrack', { id: track.id, offline });
+            reportError(error, 'library.magicMix.batchTrack', { id: track.id });
           }
         }
       };
       await Promise.all([run(), run()]);
       if (controller.signal.aborted) return;
-      const available = new Set(offline ? this.downloads.offlineIds() : this.downloads.readyIds());
+      const available = new Set(this.downloads.offlineIds());
       const count = tracks.filter(({ id }) => available.has(id)).length;
-      if (offline) {
-        this.message = count < tracks.length ? 'Some tracks are still missing. Try again to continue.'
-          : fullMix ? 'Mix saved for offline listening.' : 'Selection saved for offline listening.';
-      } else {
-        this.message = count === tracks.length ? 'Upcoming tracks ready.' : `${count} of ${tracks.length} upcoming tracks ready.`;
-      }
+      this.message = count < tracks.length ? 'Some tracks are still missing. Try again to continue.'
+        : fullMix ? 'Mix saved for offline listening.' : 'Selection saved for offline listening.';
       if (batch.interruption) {
         reportError(batch.interruption, 'library.magicMix.download', { alternative: 'resume-missing-tracks', ready: count }, 'recovered');
       }
     } catch (error) {
       if (!controller.signal.aborted) {
         if (!this.host.online()) this.waitForConnection(batch, error);
-        else this.message = reportError(error, `library.magicMix.${offline ? 'download' : 'preload'}`,
+        else this.message = reportError(error, 'library.magicMix.download',
           { ready: completed.size }, 'failed').message;
       }
     } finally {
       if (this.batch === batch && batch.controller === controller) {
-        this.cancelBatch(false);
+        this.cancelBatch();
         this.host.changed();
       }
     }
   }
 
-  private cancelBatch(notify = true): void {
+  private cancelBatch(): void {
     if (!this.batch) return;
     this.batch.controller?.abort();
     this.batch = undefined;
-    if (notify) {
-      this.message = 'Download paused.';
-      this.host.changed();
-    }
   }
 }

@@ -33,7 +33,6 @@ function setup() {
   };
   const downloads = {
     setTracks: vi.fn(async (_tracks: readonly CollectionTrack[]) => {}),
-    preload: vi.fn(async (_track: CollectionTrack, _priority?: 'normal' | 'high', _signal?: AbortSignal) => {}),
     save: vi.fn(async (_track: CollectionTrack, _signal?: AbortSignal) => {}),
     readyIds: vi.fn((): string[] => []),
     offlineIds: vi.fn((): string[] => []),
@@ -51,16 +50,16 @@ function setup() {
 }
 
 describe('Magic Mix selection', () => {
-  it('omits short tracks from the saved draft view, preload and fresh mix', async () => {
+  it('omits short tracks from the saved draft view, queue downloads and fresh mix', async () => {
     const { mix, downloads, archive, save, measured } = setup();
     const short = remote(0);
     const atLimit = { ...remote(1), durationMs: 20_000 };
     measured.mockImplementation((track) => track.id === short.id ? { ...track, durationMs: 19_999 } : track);
     await mix.restore([short, atLimit]);
     expect(mix.view().tracks).toEqual([atLimit]);
-    mix.action('preload');
+    mix.syncQueue([short, atLimit]);
     await vi.waitFor(() => expect(mix.view().downloading).toBe(false));
-    expect(downloads.preload.mock.calls.map(([track]) => track.id)).toEqual([atLimit.id]);
+    expect(downloads.save.mock.calls.map(([track]) => track.id)).toEqual([atLimit.id]);
     await mix.restore([]);
     archive.sampleMagicMix.mockResolvedValueOnce(draft(65));
     mix.action('generate');
@@ -86,7 +85,6 @@ describe('Magic Mix selection', () => {
     expect(archive.sampleMagicMix).toHaveBeenCalledOnce();
     expect(save).toHaveBeenCalledExactlyOnceWith(tracks);
     expect(downloads.setTracks).toHaveBeenLastCalledWith(tracks);
-    expect(downloads.preload).not.toHaveBeenCalled();
     expect(downloads.save).not.toHaveBeenCalled();
   });
 
@@ -153,17 +151,57 @@ describe('Magic Mix selection', () => {
     });
   });
 
-  it('preloads up to eight selected tracks in draft order', async () => {
+  it('downloads all queued tracks in queue order without scheduling them again on unchanged sync', async () => {
     const { mix, downloads } = setup();
     const tracks = draft(64);
     await mix.restore(tracks);
-    const selected = tracks.filter((_, i) => i % 2).slice(0, 10);
-    const targeted = selected.slice(0, 8);
-    downloads.readyIds.mockReturnValue(targeted.slice(0, 5).map(({ id }) => id));
-    mix.action('preload', new Set(selected.map(({ id }) => id).reverse()));
+    const queued = tracks.filter((_, i) => i % 2).slice(0, 10).reverse();
+    mix.syncQueue(queued);
+    mix.syncQueue(queued);
     await vi.waitFor(() => expect(mix.view().downloading).toBe(false));
-    expect(downloads.preload.mock.calls.map(([track]) => track)).toEqual(targeted);
-    expect(mix.view().message).toBe('5 of 8 upcoming tracks ready.');
+    mix.syncQueue(queued);
+    expect(downloads.save.mock.calls.map(([track]) => track)).toEqual(queued);
+  });
+
+  it('keeps queue downloads independent of a new draft and resumes only pending tracks online', async () => {
+    const { mix, downloads, online } = setup();
+    const tracks = draft(3);
+    await mix.restore(tracks);
+    downloads.save.mockImplementationOnce(async () => {});
+    downloads.save.mockImplementationOnce((_track, signal) =>
+      new Promise((_resolve, reject) => signal?.addEventListener('abort', () => reject(signal.reason), { once: true })));
+    mix.syncQueue(tracks);
+    await vi.waitFor(() => expect(downloads.save).toHaveBeenCalledTimes(2));
+    mix.action('generate');
+    await vi.waitFor(() => expect(mix.view().busy).toBe(false));
+    const interrupted = downloads.save.mock.calls[1][1];
+    expect(interrupted?.aborted).toBe(false);
+    online.mockReturnValue(false);
+    mix.connectionChanged();
+    expect(interrupted?.aborted).toBe(true);
+    expect(mix.view().message).toBe('Waiting for a connection. Downloads will resume automatically.');
+    online.mockReturnValue(true);
+    mix.connectionChanged();
+    await vi.waitFor(() => expect(mix.view().downloading).toBe(false));
+    expect(downloads.save.mock.calls.map(([{ id }]) => id)).toEqual([tracks[0].id, tracks[1].id, tracks[1].id, tracks[2].id]);
+  });
+
+  it('skips removed queue tracks and keeps a cancelled queue paused on sync', async () => {
+    const { mix, downloads, online } = setup();
+    const [active, removed, remaining] = draft(3);
+    downloads.save.mockImplementation((_track, signal) =>
+      new Promise((_resolve, reject) => signal?.addEventListener('abort', () => reject(signal.reason), { once: true })));
+    mix.syncQueue([active, removed, remaining]);
+    mix.syncQueue([remaining]);
+    expect(downloads.save.mock.calls[0][1]?.aborted).toBe(true);
+    await vi.waitFor(() => expect(downloads.save.mock.calls.map(([{ id }]) => id)).toEqual([active.id, remaining.id]));
+    mix.action('cancel');
+    expect(downloads.save.mock.calls[1][1]?.aborted).toBe(true);
+    mix.syncQueue([remaining]);
+    online.mockReturnValue(true);
+    mix.connectionChanged();
+    expect(mix.view().downloading).toBe(false);
+    expect(downloads.save).toHaveBeenCalledTimes(2);
   });
 
   it('downloads the selected tracks and leaves unavailable entries in the draft for retry', async () => {
@@ -219,32 +257,32 @@ describe('Magic Mix selection', () => {
     expect(mix.view().message).toBe('Server limit reached. Downloads will resume automatically.');
   });
 
-  it('keeps a new preload active when the cancelled offline download finishes late', async () => {
+  it('keeps a new offline download active when the cancelled batch finishes late', async () => {
     const { mix, downloads } = setup();
     const track = remote(0);
     await mix.restore([track]);
     let finishDownload!: () => void;
-    let finishPreload!: () => void;
+    let finishReplacement!: () => void;
     downloads.save.mockImplementationOnce(() => new Promise((resolve) => { finishDownload = resolve; }));
-    downloads.preload.mockImplementationOnce(() => new Promise((resolve) => { finishPreload = resolve; }));
+    downloads.save.mockImplementationOnce(() => new Promise((resolve) => { finishReplacement = resolve; }));
 
     mix.action('download');
     expect(mix.view()).toMatchObject({ downloading: true, savingOffline: true });
     mix.action('cancel');
     expect(mix.view()).toMatchObject({ downloading: false, savingOffline: false, message: 'Download paused.' });
-    mix.action('preload');
-    expect(mix.view()).toMatchObject({ downloading: true, savingOffline: false });
+    mix.action('download');
+    expect(mix.view()).toMatchObject({ downloading: true, savingOffline: true });
 
     finishDownload();
     // Let the cancelled batch finish before releasing the replacement batch.
     await new Promise<void>((resolve) => setTimeout(resolve, 0));
-    expect(mix.view()).toMatchObject({ downloading: true, savingOffline: false });
+    expect(mix.view()).toMatchObject({ downloading: true, savingOffline: true });
     expect(mix.view().message).toBeUndefined();
 
-    downloads.readyIds.mockReturnValue([track.id]);
-    finishPreload();
+    downloads.offlineIds.mockReturnValue([track.id]);
+    finishReplacement();
     await vi.waitFor(() => expect(mix.view()).toMatchObject({
-      downloading: false, savingOffline: false, message: 'Upcoming tracks ready.',
+      downloading: false, savingOffline: false, message: 'Mix saved for offline listening.',
     }));
   });
 });
