@@ -57,8 +57,9 @@ function mountPlayer() {
     showStartError(error);
     return;
   }
-  const player = new Player(mixer, !benchmarkMode);
-  const collection = benchmarkMode ? undefined : new LibraryController(new Library(), player, mixer);
+  const library = benchmarkMode ? undefined : new Library();
+  const player = new Player(mixer, !benchmarkMode, library?.bundledTitles);
+  const collection = library && new LibraryController(library, player, mixer);
   const lifetime = new AbortController();
   const { signal } = lifetime;
   const disconnect: (() => void)[] = [];

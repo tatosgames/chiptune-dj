@@ -112,6 +112,7 @@ Console tracks show position by elapsed time. The first time one loads, its beat
 | Channel strip | Tap the meter for Mute or the headphones for Solo. Swipe horizontally across either row to apply the first channel's new state to every channel crossed. Multiple solos can play together. Removing the last solo restores previous mutes. |
 | Unmute all (speaker) | Clear all mutes and solos in one tap. |
 | Auto DJ | Preloads the next track and mixes it in at the end of the current one's music (analysed intro and outro). Hold the button, or right-click it, to pick the transition: automatic (chosen from the energy of both ends, the tempo match and the key), fade, filter, echo out, cut on the beat or channel swap |
+| Fader | Moves to the next track by hand; it only goes right. Released halfway, it stays there, or completes by itself with Auto DJ on. At the end only the new track plays and the fader returns to the start. The button next to it picks the transition (shared with Auto DJ). **SYNC** starts the new track on the beat at the current BPM; off, it starts at once at its own BPM. |
 | Speaker (header) | Volume matching on/off: every track is brought to the same loudness (measured on the notes' audio while the next track waits, or during the first minute of playback), remembered per track |
 | Key chip (Camelot code, e.g. 8A) | Key of the playing track, read from its notes; in the library, Matching songs sorts by BPM and harmonic key |
 | + File | Adds files from the phone to the library |

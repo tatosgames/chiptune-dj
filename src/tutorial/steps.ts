@@ -21,7 +21,7 @@ export const steps: readonly Step[] = [
   },
   { text: 'Magic Mix picks tracks for you.', targets: ['magic-controls', 'magic'], library: true },
   { text: 'Play, pause or skip tracks here.', targets: ['transport'] },
-  { text: 'BPM sets the track speed.', targets: ['tempo-panel', 'tempo'] },
+  { text: 'BPM sets the track speed.', targets: ['tempo'] },
   { text: 'The timeline lets you jump through the music.', targets: ['timeline'] },
   { text: 'Loop repeats a section until you turn it off.', targets: ['loop'] },
   {

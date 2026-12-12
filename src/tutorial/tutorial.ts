@@ -21,7 +21,7 @@ export class Tutorial {
     if (dialog) this.observer.observe(dialog, {
       attributes: true, attributeFilter: ['open', 'hidden'], childList: true, subtree: true,
     });
-    for (const name of ['tempo-panel', 'transitions', 'next', 'loop', 'channels', 'transport']) {
+    for (const name of ['transitions', 'next', 'loop', 'channels', 'transport']) {
       const el = find(name);
       if (el) this.observer.observe(el, {
         attributes: true, attributeFilter: ['hidden', 'disabled'], childList: name === 'channels', subtree: name === 'transport',

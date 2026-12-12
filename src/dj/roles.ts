@@ -12,7 +12,9 @@
 export type ChannelRole =
   | 'drums' | 'percussion' | 'bass' | 'piano' | 'bells' | 'organ' | 'guitar' | 'strings'
   | 'choir' | 'brass' | 'reed' | 'flute' | 'lead' | 'pad' | 'fx' | 'ethnic';
-export type VoiceWave = 'square' | 'triangle' | 'saw' | 'noise' | 'wavetable' | 'fm' | 'sample';
+/** Waveform when known, otherwise the decoder's hardware or synth family. */
+export type VoiceWave = 'square' | 'triangle' | 'saw' | 'noise' | 'wavetable' | 'fm' | 'sample'
+  | 'psg' | 'sid' | 'v2' | 'ay' | 'beeper';
 
 /** Share of a channel's notes that must agree on one role. */
 const AGREE = 0.7;
@@ -62,7 +64,7 @@ export function roleFromProgram(program: number): ChannelRole | null {
 }
 
 /** Chip voice type from the decoder's voice name, or null when the name does not tell. */
-export function waveFromVoiceName(name: string): VoiceWave | null {
+export function waveFromVoiceName(name: string, format?: string): VoiceWave | null {
   if (/^(?:square|pulse)\b/i.test(name)) return 'square';
   if (/^triangle\b/i.test(name)) return 'triangle';
   if (/^saw\b/i.test(name)) return 'saw';
@@ -70,6 +72,11 @@ export function waveFromVoiceName(name: string): VoiceWave | null {
   if (/^wave$/i.test(name)) return 'wavetable'; // Game Boy wave channel (numbered "Wave n" voices are other chips)
   if (/^fm\b/i.test(name)) return 'fm';
   if (/^(?:dmc|pcm|adpcm|dsp)\b/i.test(name)) return 'sample';
+  if (/^PSG\b/i.test(name)) return 'psg';
+  if (/^SID \d+$/i.test(name)) return 'sid';
+  if (/^V2 \d+$/i.test(name)) return 'v2';
+  if (format === 'AY' && /^Wave \d+$/i.test(name)) return 'ay';
+  if (/^Beeper$/i.test(name)) return 'beeper';
   return null;
 }
 

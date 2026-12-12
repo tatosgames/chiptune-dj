@@ -252,7 +252,8 @@ button:disabled { opacity: 0.35; cursor: default; transform: none; }
 .strip .vu {
   position: absolute;
   inset: 0 0 36px;
-  background: linear-gradient(to top, var(--accent), rgba(124, 242, 196, 0.25));
+  --meter: var(--role, var(--voice, var(--accent)));
+  background: linear-gradient(to top, var(--meter), color-mix(in srgb, var(--meter) 25%, transparent));
   transform: scaleY(0);
   transform-origin: bottom;
   transition: transform 90ms linear;
@@ -278,10 +279,10 @@ button:disabled { opacity: 0.35; cursor: default; transform: none; }
   pointer-events: none;
 }
 .strip .tags .icon { width: 16px; height: 16px; }
-.strip .tags .wave { width: 13px; height: 13px; color: var(--dim); }
-.strip .tags .fm { font-size: 10px; font-weight: 700; letter-spacing: .02em; }
+.strip .tags .wave { color: var(--voice); }
+.strip .tags .icon.wave { width: 13px; height: 13px; }
+.strip .tags .badge { font-size: 10px; font-weight: 700; letter-spacing: .02em; }
 .strip .tags .role { color: var(--role); }
-.strip[data-role] .vu { background: linear-gradient(to top, var(--role), color-mix(in srgb, var(--role) 25%, transparent)); }
 .strip[data-role="drums"] { --role: #ff9f5a; }
 .strip[data-role="percussion"] { --role: #ffc48a; }
 .strip[data-role="bass"] { --role: #b18cff; }

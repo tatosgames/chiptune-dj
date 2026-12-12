@@ -153,6 +153,19 @@ describe('Player with Auto DJ', () => {
   beforeEach(() => vi.useFakeTimers());
   afterEach(() => vi.useRealTimers());
 
+  it('resolves bundled paths without rewriting imported names, custom titles or track IDs', () => {
+    const file = 'it/TRK - Power Lines.it';
+    const player = new Player(new FakeMixer(), false, new Map([[file, 'powerln']]));
+    player.setPlaylist([
+      { ...tracks[0], name: file },
+      { ...tracks[1], name: file, source: 'local' },
+      { ...tracks[2], name: 'AC/DC' },
+    ]);
+    expect(player.playlist.map(({ id, name }) => [id, name])).toEqual([
+      ['a', 'powerln'], ['b', file], ['c', 'AC/DC'],
+    ]);
+  });
+
   it('can stop a pending load and start a fresh track afterwards', async () => {
     const mixer = new FakeMixer();
     const player = new Player(mixer);
@@ -1381,6 +1394,25 @@ describe('Manual fader', () => {
     player.releaseFader();
     mixer.emit({ type: 'pattern', deck: 0, pos: 4, contextTime: mixer.ctx.currentTime });
     expect(mixer.last('loopPattern')).toMatchObject({ deck: 0, enabled: true, order: 4 });
+  });
+
+  it('loops the ending of a console track and still completes with a full-length fade', async () => {
+    const mixer = new FakeMixer();
+    mixer.metaByLoad = [{ ...META, format: 'SPC', capabilities: { ...GRID_CAPABILITIES, grid: false } }];
+    const player = new Player(mixer);
+    player.setTransition('fade');
+    player.setPlaylist(tracks);
+    await player.playIndex(0);
+    await drag(mixer, player, 0.5);
+    player.releaseFader();
+    const state = { ...mixer.state[0], info: info({ timeMs: 118_000 }) };
+    mixer.emit({ type: 'state', deck: 0, state });
+    mixer.emit({ type: 'state', deck: 0, state: { ...state, loopPattern: true } });
+    expect(mixer.sent.filter(({ type }) => type === 'loopPattern')).toEqual([
+      expect.objectContaining({ deck: 0, enabled: true, seconds: 4 }),
+    ]);
+    player.setAutoDj(true);
+    expect(mixer.moves.at(-1)).toMatchObject({ target: 1, seconds: 2 });
   });
 
   it('completes by itself when the outgoing track ends without a loop', async () => {

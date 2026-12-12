@@ -52,7 +52,12 @@ export class DjFader {
     slider.append(icon('patternBack'), rail, icon('patternForward'));
     slider.onpointerdown = (event) => this.press(event);
     slider.onpointermove = (event) => this.move(event);
-    slider.onpointerup = slider.onpointercancel = slider.onlostpointercapture = (event) => {
+    slider.onpointerup = (event) => {
+      // A quick release can land further than the last move event.
+      this.move(event);
+      if (this.drag?.pointerId === event.pointerId) this.release();
+    };
+    slider.onpointercancel = slider.onlostpointercapture = (event) => {
       if (this.drag?.pointerId === event.pointerId) this.release();
     };
     slider.onkeydown = (event) => this.key(event);

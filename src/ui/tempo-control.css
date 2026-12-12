@@ -1,6 +1,7 @@
-.now-meta { position: relative; }
-
-.tempo-control {
+.tempo-control:not([hidden]) {
+  display: flex;
+  min-height: 44px;
+  align-items: center;
   flex: none;
   font-variant-numeric: tabular-nums;
 }
@@ -8,9 +9,9 @@
 .tempo-trigger {
   min-height: 32px;
   padding: 0 9px;
-  border-color: rgb(124 242 196 / 0.25);
+  border-color: rgb(124 242 196 / 25%);
   border-radius: 999px;
-  background: rgb(124 242 196 / 0.08);
+  background: rgb(124 242 196 / 8%);
   color: var(--accent);
   font-size: 12px;
   font-weight: 700;
@@ -22,66 +23,40 @@
   color: var(--bg);
 }
 
-.tempo-panel {
-  position: absolute;
-  z-index: 31;
-  inset: calc(100% + 6px) 0 auto auto;
-  display: grid;
-  gap: 8px;
-  width: min(100%, 280px);
-  padding: 8px 12px 12px;
-  border: 1px solid var(--line);
-  border-radius: 12px;
-  background: var(--panel);
-  box-shadow: 0 12px 32px rgb(0 0 0 / 0.55);
-  touch-action: auto;
-}
-
-.tempo-panel[hidden], .tempo-reason[hidden] { display: none; }
-
-.tempo-panel header, .tempo-footer {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-}
-
-.tempo-panel header { font-weight: 700; }
-
-.tempo-close {
-  padding: 0;
+.tempo-trigger:disabled {
   background: transparent;
   border-color: transparent;
+  color: var(--dim);
+  opacity: 1;
+  cursor: default;
+}
+
+.tempo-control:has(.tempo-panel:not([hidden])) { flex: 1; min-width: 0; }
+.tempo-control:has(.tempo-panel:not([hidden])) ~ * { display: none; }
+
+.tempo-panel:not([hidden]) {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  align-items: center;
+}
+
+.tempo-panel button {
+  min-width: 44px;
+  min-height: 44px;
+  border: 0;
+  background: transparent;
+  padding: 0;
   font-size: 22px;
 }
 
-.tempo-adjustment {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  color: var(--accent);
-  font-weight: 700;
-}
-
-.tempo-adjustment button, .tempo-footer button { color: var(--text); }
-.tempo-panel button[aria-disabled='true'] { opacity: 0.35; cursor: default; transform: none; }
-
 .tempo-panel input {
-  width: 100%;
-  min-height: 28px;
+  flex: 1;
+  min-width: 0;
+  height: 44px;
   margin: 0;
   accent-color: var(--accent);
   cursor: pointer;
   touch-action: pan-y;
 }
-
-.tempo-panel input:disabled { cursor: default; }
 .tempo-panel input:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-
-.tempo-footer, .tempo-reason {
-  color: var(--dim);
-  font-size: 13px;
-}
-
-.tempo-reason { margin: 0; }

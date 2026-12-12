@@ -189,7 +189,11 @@ export class Player {
   private listeners = new Set<() => void>();
   private trackChange = new Set<(index: number) => void>();
 
-  constructor(private mixer: MixerPort, private persistMeasurements = true) {
+  constructor(
+    private mixer: MixerPort,
+    private persistMeasurements = true,
+    private readonly bundledTitles?: ReadonlyMap<string, string>,
+  ) {
     this.loudness = new Map(persistMeasurements ? Object.entries(loadLoudness()) : []);
     this.subsongs = persistMeasurements ? loadSubsongs() : new Map();
     this.clock = new PlayerClock(mixer.ctx);
@@ -330,13 +334,18 @@ export class Player {
   }
 
   setPlaylist(tracks: readonly Track[]): void {
+    // Direct playlists can supply the bundled asset path in place of its display title.
+    const playlist = tracks.map(track => {
+      const name = track.source === 'set' && this.bundledTitles?.get(track.name);
+      return name ? { ...track, name } : track;
+    });
     if (this.mix) {
       // The audio already points at the current pair. A queue edit must not change its incoming track.
-      this.queuedPlaylist = [...tracks];
+      this.queuedPlaylist = playlist;
       return;
     }
     const previous = this.tracks.slice(this.index + 1);
-    this.assignPlaylist([...tracks], this.track);
+    this.assignPlaylist(playlist, this.track);
     const next = this.tracks.slice(this.index + 1);
     if (previous.length !== next.length || previous.some(({ id }, index) => id !== next[index].id)) {
       this.invalidateNext(true);
@@ -1178,10 +1187,12 @@ export class Player {
   }
 
   private planFade(mix: MixInfo) {
-    const { info, tempoFactor } = this.mixer.state[mix.from];
+    const { info, tempoFactor, loopPattern } = this.mixer.state[mix.from];
     const outgoing = this.mixer.meta[mix.from];
+    // A console track that repeats its ending does not run out of time.
+    const endless = !!mix.manual && loopPattern && !onGrid(outgoing);
     return planFadeTiming({
-      info, grid: onGrid(outgoing), outgoing: outgoing?.analysis, incoming: this.mixer.meta[mix.to]?.analysis,
+      info: info && endless ? { ...info, timeMs: 0 } : info, grid: onGrid(outgoing), outgoing: outgoing?.analysis, incoming: this.mixer.meta[mix.to]?.analysis,
       outgoingFactor: tempoFactor, incomingFactor: mix.match.factor, seek: !!mix.seek,
       kind: this.kindOf(mix), fadePatterns: this.settings.fadePatterns,
     });

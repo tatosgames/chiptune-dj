@@ -71,11 +71,20 @@ const ROLE_LABELS: Record<ChannelRole, string> = {
   organ: 'organ', guitar: 'guitar', strings: 'strings', choir: 'choir and voice', brass: 'brass',
   reed: 'saxophone and reeds', flute: 'flute and pipes', lead: 'synth lead', pad: 'synth pad', fx: 'effects', ethnic: 'world instrument',
 };
-const WAVE_ICONS: Record<Exclude<VoiceWave, 'fm'>, IconName> = {
-  square: 'waveSquare', triangle: 'waveTriangle', saw: 'waveSaw', noise: 'waveNoise', wavetable: 'waveSine', sample: 'waveSample',
-};
-const WAVE_LABELS: Record<VoiceWave, string> = {
-  square: 'square wave', triangle: 'triangle wave', saw: 'saw wave', noise: 'noise', wavetable: 'wavetable', fm: 'FM', sample: 'samples',
+type VoiceTag = { label: string; color: string } & ({ icon: IconName } | { badge: string });
+const VOICE_TAGS: Record<VoiceWave, VoiceTag> = {
+  square: { label: 'square wave', icon: 'waveSquare', color: '#67ccff' },
+  triangle: { label: 'triangle wave', icon: 'waveTriangle', color: '#b59aff' },
+  saw: { label: 'saw wave', icon: 'waveSaw', color: '#ffac62' },
+  noise: { label: 'noise', icon: 'waveNoise', color: '#ffda66' },
+  wavetable: { label: 'wavetable', icon: 'waveSine', color: '#739cff' },
+  sample: { label: 'samples', icon: 'waveSample', color: '#50ddca' },
+  fm: { label: 'FM', badge: 'FM', color: '#fa87da' },
+  psg: { label: 'PSG', badge: 'PSG', color: '#91df88' },
+  sid: { label: 'SID', badge: 'SID', color: '#d8a1ff' },
+  v2: { label: 'V2 synth', badge: 'V2', color: '#ff8479' },
+  ay: { label: 'AY', badge: 'AY', color: '#87b9ff' },
+  beeper: { label: 'Beeper', badge: 'BEEP', color: '#ffbf52' },
 };
 
 export class View {
@@ -338,7 +347,7 @@ export class View {
     this.songSelect.onchange = () => this.player.setSubsong(Number(this.songSelect.value));
     this.mixBanner.append(this.mixIcon, this.mixText);
     const status = el('div', 'track-status');
-    this.resetTempo.onclick = () => this.player.setTempoRate(1);
+    this.resetTempo.onclick = () => this.player.resetTempo();
     // A fast swipe can suppress the next synthesized click. Handle a touch release
     // inside Reset directly and prevent a second click after the button disappears.
     this.resetTempo.ontouchend = (event) => {
@@ -403,7 +412,7 @@ export class View {
     };
     listCard.append(this.queueProgress, this.list, this.queueToggle, tools, input);
 
-    this.root.append(top, now, transport, pattern, this.channels, this.error, this.fader.element, listCard);
+    this.root.append(top, now, transport, this.fader.element, pattern, this.channels, this.error, listCard);
   }
 
   private bindChannelGesture(button: HTMLButtonElement, ch: number, mode: 'muted' | 'solo') {
@@ -592,18 +601,19 @@ export class View {
     strip.tags.replaceChildren();
     if (role) strip.root.dataset.role = role;
     else delete strip.root.dataset.role;
-    if (wave === 'fm') strip.tags.append(el('span', 'wave fm', 'FM'));
-    else if (wave) {
-      const w = icon(WAVE_ICONS[wave]);
+    const voice = wave && VOICE_TAGS[wave];
+    if (voice) {
+      strip.root.style.setProperty('--voice', voice.color);
+      const w = 'icon' in voice ? icon(voice.icon) : el('span', 'badge', voice.badge);
       w.classList.add('wave');
       strip.tags.append(w);
-    }
+    } else strip.root.style.removeProperty('--voice');
     if (role) {
       const r = icon(ROLE_ICONS[role]);
       r.classList.add('role');
       strip.tags.append(r);
     }
-    const what = [role ? ROLE_LABELS[role] : '', wave ? WAVE_LABELS[wave] : ''].filter(Boolean).join(', ');
+    const what = [role ? ROLE_LABELS[role] : '', voice?.label].filter(Boolean).join(', ');
     strip.hit.setAttribute('aria-label', `Mute channel ${ch + 1}${what ? ` (${what})` : ''}`);
     strip.hit.title = what;
   }

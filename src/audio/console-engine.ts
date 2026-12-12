@@ -145,7 +145,10 @@ export class ConsoleEngine implements DeckEngine {
     this.duration = reported > 0 ? Math.min(MAX_DURATION_MS, reported) : DEFAULT_DURATION_MS;
     const count = ex.dj_mute && ex.dj_voices ? Math.min(MAX_VOICES, Math.max(0, ex.dj_voices(this.context))) : 0;
     this.channels = Array.from({ length: count }, () => ({ volume: 0, note: -1, instrument: 0, eventNote: 0, eventIns: 0 }));
-    const waves = Array.from({ length: count }, (_, i) => waveFromVoiceName(this.cString(ex.dj_voice_name?.(this.context, i) ?? 0, 32)));
+    const waves = Array.from({ length: count }, (_, i) => {
+      const name = this.cString(ex.dj_voice_name?.(this.context, i) ?? 0, 32);
+      return waveFromVoiceName(name, this.format);
+    });
     const length = Math.ceil(this.duration / (1000 * SEGMENT_SECONDS));
     const orderRows = Array.from({ length }, (_, i) =>
       Math.min(SEGMENT_SECONDS, Math.ceil(this.duration / 1000) - i * SEGMENT_SECONDS));

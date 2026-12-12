@@ -54,9 +54,18 @@ describe('chip voices', () => {
     expect(waveFromVoiceName('FM 2')).toBe('fm');
     expect(waveFromVoiceName('DSP 4')).toBe('sample');
     expect(waveFromVoiceName('ADPCM 1')).toBe('sample');
-    expect(waveFromVoiceName('PSG')).toBeNull();
     expect(roleFromWave('noise')).toBe('drums');
     expect(roleFromWave('square')).toBeNull();
+  });
+
+  it('identifies decoder families without assigning an instrument or guessing a waveform', () => {
+    const voices = [
+      waveFromVoiceName('PSG'), waveFromVoiceName('SID 3'), waveFromVoiceName('V2 16'),
+      waveFromVoiceName('Wave 2', 'AY'), waveFromVoiceName('Beeper', 'AY'),
+    ];
+    expect(voices).toEqual(['psg', 'sid', 'v2', 'ay', 'beeper']);
+    expect(voices.map(roleFromWave)).toEqual([null, null, null, null, null]);
+    expect(waveFromVoiceName('Wave 2', 'NSF')).toBeNull();
   });
 });
 

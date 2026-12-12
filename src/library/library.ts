@@ -155,6 +155,12 @@ function writeFile(db: IDBDatabase, file: StoredFile): Promise<void> {
 
 /** Tracks from the bundled set (public/set) plus files the user added, kept in IndexedDB. */
 export class Library {
+  private readonly titlesByFile = new Map<string, string>();
+
+  get bundledTitles(): ReadonlyMap<string, string> {
+    return this.titlesByFile;
+  }
+
   private db: Promise<IDBDatabase> | null = null;
   private magicDb: Promise<IDBDatabase> | null = null;
   private readonly cache: ByteLru<string, MagicAudio>;
@@ -248,6 +254,7 @@ export class Library {
       }[]; dependencies?: { file: string }[]; musicdisks?: { id: string; title: string }[] };
       const knownCompanions = new Set(dependencies?.map(({ file }) => file));
       const releaseTitles = new Map(musicdisks?.map(({ id, title }) => [id, title]));
+      this.titlesByFile.clear();
       return tracks.filter(({ bytes }) => archiveAudioSizeAllowed(bytes)).map((track) => {
         const file = track.file;
         const releases = track.musicdisks?.map(({ id }) => releaseTitles.get(id)).filter(Boolean).join(' · ');
@@ -265,8 +272,10 @@ export class Library {
         onAsset?.(id, url);
         const estimate = track.tempo?.bpm;
         const companionPaths = track.dependencies;
+        const name = titleFromFile(track.name);
+        this.titlesByFile.set(file, name);
         return {
-          id, name: titleFromFile(track.name), ext, platform: track.platform, game: track.game,
+          id, name, ext, platform: track.platform, game: track.game,
           artist: track.artist, description: [track.catalog_path, releases].filter(Boolean).join(' · ') || undefined,
           source: 'catalog', playable: supportedFormat(ext),
           page: chiptunePage(track.id),
