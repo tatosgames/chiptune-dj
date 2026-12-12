@@ -429,7 +429,7 @@ export class MidiEngine implements DeckEngine {
       };
     });
     const analysis = finishAnalysis(steps, -1, this.lanes.length, histogram.detect());
-    analysis.roles = tally.roles();
+    Object.assign(analysis, tally.classify());
     return analysis;
   }
 

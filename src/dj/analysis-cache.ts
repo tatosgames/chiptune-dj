@@ -4,9 +4,9 @@
  */
 import type { TrackAnalysis } from './analysis';
 
-/** `.2`: track lengths now include the fade, and NSF and GBS files start with the song they name. */
-const KEY = 'chiptune-dj.audio-analysis.2';
-const OLD_KEYS = ['chiptune-dj.audio-analysis'];
+/** `.3`: gain note profiles and role confidence from the meters used during the same render. */
+const KEY = 'chiptune-dj.audio-analysis.3';
+const OLD_KEYS = ['chiptune-dj.audio-analysis', 'chiptune-dj.audio-analysis.2'];
 /** Oldest analyses are dropped past this many tracks (each is a few kilobytes). */
 const MAX = 150;
 

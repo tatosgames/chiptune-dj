@@ -65,6 +65,29 @@ describe('audio analysis', () => {
     expect(analyze(noise).beat).toBeUndefined();
   });
 
+  it('estimates roles from stable pitched notes and ignores vibrato and channels with an existing role', () => {
+    const analyzer = new AudioAnalyzer(RATE, [null, null, null, 'drums', null]);
+    const block = new Float32Array(128);
+    for (let frame = 0; frame < 12 * RATE; frame += block.length) {
+      const step = Math.floor(frame / (RATE / 4));
+      const bass = 24 + [0, 3, 5, 7][step % 4];
+      const sounding = frame % (RATE / 4) < RATE / 8;
+      analyzer.addAudio(block, block, block.length);
+      analyzer.addMeters([
+        { volume: sounding ? 32 : 0, note: bass },
+        { volume: 32, note: 24 + Math.floor(frame / (6 * block.length)) % 2 },
+        { volume: 32, note: -1 },
+        { volume: sounding ? 32 : 0, note: bass },
+        { volume: 32, note: 24 },
+      ], block.length);
+    }
+
+    const { roles, roleConfidence } = analyzer.finish(12000, 10);
+    expect(roles).toEqual(['bass', null, null, null, null]);
+    expect(roleConfidence?.[0]).toBeGreaterThan(0);
+    expect(roleConfidence?.slice(1)).toEqual([0, 0, 0, 0]);
+  });
+
   it.each([
     ['spc/SNS - Super Mario Kart - 21 Rainbow Road - ~146 BPM.spc', 146.5],
     ['spc/SNS - Super Mario Kart - 07 Mario Circuit - ~132 BPM.spc', 132],

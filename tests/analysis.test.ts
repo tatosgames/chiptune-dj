@@ -30,6 +30,21 @@ function song(orders: { density: number; silentRows?: number; fx?: [number, numb
 const ROW_MS = (6 * 2500) / 125; // 120 ms
 
 describe('track analysis', () => {
+  it('uses transposed pitches and remembered instruments without overriding named parts', () => {
+    const source = song([{ density: 2 }, { density: 2 }], {
+      pitch: (_, note) => note - 25,
+      instrumentName: ins => ins === 2 ? 'GTR90' : '',
+    });
+    for (let ch = 0; ch < 2; ch++) {
+      for (let i = 0; i < 16; i++) {
+        source.track(i >> 3, ch).set([49 + i % 4, i === 0 ? ch + 1 : 0], (i % 8) * 16);
+      }
+    }
+    const analysis = analyzePatterns(source);
+    expect(analysis.roles).toEqual(['bass', 'guitar', null, null]);
+    expect(analysis.roleConfidence).toEqual([0.8, 1, 0, 0]);
+  });
+
   it('walks the song in play order and finds the loop', () => {
     const a = analyzePatterns(song([
       { density: 1 }, { density: 2 }, { density: 4 }, { density: 4 }, { density: 4, fx: [0x0b, 2] }, { density: 4 },

@@ -1,6 +1,6 @@
 /**
  * Renders a console track and measures it for the Auto DJ (src/dj/audio-analysis.ts): beat grid, intro, outro and key.
- * Runs in src/audio/engine-worker.ts, off the audio thread.
+ * The same render also measures note patterns for voice roles. Runs in src/audio/engine-worker.ts, off the audio thread.
  */
 import { ConsoleEngine } from './console-engine';
 import { KEEP_MAX_BYTES } from './engine-image';
@@ -48,7 +48,7 @@ export function analyzeConsoleTrack(request: Omit<AnalysisRequest, 'id'>): Track
       keep(key, engine);
       return undefined;
     }
-    const analyzer = new AudioAnalyzer(RATE);
+    const analyzer = new AudioAnalyzer(RATE, meta.roles);
     const frames = Math.ceil((meta.durationMs / 1000) * RATE);
     for (let done = 0; done < frames && !engine.ended; done += FRAMES) {
       const { left, right } = engine.render(FRAMES);

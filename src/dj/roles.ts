@@ -1,6 +1,6 @@
 /**
- * What each channel plays (instrument family), shown as an icon on its strip. One fixed answer per channel for the whole song, and only
- * when the file says so clearly: a channel without enough evidence gets no role rather than a guess.
+ * One role per channel for the whole song. A clear instrument vote takes precedence
+ * over tentative NoteProfile estimates for otherwise unidentified parts.
  *
  * - MIDI: channel 10 is drums; otherwise the General MIDI family of the program most of the channel's notes use
  *   (piano, organ, guitar, brass...), or a note range that stays below C3 (absolute pitch is reliable in MIDI).
@@ -9,6 +9,8 @@
  * - Console chips: the voice type is fixed by the hardware (square, triangle, noise, FM, samples); a noise voice is
  *   percussion.
  */
+import type { NoteProfile, RoleEstimate } from './note-profile';
+
 export type ChannelRole =
   | 'drums' | 'percussion' | 'bass' | 'piano' | 'bells' | 'organ' | 'guitar' | 'strings'
   | 'choir' | 'brass' | 'reed' | 'flute' | 'lead' | 'pad' | 'fx' | 'ethnic';
@@ -28,14 +30,15 @@ const BASS_BELOW = 48;
 const NAME_ROLES: [RegExp, ChannelRole][] = [
   [/(?:kick|snare|\bsn[ar]?\b|sna[\W\d]|hi-?hat|\bo?hh\b|\bc?hh\b|\bhats?\b|cymb|crash|\bride\b|\btoms?\b|tom\d|drums?|clap|\brim\b|rimshot|\bbd\b|\bsd\b|\b(?:808|909)\b)/i, 'drums'],
   [/\b(?:perc(?:ussion)?|cowbell|conga|bongo|shaker|tambo\w*|timpani|timp|wood ?block|agogo|taiko|triangle)\b/i, 'percussion'],
-  [/\b(?:bass|bas|sub ?bass|slap)\b/i, 'bass'],
-  [/\b(?:piano|pno|e-?piano|epiano|rhodes|wurli\w*|clav\w*|harpsi\w*)\b/i, 'piano'],
+  [/\b(?:bass|bas|(?:sub|synth) ?bass|slap)\b/i, 'bass'],
+  [/\b(?:piano|pno|e-?piano|epiano|rhodes|wurli\w*|clav\w*|(?:night ?)?harpsi\w*)\b/i, 'piano'],
   [/\b(?:organ|orgn|org|accordion|harmonium)\b/i, 'organ'],
   [/\b(?:bells?|glock\w*|vibra\w*|marimba|xylo\w*|celest\w*|chimes?|music ?box|kalimba)\b/i, 'bells'],
-  [/\b(?:guitar|gtr|guit|dist(?:ortion)?|overdrive|acoustic|nylon|pluck)\b/i, 'guitar'],
-  [/\b(?:strings?|strngs?|str|violin|viola|cello|fiddle|harp|pizz\w*|ensemble|ens)\b/i, 'strings'],
+  [/\b(?:guitar|gtr|guit|dist(?:ortion)?|overdrive|acoustic|nylon|pluck|pwrcrd|power ?chord)\b/i, 'guitar'],
+  [/\b(?:jaw ?harp|sitar|shamisen|koto|banjo)\b/i, 'ethnic'],
+  [/\b(?:strings?|strngs?|str|str(?:ing)? ?sect(?:ion)?|violin|viola|cello|fiddle|harp|pizz\w*|ensemble|ens)\b/i, 'strings'],
   [/\b(?:choir|voice|vox|vocal|aah|ooh|sing\w*)\b/i, 'choir'],
-  [/\b(?:brass|trumpet|trp|tpt|horns?|trombone|tbn|tuba)\b/i, 'brass'],
+  [/\b(?:brass(?: ?sect(?:ion)?)?|trumpet|trp|tpt|horns?|trombone|tbn|tuba)\b/i, 'brass'],
   [/\b(?:sax\w*|clarinet|clar|oboe|bassoon)\b/i, 'reed'],
   [/\b(?:flute|piccolo|recorder|pan ?pipes?|ocarina|whistle)\b/i, 'flute'],
   [/\b(?:pads?)\b/i, 'pad'],
@@ -45,7 +48,7 @@ const NAME_ROLES: [RegExp, ChannelRole][] = [
 
 /** Role from an instrument name, or null when the name says nothing (most names are a single word or a greeting). */
 export function roleFromName(name: string): ChannelRole | null {
-  const n = name.replace(/[_.\-:]+/g, ' ');
+  const n = name.replace(/[_.\-:]+/g, ' ').replace(/([a-z])(?=\d+\b)/gi, '$1 ');
   for (const [pattern, role] of NAME_ROLES) if (pattern.test(n)) return role;
   return null;
 }
@@ -110,15 +113,31 @@ export class RoleTally {
   }
 
   roles(): (ChannelRole | null)[] {
-    return this.votes.map((votes, ch) => {
+    return this.classify().roles;
+  }
+
+  classify(profiles?: readonly NoteProfile[]) {
+    const estimates = this.votes.map((votes, ch): RoleEstimate | null => {
       const n = this.notes[ch];
       if (n < MIN_NOTES) return null;
-      let agreed: ChannelRole | null = null;
-      for (const [role, count] of votes) if (count >= n * AGREE) agreed = role;
+      let agreed: RoleEstimate | null = null;
+      for (const [role, count] of votes) {
+        if (count >= n * AGREE) agreed = { role, confidence: count / n };
+      }
       // A pitched part that stays below C3 is the bass line, whatever instrument plays it.
       const low = this.pitched[ch] >= MIN_NOTES && this.low[ch] >= this.pitched[ch] * 0.85;
-      if (low && agreed !== 'drums' && agreed !== 'percussion' && agreed !== 'fx') return 'bass';
-      return agreed;
+      if (low && agreed?.role !== 'drums' && agreed?.role !== 'percussion' && agreed?.role !== 'fx') {
+        return { role: 'bass', confidence: this.low[ch] / this.pitched[ch] };
+      }
+      if (agreed) return agreed;
+      // Do not turn conflicting named instruments into a single inferred role.
+      if (votes.size > 1) return null;
+      const estimate = profiles?.[ch]?.estimate(n);
+      return estimate && (!votes.size || votes.has(estimate.role)) ? estimate : null;
     });
+    return {
+      roles: estimates.map(e => e?.role ?? null),
+      roleConfidence: estimates.map(e => e?.confidence ?? 0),
+    };
   }
 }

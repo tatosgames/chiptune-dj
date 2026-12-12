@@ -28,3 +28,19 @@ it('coalesces analysis writes, keeps immediate reads and flushes once on pagehid
   vi.runAllTimers();
   expect(setItem).toHaveBeenCalledTimes(2);
 });
+
+it('refreshes analyses saved before voice roles were measured', async () => {
+  const store = new Map([
+    ['chiptune-dj.audio-analysis.2', JSON.stringify([['old', { steps: [], intro: {}, outro: {} }]])],
+    ['chiptune-dj.audio-analysis.3', JSON.stringify([['new', { steps: [], intro: {}, outro: {}, roles: ['bass'], roleConfidence: [0.75] }]])],
+  ]);
+  vi.stubGlobal('localStorage', {
+    getItem: (key: string) => store.get(key),
+    removeItem: (key: string) => store.delete(key),
+  });
+  const { audioAnalysis } = await import('../src/dj/analysis-cache');
+
+  expect(audioAnalysis('old')).toBeUndefined();
+  expect(store.has('chiptune-dj.audio-analysis.2')).toBe(false);
+  expect(audioAnalysis('new')).toMatchObject({ roles: ['bass'], roleConfidence: [0.75] });
+});

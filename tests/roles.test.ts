@@ -29,6 +29,23 @@ describe('roleFromName', () => {
   it('says nothing for names without a clear word', () => {
     for (const name of ['', 'greetings to all', 'basic', 'ambassador', 'snap shot', 'stunning', 'random', 'hello.mod by xyz', 'sample 12']) expect(roleFromName(name)).toBeNull();
   });
+
+  it('reads compact tracker aliases and numbered sample names', () => {
+    expect(roleFromName('BRASSSECT G3')).toBe('brass');
+    expect(roleFromName('GTR90(Elect.)')).toBe('guitar');
+    expect(roleFromName('PWRCRD1')).toBe('guitar');
+    expect(roleFromName('Deep Bass2')).toBe('bass');
+    expect(roleFromName('SynthBass06')).toBe('bass');
+    expect(roleFromName('NightHarpsicord')).toBe('piano');
+    expect(roleFromName('Jawharp')).toBe('ethnic');
+    expect(roleFromName('StringSect7')).toBe('strings');
+  });
+
+  it('ignores ambiguous samples and credits with embedded fragments', () => {
+    for (const name of ['33-HI.WAV', 'TECHN~46.WAV', 'GTRacing90', 'Bass2line', 'brasssectional', 'BassHunter']) {
+      expect(roleFromName(name)).toBeNull();
+    }
+  });
 });
 
 describe('roleFromProgram', () => {

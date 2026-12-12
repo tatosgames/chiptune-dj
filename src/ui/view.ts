@@ -568,7 +568,7 @@ export class View {
 
     const channels = info?.channels ?? 0;
     if (channels !== this.strips.length) this.buildStrips(channels);
-    const roles = meta?.roles ?? meta?.analysis?.roles;
+    const analysis = meta?.analysis;
     const waves = meta?.waves;
     const hasSolo = v.solo.some(Boolean);
     this.unmuteBtn.disabled = !hasSolo && !v.muted.some(Boolean);
@@ -586,7 +586,9 @@ export class View {
         strip.vu.style.transform = `scaleY(${level})`;
       }
       strip.note.textContent = !c || c.volume <= 0 ? '···' : c.note >= 0 ? noteName(c.note) : '♪';
-      this.showTags(strip, ch, roles?.[ch] ?? null, waves?.[ch] ?? null);
+      const fixed = meta?.roles?.[ch];
+      this.showTags(strip, ch, fixed ?? analysis?.roles?.[ch] ?? null, waves?.[ch] ?? null,
+        fixed ? undefined : analysis?.roleConfidence?.[ch]);
     }
 
     this.error.textContent = v.error ?? this.lastError;
@@ -594,11 +596,13 @@ export class View {
   }
 
   /** Role icon and chip voice type of a channel, drawn over the top right corner; nothing when unknown. */
-  private showTags(strip: View['strips'][number], ch: number, role: ChannelRole | null, wave: VoiceWave | null) {
-    const key = `${role}|${wave}`;
+  private showTags(strip: View['strips'][number], ch: number, role: ChannelRole | null, wave: VoiceWave | null, confidence?: number) {
+    const key = `${role}|${wave}|${confidence}`;
     if (strip.shown === key) return;
     strip.shown = key;
     strip.tags.replaceChildren();
+    const tentative = !!role && confidence !== undefined && confidence < 0.85;
+    strip.root.classList.toggle('tentative', tentative);
     if (role) strip.root.dataset.role = role;
     else delete strip.root.dataset.role;
     const voice = wave && VOICE_TAGS[wave];
@@ -613,7 +617,9 @@ export class View {
       r.classList.add('role');
       strip.tags.append(r);
     }
-    const what = [role ? ROLE_LABELS[role] : '', voice?.label].filter(Boolean).join(', ');
+    const name = role ? ROLE_LABELS[role] : '';
+    const label = tentative ? `Possible ${name} (${Math.floor(confidence * 100)}% confidence)` : name;
+    const what = [label, voice?.label].filter(Boolean).join(', ');
     strip.hit.setAttribute('aria-label', `Mute channel ${ch + 1}${what ? ` (${what})` : ''}`);
     strip.hit.title = what;
   }

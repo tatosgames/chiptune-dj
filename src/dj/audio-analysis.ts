@@ -1,13 +1,15 @@
 /**
  * Auto DJ analysis for engines that only give audio (console decoders), built from a render of the track: the beat grid
- * (BPM and where the beats and bars fall), intro and outro from the loudness per bar, and the key from the notes the
- * chip voices play (when the decoder reports them). The result has the same shape as the note-based analysis of
+ * (BPM and where the beats and bars fall), intro and outro from the loudness per bar, and the key and likely musical
+ * roles from the notes the chip voices play (when the decoder reports them). The result has the same shape as
  * src/dj/analysis.ts, on the time timeline of console decks: one step per segment, rows in seconds.
  *
  * Pure and synchronous: feed it hop by hop (src/audio/console-analysis.ts renders the track off the audio thread).
  */
 import { PitchHistogram } from './key';
+import { NoteProfile } from './note-profile';
 import type { SongStep, TrackAnalysis } from './analysis';
+import type { ChannelRole } from './roles';
 
 /** Where the beats fall: one beat every `periodMs`, beats at `firstMs + k * periodMs`, a bar starting at `downbeatMs`. */
 export interface BeatGrid {
@@ -36,6 +38,16 @@ const OUTRO_ENERGY = 0.7;
 const SILENCE_DB = 45;
 /** Seconds per section when no beat grid is found. */
 const FALLBACK_SECTION_S = 2;
+/** A meter reports the instantaneous pitch, which can fluctuate during vibrato or pitch bends. */
+const STABLE_PITCH_MS = 30;
+const ADJACENT_PITCH_MS = 75;
+
+interface MeterNotes {
+  profile: NoteProfile;
+  settled: number;
+  candidate: number;
+  sinceMs: number;
+}
 
 export class AudioAnalyzer {
   /** Frames per analysis hop. */
@@ -52,8 +64,10 @@ export class AudioAnalyzer {
   private prevNote: number[] = [];
   private readonly histogram = new PitchHistogram();
   private metered = false;
+  private meterFrames = 0;
+  private readonly voiceNotes: MeterNotes[] = [];
 
-  constructor(private readonly rate: number) {
+  constructor(private readonly rate: number, private readonly knownRoles?: readonly (ChannelRole | null)[]) {
     this.hop = Math.max(64, Math.round(rate / 100));
   }
 
@@ -85,6 +99,9 @@ export class AudioAnalyzer {
    */
   addMeters(channels: readonly { volume: number; note: number }[], frames: number): void {
     const seconds = frames / this.rate;
+    const startMs = (this.meterFrames * 1000) / this.rate;
+    this.meterFrames += frames;
+    const endMs = (this.meterFrames * 1000) / this.rate;
     for (let ch = 0; ch < channels.length; ch++) {
       const { volume, note } = channels[ch];
       const before = this.prevLevel[ch] ?? 0;
@@ -95,9 +112,30 @@ export class AudioAnalyzer {
         this.histogram.add(ch, note, volume * seconds);
         this.metered = true;
       }
+      if (!this.knownRoles?.[ch]) {
+        const pitch = volume > 0 && Number.isInteger(note) && note >= 0 ? note : -1;
+        this.trackVoiceNote(ch, pitch, startMs, endMs);
+      }
       this.prevLevel[ch] = volume;
       this.prevNote[ch] = volume > 0 ? note : -1;
     }
+  }
+
+  private trackVoiceNote(ch: number, pitch: number, startMs: number, endMs: number): void {
+    let voice = this.voiceNotes[ch];
+    if (!voice) {
+      if (pitch < 0) return;
+      this.voiceNotes[ch] = voice = { profile: new NoteProfile(), settled: -1, candidate: pitch, sinceMs: startMs };
+    } else if (voice.candidate !== pitch) {
+      voice.candidate = pitch;
+      voice.sinceMs = startMs;
+    }
+    if (pitch === voice.settled) return;
+    const adjacent = pitch >= 0 && voice.settled >= 0 && Math.abs(voice.settled - pitch) === 1;
+    if (endMs - voice.sinceMs < (adjacent ? ADJACENT_PITCH_MS : STABLE_PITCH_MS)) return;
+    voice.settled = pitch;
+    if (pitch >= 0) voice.profile.add(pitch, voice.sinceMs);
+    else voice.profile.release(voice.sinceMs);
   }
 
   /** The analysis of everything added so far. `segmentSeconds` is the console timeline's step length. */
@@ -171,6 +209,11 @@ export class AudioAnalyzer {
       return slice.length ? slice.reduce((sum, s) => sum + s.energy, 0) / slice.length : 0;
     };
     const key = this.metered ? this.histogram.detect() : undefined;
+    const estimates = this.prevLevel.map((_, ch) => {
+      const profile = this.voiceNotes[ch]?.profile;
+      profile?.release((this.meterFrames * 1000) / this.rate);
+      return profile?.estimate();
+    });
     return {
       steps,
       loopsTo: -1,
@@ -181,6 +224,8 @@ export class AudioAnalyzer {
       outro: { start: point(outroStartMs), endMs: Math.max(outroStartMs, lastSoundMs) },
       introEnergy: mean(firstIdx, introEnd),
       outroEnergy: mean(outroStart, lastIdx + 1),
+      roles: estimates.map((estimate) => estimate?.role ?? null),
+      roleConfidence: estimates.map((estimate) => estimate?.confidence ?? 0),
       ...(key ? { key } : {}),
       ...(beat ? { beat } : {}),
     };

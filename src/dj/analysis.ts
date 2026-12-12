@@ -11,6 +11,7 @@
 
 import { RoleTally, roleFromName, type ChannelRole } from './roles';
 import { PitchHistogram, type KeyResult } from './key';
+import { NoteProfile } from './note-profile';
 
 export const MAX_STEPS = 1024;
 const ROWS_PER_BEAT = 4;
@@ -69,6 +70,8 @@ export interface TrackAnalysis {
   key?: KeyResult;
   /** What each channel plays (src/dj/roles.ts), null where the file does not say clearly. */
   roles?: (ChannelRole | null)[];
+  /** Evidence strength per role, 0 for unknown and below 0.85 for tentative results. */
+  roleConfidence?: number[];
   /** Beat grid measured from the audio (src/dj/audio-analysis.ts), for tracks without rows: BPM and beat positions. */
   beat?: import('./audio-analysis').BeatGrid;
 }
@@ -119,6 +122,7 @@ export function analyzePatterns(src: PatternSource): TrackAnalysis {
   let loopsTo = -1;
   const histogram = new PitchHistogram();
   const tally = new RoleTally(src.channels);
+  const profiles = Array.from({ length: src.channels }, () => new NoteProfile());
   const nameRoles = new Map<number, ChannelRole | null>();
   const insRole = (ins: number) => {
     let r = nameRoles.get(ins);
@@ -130,6 +134,7 @@ export function analyzePatterns(src: PatternSource): TrackAnalysis {
   const sounding: ({ ins: number; pitch: number; row: number } | null)[] = new Array(src.channels).fill(null);
   let globalRow = 0;
   const release = (ch: number) => {
+    profiles[ch].release(ms);
     const n = sounding[ch];
     if (n) histogram.add(n.ins, n.pitch, Math.min(MAX_NOTE_ROWS, Math.max(1, globalRow - n.row)));
     sounding[ch] = null;
@@ -178,7 +183,10 @@ export function analyzePatterns(src: PatternSource): TrackAnalysis {
           release(ch);
           if (src.pitch && lastIns[ch] > 0) {
             const pitch = src.pitch(lastIns[ch], note);
-            if (pitch >= 0) sounding[ch] = { ins: lastIns[ch], pitch, row: globalRow };
+            if (pitch >= 0) {
+              sounding[ch] = { ins: lastIns[ch], pitch, row: globalRow };
+              profiles[ch].add(pitch, ms, lastIns[ch]);
+            }
           }
           notes++;
           tally.note(ch, lastIns[ch] > 0 ? insRole(lastIns[ch]) : null);
@@ -221,7 +229,7 @@ export function analyzePatterns(src: PatternSource): TrackAnalysis {
   }
   for (let ch = 0; ch < src.channels; ch++) release(ch);
   const analysis = finishAnalysis(steps, loopsTo, src.channels, src.pitch ? histogram.detect() : undefined);
-  analysis.roles = tally.roles();
+  Object.assign(analysis, tally.classify(profiles));
   return analysis;
 }
 

@@ -283,6 +283,8 @@ button:disabled { opacity: 0.35; cursor: default; transform: none; }
 .strip .tags .icon.wave { width: 13px; height: 13px; }
 .strip .tags .badge { font-size: 10px; font-weight: 700; letter-spacing: .02em; }
 .strip .tags .role { color: var(--role); }
+.strip.tentative:not(.muted) .vu { opacity: 0.65; }
+.strip.tentative .tags .role { border-bottom: 1px dashed currentColor; }
 .strip[data-role="drums"] { --role: #ff9f5a; }
 .strip[data-role="percussion"] { --role: #ffc48a; }
 .strip[data-role="bass"] { --role: #b18cff; }
