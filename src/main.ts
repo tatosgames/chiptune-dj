@@ -195,7 +195,9 @@ function mountUpdates(serviceWorkers: ServiceWorkerContainer) {
   const updater = new Updater({
     currentBuild: __BUILD_ID__,
     async fetchVersion() {
-      const res = await fetch(`${import.meta.env.BASE_URL}version.json?t=${Date.now()}`, { cache: 'no-store' });
+      const res = await fetch(`${import.meta.env.BASE_URL}version.json?t=${Date.now()}`, {
+        cache: 'no-store', signal: AbortSignal.timeout(10_000),
+      });
       if (!res.ok) throw new Error(`HTTP ${res.status} ${res.statusText}`);
       return res.json();
     },

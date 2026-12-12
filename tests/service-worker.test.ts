@@ -11,7 +11,29 @@ function testRegistration() {
 }
 
 describe('service worker recovery', () => {
-  afterEach(() => vi.restoreAllMocks());
+  afterEach(() => {
+    vi.restoreAllMocks();
+    vi.useRealTimers();
+  });
+
+  it('recovers without an online event and cancels pending retries on disposal', async () => {
+    vi.useFakeTimers();
+    const events = new EventTarget();
+    const network = { events, isOnline: () => true };
+    const register = vi.fn().mockRejectedValueOnce(new TypeError('timeout'))
+      .mockRejectedValueOnce(new TypeError('timeout')).mockResolvedValue(testRegistration());
+    const registered = vi.fn();
+    const unavailable = vi.fn();
+    registerOnReconnect(register, registered, network, unavailable);
+    await vi.advanceTimersByTimeAsync(30_000);
+    expect(unavailable).toHaveBeenCalledOnce();
+    await vi.advanceTimersByTimeAsync(900_000);
+    expect(registered).toHaveBeenCalledOnce();
+    const stop = registerOnReconnect(vi.fn().mockRejectedValue(new TypeError('timeout')), registered, network);
+    await vi.advanceTimersByTimeAsync(1);
+    stop();
+    expect(vi.getTimerCount()).toBe(0);
+  });
 
   it('ignores registration completion and reconnect events after disposal', async () => {
     const registration = testRegistration() as unknown as ServiceWorkerRegistration;

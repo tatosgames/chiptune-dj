@@ -1,7 +1,7 @@
 import { AppError, networkErrorKind } from '../errors';
 import { reportError } from '../error-center';
 
-/** Registers once, with one new attempt per reconnect after a transient failure. */
+/** A server outage does not necessarily trigger an offline/online event. */
 export function registerOnReconnect(
   register: () => Promise<ServiceWorkerRegistration>,
   onRegistered: (registration: ServiceWorkerRegistration) => void,
@@ -14,8 +14,11 @@ export function registerOnReconnect(
   let pending = false;
   let firstError: unknown;
   let disposed = false;
+  let retry: ReturnType<typeof setTimeout> | undefined;
+  let failures = 0;
 
   function stop() {
+    clearTimeout(retry);
     network.events.removeEventListener('offline', disconnected);
     network.events.removeEventListener('online', reconnected);
   }
@@ -33,6 +36,7 @@ export function registerOnReconnect(
 
   async function attempt() {
     if (disposed || pending || lastAttempt === connection || !network.isOnline()) return;
+    clearTimeout(retry);
     lastAttempt = connection;
     pending = true;
     let registration: ServiceWorkerRegistration;
@@ -46,11 +50,20 @@ export function registerOnReconnect(
       if (firstError === undefined || !transient) {
         firstError = error;
         const { message } = reportError(new AppError('NETWORK_FAILED', 'Offline support could not be initialized', { cause: error }),
-          'main.serviceWorker', { retry: transient ? 'reconnect' : undefined }, transient ? 'deferred' : 'failed');
+          'main.serviceWorker', { retry: transient ? 'timer-or-reconnect' : undefined }, transient ? 'deferred' : 'failed');
         if (!transient) onUnavailable?.(message);
       }
       pending = false;
-      if (transient && lastAttempt !== connection) void attempt();
+      if (!transient) return;
+      failures++;
+      if (lastAttempt !== connection) void attempt();
+      else if (network.isOnline()) {
+        if (failures === 2) onUnavailable?.('Updates unavailable. Retrying automatically.');
+        retry = setTimeout(() => {
+          lastAttempt = -1;
+          void attempt();
+        }, failures === 1 ? 30_000 : 15 * 60_000);
+      }
       return;
     }
     stop();

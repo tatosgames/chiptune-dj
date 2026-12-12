@@ -336,6 +336,10 @@ button:disabled { opacity: 0.35; cursor: default; transform: none; }
 
 .error { color: var(--mute); font-size: 13px; min-height: 1em; }
 .update-status { color: var(--mute); font-size: 13px; }
+.update-retry {
+  align-self: center; color: var(--accent-2); background: transparent;
+  border: 0; min-height: 44px; font-size: 14px;
+}
 
 .gate {
   position: fixed;

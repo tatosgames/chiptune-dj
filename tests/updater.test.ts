@@ -16,7 +16,42 @@ function deps(over: Partial<UpdaterDeps> = {}): UpdaterDeps & { calls: string[] 
 }
 
 describe('Updater', () => {
-  afterEach(() => vi.restoreAllMocks());
+  afterEach(() => {
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+    vi.useRealTimers();
+  });
+
+  it('retries once after 30 seconds, checks the worker directly and recovers on manual retry', async () => {
+    vi.useFakeTimers();
+    vi.stubGlobal('document', new EventTarget());
+    vi.stubGlobal('window', new EventTarget());
+    const fetchVersion = vi.fn().mockRejectedValueOnce(new DOMException('timeout', 'TimeoutError'))
+      .mockResolvedValueOnce({ build: '' }).mockResolvedValue(remote);
+    const d = deps({ fetchVersion, currentBuild: remote.build });
+    const u = new Updater(d);
+    const stop = u.startAutoCheck();
+    await vi.advanceTimersByTimeAsync(29_999);
+    expect(fetchVersion).toHaveBeenCalledOnce();
+    expect(u.state.kind).toBe('idle');
+    await vi.advanceTimersByTimeAsync(1);
+    expect(d.calls).toEqual(['download']);
+    expect(u.state.kind).toBe('deferred');
+    await u.check();
+    expect(u.state.kind).toBe('idle');
+    stop();
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it('preserves a waiting update found through the direct worker check', async () => {
+    const u = new Updater(deps({
+      fetchVersion: async () => { throw new TypeError('timeout'); },
+      requestDownload: async () => { u.downloaded(); },
+    }));
+    await u.check();
+    await u.check();
+    expect(u.state.kind).toBe('ready');
+  });
 
   it('skips download when the server build is the running one', async () => {
     const d = deps({ currentBuild: 'abc1234' });
@@ -68,6 +103,7 @@ describe('Updater', () => {
   });
 
   it('stays quiet when offline', async () => {
+    vi.stubGlobal('navigator', { onLine: false });
     vi.spyOn(console, 'error').mockImplementation(() => {});
     const offline = deps({ fetchVersion: async () => Promise.reject(new TypeError('Failed to fetch')) });
     const u = new Updater(offline);

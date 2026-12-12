@@ -11,11 +11,17 @@ export function mountUpdateUi(group: HTMLElement, updater: Updater): () => void 
   status.className = 'update-status';
   status.setAttribute('role', 'status');
   const autoDj = group.lastElementChild;
-  group.insertBefore(status, autoDj);
+  const retry = document.createElement('button');
+  retry.type = 'button';
+  retry.className = 'update-retry';
+  retry.textContent = 'Update check failed · Retry';
+  retry.onclick = () => void updater.check();
+  group.parentElement?.after(status, retry);
   group.insertBefore(button, autoDj);
 
   const render = (state: Updater['state']) => {
     const { kind } = state;
+    retry.hidden = kind !== 'deferred';
     const applying = kind === 'applying';
     const ready = kind === 'ready';
     button.hidden = !ready && !applying;
@@ -36,5 +42,6 @@ export function mountUpdateUi(group: HTMLElement, updater: Updater): () => void 
     unsubscribe();
     button.remove();
     status.remove();
+    retry.remove();
   };
 }
