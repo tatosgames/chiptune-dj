@@ -1,5 +1,6 @@
 import { GRID_CAPABILITIES } from '../src/audio/deck-engine';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { TransitionMove } from '../src/audio/mixer';
 import type { DeckId, DeckState, MixerCommand, MixerEvent } from '../src/audio/protocol';
 import type { FrameInfo, ModuleMeta } from '../src/audio/xmp-engine';
 import { finishAnalysis, type RawStep, type TrackAnalysis } from '../src/dj/analysis';
@@ -109,6 +110,11 @@ class FakeMixer implements MixerPort {
   crossfade(from: DeckId, to: DeckId, start: number, seconds: number, fx?: { kind: string }) {
     this.fades.push({ from, to, start, seconds, kind: fx?.kind });
     return start + seconds;
+  }
+  moves: TransitionMove[] = [];
+  moveTransition(_from: DeckId, _to: DeckId, move: TransitionMove) {
+    this.moves.push(move);
+    return this.ctx.currentTime + move.seconds;
   }
   last<T extends MixerCommand['type']>(type: T): Extract<MixerCommand, { type: T }> | undefined {
     return [...this.sent].reverse().find((c) => c.type === type) as Extract<MixerCommand, { type: T }> | undefined;
@@ -1223,5 +1229,214 @@ describe('Player with Auto DJ', () => {
     m.resumeClock();
     vi.advanceTimersByTime(8_500);
     expect(m.last('tempo')).toMatchObject({ deck: 1, factor: 1 });
+  });
+});
+
+describe('Manual fader', () => {
+  beforeEach(() => vi.useFakeTimers());
+  afterEach(() => vi.useRealTimers());
+
+  async function setup({ autoDj = false, bpm = [125, 130, 125], analysis = undefined as TrackAnalysis | undefined } = {}) {
+    const mixer = new FakeMixer();
+    mixer.bpmByLoad = [...bpm];
+    mixer.analysisByLoad = [analysis];
+    const player = new Player(mixer);
+    player.settings = { ...player.settings, transition: 'fade' };
+    player.setPlaylist(tracks);
+    if (autoDj) player.setAutoDj(true);
+    await player.playIndex(0);
+    await flush();
+    await flush();
+    return { mixer, player };
+  }
+
+  /** Takes the fader, moves it and lets the incoming deck start. */
+  async function drag(mixer: FakeMixer, player: Player, position: number) {
+    player.grabFader();
+    await flush();
+    await flush();
+    player.moveFader(position);
+    mixer.emit({ type: 'started', deck: 1, contextTime: mixer.ctx.currentTime });
+    vi.advanceTimersByTime(100);
+  }
+
+  it('leaves playback alone until it is moved', async () => {
+    const { mixer, player } = await setup();
+    expect(player.fader()).toEqual({ enabled: true, active: false, waiting: false, position: 0 });
+    player.grabFader();
+    await flush();
+    await flush();
+    player.releaseFader();
+    vi.advanceTimersByTime(5000);
+    expect(player.mix).toBeNull();
+    expect(player.fader().active).toBe(false);
+    expect(mixer.moves).toHaveLength(0);
+    expect(player.track?.id).toBe('a');
+  });
+
+  it('starts the next track on the beat at the live BPM and never moves back', async () => {
+    const { mixer, player } = await setup();
+    await drag(mixer, player, 0.4);
+    expect(mixer.last('play')).toMatchObject({ deck: 1, syncTo: 0, quantize: 'beat' });
+    expect(mixer.state[1].tempoFactor).toBeCloseTo(130 / 125);
+    player.moveFader(0.2);
+    expect(mixer.moves).toHaveLength(1);
+    expect(mixer.moves[0]).toMatchObject({ kind: 'fade', position: 0, target: 0.4 });
+    player.moveFader(0.6);
+    expect(mixer.moves.at(-1)).toMatchObject({ position: 0.4, target: 0.6 });
+  });
+
+  it('starts at once at its own BPM with sync off, without changing Auto DJ mixes', async () => {
+    const { mixer, player } = await setup();
+    player.setFaderSync(false);
+    await drag(mixer, player, 0.4);
+    expect(mixer.last('play')).toMatchObject({ deck: 1, quantize: 'now' });
+    expect(mixer.state[1].tempoFactor).toBe(1);
+
+    const auto = await setup({ autoDj: true });
+    auto.player.setFaderSync(false);
+    auto.player.startMix('beat');
+    expect(auto.mixer.state[1].tempoFactor).toBeCloseTo(130 / 125);
+  });
+
+  it('rests where it is released while Auto DJ is off, and completes once it is turned on', async () => {
+    const { mixer, player } = await setup();
+    await drag(mixer, player, 0.4);
+    player.releaseFader();
+    vi.advanceTimersByTime(60_000);
+    expect(player.mix).not.toBeNull();
+    expect(player.fader().position).toBeCloseTo(0.4);
+    player.setAutoDj(true);
+    expect(mixer.moves.at(-1)?.target).toBe(1);
+    vi.advanceTimersByTime(60_000);
+    await flush();
+    expect(player.track?.id).toBe('b');
+    expect(player.mix).toBeNull();
+  });
+
+  it('completes after the release with Auto DJ on, and can be taken again on the way', async () => {
+    const { mixer, player } = await setup({ autoDj: true });
+    await drag(mixer, player, 0.5);
+    player.releaseFader();
+    const { seconds, target } = mixer.moves.at(-1)!;
+    expect(target).toBe(1);
+    vi.advanceTimersByTime(seconds * 500);
+    player.grabFader();
+    vi.advanceTimersByTime(60_000);
+    expect(player.fader().position).toBeGreaterThan(0.7);
+    expect(player.fader().position).toBeLessThan(0.8);
+    expect(player.track?.id).toBe('a');
+  });
+
+  it('hands over to the next track at the end and settles to its own BPM', async () => {
+    const { mixer, player } = await setup();
+    await drag(mixer, player, 0.5);
+    player.moveFader(1);
+    vi.advanceTimersByTime(300);
+    expect(player.track?.id).toBe('b');
+    expect(player.active).toBe(1);
+    expect(player.fader()).toMatchObject({ active: false, position: 0 });
+    player.moveFader(1);
+    player.releaseFader();
+    expect(player.mix).toBeNull();
+    vi.advanceTimersByTime(10_000);
+    expect(mixer.state[1].tempoFactor).toBe(1);
+  });
+
+  it('keeps the position while the next track is still loading', async () => {
+    const { mixer, player } = await setup();
+    const pending = deferredTrack();
+    player.setPlaylist([tracks[0], { ...tracks[1], id: 'slow', getData: () => pending.promise }]);
+    player.grabFader();
+    player.moveFader(0.3);
+    expect(player.fader()).toMatchObject({ active: true, waiting: true, position: 0.3 });
+    expect(player.mix).toBeNull();
+    pending.resolve(new ArrayBuffer(8));
+    await flush();
+    await flush();
+    await flush();
+    expect(player.mix?.trackId).toBe('slow');
+    mixer.emit({ type: 'started', deck: 1, contextTime: mixer.ctx.currentTime });
+    expect(mixer.moves[0]).toMatchObject({ position: 0, target: 0.3 });
+  });
+
+  it('takes over a running Auto DJ transition from its current point', async () => {
+    const { mixer, player } = await setup({ autoDj: true });
+    player.startMix('beat');
+    mixer.emit({ type: 'started', deck: 1, contextTime: mixer.ctx.currentTime });
+    const { seconds } = mixer.fades[0];
+    vi.advanceTimersByTime(seconds * 250);
+    player.grabFader();
+    vi.advanceTimersByTime(60_000);
+    expect(player.fader().position).toBeCloseTo(0.25, 1);
+    expect(player.track?.id).toBe('a');
+    player.releaseFader();
+    vi.advanceTimersByTime(60_000);
+    expect(player.track?.id).toBe('b');
+  });
+
+  it('repeats the last musical pattern of the outgoing track while the fader rests', async () => {
+    const { mixer, player } = await setup({ analysis: analysisOf([4, 4, 4, 4, 4, 0]) });
+    await drag(mixer, player, 0.4);
+    player.releaseFader();
+    mixer.emit({ type: 'pattern', deck: 0, pos: 4, contextTime: mixer.ctx.currentTime });
+    expect(mixer.last('loopPattern')).toMatchObject({ deck: 0, enabled: true, order: 4 });
+  });
+
+  it('completes by itself when the outgoing track ends without a loop', async () => {
+    const { mixer, player } = await setup();
+    await drag(mixer, player, 0.4);
+    player.releaseFader();
+    mixer.emit({ type: 'ended', deck: 0, contextTime: mixer.ctx.currentTime });
+    vi.advanceTimersByTime(1000);
+    expect(player.track?.id).toBe('b');
+  });
+
+  it('moves the channels with the fader in a channel swap and respects user mutes', async () => {
+    const { mixer, player } = await setup();
+    player.setTransition('swap');
+    await drag(mixer, player, 0.5);
+    const masks = () => ([0, 1] as const).map((deck) =>
+      mixer.sent.filter((c) => c.type === 'muteMask' && c.deck === deck).at(-1) as Extract<MixerCommand, { type: 'muteMask' }>);
+    expect(masks().map(({ muted }) => muted.filter(Boolean).length)).toEqual([2, 2]);
+    const open = masks()[0].muted.indexOf(false);
+    player.toggleMute(open);
+    expect(masks()[0].muted.filter(Boolean)).toHaveLength(3);
+  });
+
+  it('cuts on the next beat when released early with Auto DJ on', async () => {
+    const { mixer, player } = await setup({ autoDj: true });
+    player.setTransition('cut');
+    await drag(mixer, player, 0.2);
+    player.releaseFader();
+    const row = (n: number) => mixer.emit({ type: 'row', deck: 0, pos: 0, row: n, numRows: 64, length: 20, bpm: 125, speed: 6,
+      tempoFactor: 1, channels: 4, newRow: true, notes: [], contextTime: mixer.ctx.currentTime });
+    row(3);
+    vi.advanceTimersByTime(300);
+    expect(player.track?.id).toBe('a');
+    row(4);
+    vi.advanceTimersByTime(300);
+    expect(player.track?.id).toBe('b');
+  });
+
+  it('stops moving while paused and continues after resuming', async () => {
+    const { mixer, player } = await setup({ autoDj: true });
+    await drag(mixer, player, 0.3);
+    player.releaseFader();
+    player.togglePlay();
+    vi.advanceTimersByTime(60_000);
+    expect(player.track?.id).toBe('a');
+    expect(player.fader().enabled).toBe(false);
+    player.togglePlay();
+    expect(mixer.moves.at(-1)?.target).toBe(1);
+  });
+
+  it('is cancelled by choosing a track', async () => {
+    const { mixer, player } = await setup();
+    await drag(mixer, player, 0.4);
+    await player.playIndex(2);
+    expect(player.mix).toBeNull();
+    expect(player.track?.id).toBe('c');
+    expect(mixer.gains).toEqual([1, 0]);
   });
 });

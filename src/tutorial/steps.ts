@@ -7,7 +7,7 @@ export interface Step {
 
 export const steps: readonly Step[] = [
   { text: 'Try the controls at your own pace.', targets: ['help'] },
-  { text: 'Your music lives in the library.', targets: ['library'] },
+  { text: 'Open your music library here.', targets: ['library'] },
   { text: 'Find tracks on your device or browse online.', targets: ['tabs'], library: true },
   {
     text: 'Preview, favorite or add a track here.',
@@ -21,7 +21,7 @@ export const steps: readonly Step[] = [
   },
   { text: 'Magic Mix picks tracks for you.', targets: ['magic-controls', 'magic'], library: true },
   { text: 'Play, pause or skip tracks here.', targets: ['transport'] },
-  { text: 'BPM controls the speed of this track.', targets: ['tempo-panel', 'tempo'] },
+  { text: 'BPM sets the track speed.', targets: ['tempo-panel', 'tempo'] },
   { text: 'The timeline lets you jump through the music.', targets: ['timeline'] },
   { text: 'Loop repeats a section until you turn it off.', targets: ['loop'] },
   {

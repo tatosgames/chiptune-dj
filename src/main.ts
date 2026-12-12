@@ -78,6 +78,7 @@ function mountPlayer() {
     onClearQueue: () => collection?.clearQueue(),
     onOpenLibrary: (opener) => collection?.open(opener),
   });
+  if (collection) collection.onDownloadProgress = (saved, total) => view.setDownloadProgress(saved, total);
 
   // ?debug also shows the performance diagnostics overlay (src/ui/debug-overlay.ts).
   if (params.has('debug') && !benchmarkMode) disconnect.push(mountDebugOverlay(mixer, view.visualizer));

@@ -122,6 +122,13 @@ export class MagicMix {
     }
     if (this.queueRequest && !ids.has(this.queueRequest.id)) this.queueRequest.controller.abort();
     this.pumpQueue();
+    this.host.changed();
+  }
+
+  /** Queue saves continue even when a new draft replaces the one shown in the library. */
+  downloadProgress(): { saved: number; total: number } {
+    const scope = this.batch?.tracks ?? this.queue;
+    return { saved: scope.length ? this.downloads.offlineIds(scope).length : 0, total: scope.length };
   }
 
   private pumpQueue(): void {

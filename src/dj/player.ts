@@ -6,16 +6,18 @@ import { AppError, networkErrorKind } from '../errors';
 import type { DeckId, DeckState, MixerCommand, MixerEvent, Quantize, TrackLoadOptions } from '../audio/protocol';
 import type { ModuleMeta } from '../audio/xmp-engine';
 import type { TempoRange } from '../library/midi-tempo';
-import type { TrackAnalysis } from './analysis';
+import { lastMusicalOrder, type TrackAnalysis } from './analysis';
 import { audioAnalysis, rememberAudioAnalysis } from './analysis-cache';
 import { isCutCue, patternMixCue, timeMixCue } from './auto-dj-cue';
 import { keyCompatibility } from './key';
 import { trimGain } from '../audio/loudness';
+import type { TransitionMove } from '../audio/mixer';
+import { ManualFade } from './manual-fade';
 import { PlayerClock } from './player-clock';
 import { positionPlaylist } from './player-playlist';
 import { loadLoudness, loadSubsongs, rememberMeasurement, saveLoudness, saveSubsongs, trackKey } from './player-storage';
 import { planFadeTiming } from './transition-fade';
-import { resolveTransition, swapMasks, type TransitionKind, type TransitionMode } from './transitions';
+import { CUT_SECONDS, resolveTransition, swapMasks, type TransitionKind, type TransitionMode } from './transitions';
 import { BEATS_PER_BAR, deckBpm, matchTempo, ROWS_PER_BAR, ROWS_PER_BEAT, rowsPerSecond, secondsForRows, type TempoMatch } from './tempo';
 
 /** What the player needs from the audio side (the real Mixer, or a fake in tests). */
@@ -30,6 +32,7 @@ export interface MixerPort {
   setDeckTrim(deck: DeckId, gain: number, seconds?: number): void;
   fadeTransport(target: 0 | 1, seconds: number): number;
   crossfade(from: DeckId, to: DeckId, startTime: number, seconds: number, fx?: { kind: TransitionKind; beatSeconds: number }): number;
+  moveTransition(from: DeckId, to: DeckId, move: TransitionMove): number;
   /** Measures a track that has no note analysis from its audio (src/audio/mixer.ts). Optional: tests leave it out. */
   analyzeAudio?(data: ArrayBuffer, ext?: string, companions?: Record<string, ArrayBuffer>, subsong?: number,
     slot?: DeckId): Promise<TrackAnalysis | undefined>;
@@ -97,6 +100,8 @@ export interface MixInfo {
   /** Audio-clock start and end of the crossfade, once it is scheduled (phase 'fading'). */
   fadeStart?: number;
   fadeEnd?: number;
+  /** Set while the fader drives the transition; there is no schedule then. */
+  manual?: ManualFade;
 }
 
 export interface PlayerView {
@@ -115,11 +120,20 @@ export interface PlayerView {
   awaitingNext: boolean;
 }
 
+/** Glide between two positions of the manual fader: hides its steps without feeling late. */
+const HAND_SECONDS = 0.05;
+/** The manual fader completes the transition from here, so the last pixel is not needed. */
+const FADER_END = 0.985;
+/** Shortest time to complete a transition after the fader is released. */
+const MIN_RELEASE_SECONDS = 0.3;
+
 const SETTLE_STEPS = 24;
 export const MIN_TEMPO_RATE = 0.8;
 export const MAX_TEMPO_RATE = 1.2;
 const TEMPO_RAMP_SECONDS = 0.18;
 const TEMPO_STEP_SECONDS = 0.015;
+/** Deck states arrive a few times a second: start the closing loop of a console track this early. */
+const LOOP_MARGIN_MS = 500;
 /** A silent opening shorter than this is not worth a jump through the worker. */
 const MIN_CUED_INTRO_MS = 250;
 
@@ -138,6 +152,10 @@ export class Player {
   muted: boolean[] = [];
   solo: boolean[] = [];
   mix: MixInfo | null = null;
+  /** The manual fader starts the incoming track on the beat and at the live BPM. Auto DJ always does. */
+  faderSync = true;
+  /** Fader moved before the next track was ready: the transition starts as soon as it is. */
+  private pendingFade: ManualFade | null = null;
   nextReady = false;
   error: string | null = null;
   /** Volume matching between tracks (src/audio/loudness.ts); the header toggle switches it. */
@@ -439,9 +457,11 @@ export class Player {
     if (this.clock.pending('pause')) {
       this.clock.cancel('pause');
       this.mixer.fadeTransport(1, this.transportFadeSeconds());
+      this.settleFade(true);
       void this.preloadNext();
     } else if (this.playing) {
       this.invalidateNext();
+      this.parkFade();
       const end = this.mixer.fadeTransport(0, this.transportFadeSeconds());
       this.clock.run('pause', (now) => {
         if (now < end) return end;
@@ -452,6 +472,7 @@ export class Player {
       this.mixer.send({ type: 'play', deck: this.active });
       if (this.mix?.phase === 'fading') this.mixer.send({ type: 'play', deck: this.mix.to });
       this.mixer.fadeTransport(1, this.transportFadeSeconds());
+      this.settleFade(true);
       void this.preloadNext();
     }
   }
@@ -503,6 +524,10 @@ export class Player {
 
   /** With Auto DJ on, "next" mixes in at the next beat; otherwise it cuts to the next track. */
   next(): void {
+    if (this.mix?.manual && this.mix.phase === 'fading') {
+      this.completeFade(this.mix, MIN_RELEASE_SECONDS);
+      return;
+    }
     if (this.autoDj && this.nextReady && !this.mix && this.playing && !this.clock.pending('pause')) this.startMix('beat');
     else if (this.nextIndex() >= 0) void this.playIndex(this.nextIndex());
   }
@@ -518,9 +543,13 @@ export class Player {
 
   setAutoDj(on: boolean): void {
     this.autoDj = on;
-    if (on) void this.preloadNext();
-    else {
-      if (!this.mix?.seek) this.cancelMix();
+    if (on) {
+      this.settleFade();
+      void this.preloadNext();
+    } else {
+      // A transition already moved by hand stays where it is.
+      if (this.mix?.manual?.target) this.parkFade();
+      else if (!this.mix?.seek) this.cancelMix();
       this.invalidateNext();
     }
     this.changed();
@@ -636,11 +665,7 @@ export class Player {
       // Console tracks have no patterns: loop two bars of audio, from the track's BPM when known.
       if (this.mix) return;
       if (!s.loopPattern) this.holdManualTempo();
-      const bpm = this.track?.bpm;
-      const measured = this.mixer.meta[this.active]?.analysis?.beat;
-      const factor = this.manualTempo ? 1 / this.manualTempo.applied : s.tempoFactor;
-      const beat = measured ? (measured.periodMs / 1000) * factor
-        : bpm && bpm.min > 0 && Math.abs(bpm.max - bpm.min) < 0.5 ? (60 / bpm.min) * factor : 0;
+      const beat = this.measuredBeatSeconds();
       this.mixer.send({ type: 'loopPattern', deck: this.active, enabled: !s.loopPattern, ...(beat ? { seconds: loopSeconds(beat) } : {}) });
       return;
     }
@@ -650,6 +675,15 @@ export class Player {
     }
   }
 
+  /** Beat length of the live deck from its audio or its track's BPM, at its current tempo; 0 when unknown. */
+  private measuredBeatSeconds(): number {
+    const bpm = this.track?.bpm;
+    const measured = this.mixer.meta[this.active]?.analysis?.beat;
+    const factor = this.manualTempo ? 1 / this.manualTempo.applied : this.mixer.state[this.active].tempoFactor;
+    if (measured) return (measured.periodMs / 1000) * factor;
+    return bpm && bpm.min > 0 && Math.abs(bpm.max - bpm.min) < 0.5 ? (60 / bpm.min) * factor : 0;
+  }
+
   private effectiveMutes(): boolean[] {
     if (this.solo.some(Boolean)) return this.solo.map((enabled) => !enabled);
     return this.muted.slice();
@@ -657,7 +691,8 @@ export class Player {
 
   private pushMutes() {
     const muted = this.effectiveMutes();
-    this.mixer.send({ type: 'muteMask', deck: this.active, muted });
+    if (this.mix?.manual && this.mix.kind === 'swap') this.applySwap(this.mix, this.mix.manual, true);
+    else this.mixer.send({ type: 'muteMask', deck: this.active, muted });
     if (this.mix?.seek && this.mix.phase !== 'loading') {
       this.mixer.send({ type: 'muteMask', deck: this.mix.to, muted });
     }
@@ -678,6 +713,7 @@ export class Player {
     this.nextPreparation = null;
     this.nextPrefetch?.controller.abort();
     this.nextReady = false;
+    this.pendingFade = null;
     this.preparedNextId = null;
     this.nextPrefetch = null;
     this.nextExhausted = false;
@@ -811,7 +847,7 @@ export class Player {
       this.mix || this.loading || this.index < 0 || this.nextReady || this.nextPreparation || this.nextExhausted) return;
     const track = this.tracks[this.nextIndex()];
     if (!track) return;
-    if (!this.autoDj) {
+    if (!this.autoDj && !this.pendingFade) {
       if (online()) this.warmTrack(track, track.waitAtEnd ? 'high' : 'low');
       return;
     }
@@ -844,6 +880,7 @@ export class Player {
             alternative: result.retry && failures.length === 1 ? 'retry track' : 'prepare later track', next: candidate.name,
           });
           if (this.waitingAtEnd) this.startPreparedAfterEnd();
+          else if (this.pendingFade?.target) this.startManualMix();
           return;
         } catch (error) {
           if (!current()) return;
@@ -851,6 +888,7 @@ export class Player {
         }
       }
       this.nextExhausted = true;
+      this.pendingFade = null;
       this.reportPreload(failures, this.waitingForNetwork ? 'deferred' : 'failed',
         { alternative: this.waitingForNetwork ? 'wait for connection' : 'finish current track' });
       if (this.waitingAtEnd) this.updateEndStatus();
@@ -1054,14 +1092,15 @@ export class Player {
   }
 
   /** Starts the incoming deck in sync with the live one, tempo-matched when the BPMs are close enough. */
-  startMix(quantize: Quantize = 'pattern'): void {
+  startMix(quantize: Quantize = 'pattern', sync = true): void {
     if (this.mix || !this.nextReady || this.preparedNextId === null || this.clock.pending('pause')) return;
     this.holdManualTempo();
     const from = this.active;
     const to = this.idle;
-    const match = this.tempoMatch(from, to);
+    const match = sync ? this.tempoMatch(from, to) : { factor: 1, matched: false, ratio: 1 };
     const kind = this.transitionFor(from, to, match.matched);
-    this.mix = { from, to, match, phase: 'waiting', kind, trackId: this.preparedNextId };
+    this.mix = { from, to, match, phase: 'waiting', kind, trackId: this.preparedNextId, manual: this.pendingFade ?? undefined };
+    this.pendingFade = null;
     // Channel swap: the incoming deck starts with every channel muted and they come in one by one.
     if (kind === 'swap') this.setAllMuted(to, true);
     const intro = this.mixer.meta[to]?.analysis?.intro.start;
@@ -1134,17 +1173,213 @@ export class Player {
     this.changed();
   }
 
+  private kindOf(mix: MixInfo): TransitionKind {
+    return mix.seek ? 'fade' : mix.kind ?? 'fade';
+  }
+
+  private planFade(mix: MixInfo) {
+    const { info, tempoFactor } = this.mixer.state[mix.from];
+    const outgoing = this.mixer.meta[mix.from];
+    return planFadeTiming({
+      info, grid: onGrid(outgoing), outgoing: outgoing?.analysis, incoming: this.mixer.meta[mix.to]?.analysis,
+      outgoingFactor: tempoFactor, incomingFactor: mix.match.factor, seek: !!mix.seek,
+      kind: this.kindOf(mix), fadePatterns: this.settings.fadePatterns,
+    });
+  }
+
+  /** Progress of the running transition, from 0 (outgoing track only) to 1 (incoming track only). */
+  get mixProgress(): number {
+    const { mix } = this;
+    const now = this.mixer.ctx.currentTime;
+    if (mix?.manual) return mix.manual.at(now);
+    if (mix?.phase !== 'fading' || mix.fadeStart === undefined || mix.fadeEnd === undefined) return 0;
+    return Math.max(0, Math.min(1, (now - mix.fadeStart) / Math.max(0.001, mix.fadeEnd - mix.fadeStart)));
+  }
+
+  /**
+   * State of the manual fader. `active`: it has a transition to move, or one that waits for the next track to load.
+   * `waiting`: it has been moved, but the incoming track has not started yet.
+   */
+  fader(): { enabled: boolean; active: boolean; waiting: boolean; position: number } {
+    const mix = this.mix?.seek ? null : this.mix;
+    const enabled = this.playing && !this.loading && !this.waitingAtEnd && !this.clock.pending('pause') &&
+      this.mixer.ctx.state === 'running' && !this.mix?.seek && (!!mix || this.nextIndex() >= 0);
+    return {
+      enabled,
+      active: !!mix || !!this.pendingFade,
+      waiting: mix ? mix.phase !== 'fading' : !!this.pendingFade?.target,
+      position: mix ? this.mixProgress : this.pendingFade?.target ?? 0,
+    };
+  }
+
+  /** The user takes the fader: prepares the next track, or takes over the transition that is already running. */
+  grabFader(): void {
+    if (!this.fader().enabled) return;
+    const { mix } = this;
+    if (!mix) {
+      if (this.pendingFade) {
+        this.pendingFade.held = true;
+        return;
+      }
+      if (this.nextExhausted) this.invalidateNext();
+      this.pendingFade = new ManualFade();
+      void this.preloadNext();
+      return;
+    }
+    const position = this.mixProgress;
+    if (position >= 1 || (!mix.manual && mix.phase === 'fading' && mix.kind === 'cut')) return;
+    if (mix.manual) {
+      mix.manual.held = true;
+      this.parkFade();
+    } else {
+      this.clock.cancel('fade');
+      this.clock.cancel('swap');
+      mix.manual = new ManualFade(position);
+      mix.fadeStart = mix.fadeEnd = undefined;
+      if (mix.phase === 'fading') {
+        this.holdOutgoing(mix);
+        this.driveFade(mix, position, HAND_SECONDS);
+      }
+    }
+    this.changed();
+  }
+
+  /** Moves the fader forward and starts the transition if needed. Positions behind the current one are ignored. */
+  moveFader(position: number): void {
+    const { mix } = this;
+    const manual = mix?.manual ?? this.pendingFade;
+    const target = position >= FADER_END ? 1 : position;
+    if (!manual?.held || !(target > manual.target) || !this.fader().enabled) return;
+    if (mix?.phase === 'fading') {
+      this.driveFade(mix, target, HAND_SECONDS);
+      return;
+    }
+    manual.glide(target, this.mixer.ctx.currentTime, 0);
+    if (!mix && this.nextReady) this.startManualMix();
+    this.changed();
+  }
+
+  /** The user lets the fader go: with Auto DJ on the transition completes by itself, otherwise it stays there. */
+  releaseFader(): void {
+    const manual = this.mix?.manual ?? this.pendingFade;
+    if (!manual?.held) return;
+    manual.held = false;
+    if (!manual.target) this.pendingFade = null;
+    this.settleFade();
+    this.changed();
+  }
+
+  setFaderSync(on: boolean): void {
+    this.faderSync = on;
+    this.changed();
+  }
+
+  private startManualMix() {
+    this.startMix(this.faderSync ? 'beat' : 'now', this.faderSync);
+  }
+
+  /** Sends one fader movement to the audio graph and finishes the mix when it reaches the end. */
+  private driveFade(mix: MixInfo, target: number, seconds: number, from?: number) {
+    const { manual } = mix;
+    if (!manual) return;
+    const now = this.mixer.ctx.currentTime;
+    const position = from ?? manual.at(now);
+    manual.cutOnBeat = false;
+    manual.glide(target, now, seconds);
+    const { beatSeconds } = this.planFade(mix);
+    const end = this.mixer.moveTransition(mix.from, mix.to,
+      { kind: this.kindOf(mix), beatSeconds, position, target: manual.target, seconds });
+    const finish = end + 0.12;
+    this.clock.run('fade', (time) => {
+      this.applySwap(mix, manual);
+      if (time < end) return end;
+      if (manual.target < 1) return null;
+      if (time < finish) return finish;
+      this.finishMix();
+      return null;
+    });
+  }
+
+  /** Stops an automatic completion where it is. */
+  private parkFade() {
+    const { mix } = this;
+    const position = this.mixProgress;
+    if (!mix?.manual || mix.phase !== 'fading' || position >= 1) return;
+    this.driveFade(mix, position, HAND_SECONDS);
+  }
+
+  /** Auto DJ carries a released transition to its end; a cut waits for the beat. */
+  private settleFade(playing = this.playing && !this.clock.pending('pause')) {
+    const { mix } = this;
+    const manual = mix?.manual;
+    if (!mix || !manual || manual.held || mix.phase !== 'fading' || manual.target >= 1 || !this.autoDj || !playing) return;
+    if (mix.kind === 'cut' && manual.target < 0.5 && onGrid(this.mixer.meta[mix.from])) manual.cutOnBeat = true;
+    else this.completeFade(mix);
+  }
+
+  private completeFade(mix: MixInfo, seconds?: number) {
+    if (!mix.manual || mix.manual.at(this.mixer.ctx.currentTime) >= 1) return;
+    const left = (1 - this.mixProgress) * this.planFade(mix).seconds;
+    this.driveFade(mix, 1, mix.kind === 'cut' ? CUT_SECONDS : seconds ?? Math.max(MIN_RELEASE_SECONDS, left));
+  }
+
+  /** The fader can rest halfway for any time: the outgoing track repeats its last musical pattern until the end. */
+  private holdOutgoing(mix: MixInfo) {
+    const meta = this.mixer.meta[mix.from];
+    const { info, loopPattern } = this.mixer.state[mix.from];
+    if (!onGrid(meta) || !info) return;
+    mix.extendOrder = meta?.analysis ? lastMusicalOrder(meta.analysis) : info.length - 1;
+    if (info.pos === mix.extendOrder && !loopPattern) {
+      this.mixer.send({ type: 'loopPattern', deck: mix.from, enabled: true, order: mix.extendOrder });
+      mix.extendOrder = -1;
+    }
+  }
+
+  /** Same for tracks without patterns: loops two bars of audio when they are the last ones left. */
+  private holdOutgoingAudio(mix: MixInfo, manual: ManualFade, state: DeckState) {
+    const { info, loopPattern, tempoFactor } = state;
+    if (!info || info.totalMs <= 0 || loopPattern || manual.looping || !state.playing) return;
+    const seconds = loopSeconds(this.measuredBeatSeconds());
+    const end = Math.min(info.totalMs, this.mixer.meta[mix.from]?.analysis?.outro.endMs ?? Infinity);
+    if (info.timeMs < end - seconds * 1000 / tempoFactor - LOOP_MARGIN_MS) return;
+    manual.looping = true;
+    this.mixer.send({ type: 'loopPattern', deck: mix.from, enabled: true, seconds });
+  }
+
+  /** Channel swap by hand: the channels that play follow the fader position. */
+  private applySwap(mix: MixInfo, manual: ManualFade, force = false) {
+    if (mix.kind !== 'swap' || mix.phase !== 'fading') return;
+    const outCh = this.channelsOf(mix.from);
+    const inCh = this.channelsOf(mix.to);
+    const steps = this.swapSteps(outCh, inCh);
+    const step = Math.floor(manual.at(this.mixer.ctx.currentTime) * steps + 1e-6);
+    if (step === manual.swapStep && !force) return;
+    manual.swapStep = step;
+    const mask = step > 0 ? swapMasks(outCh, inCh, steps)[step - 1] : undefined;
+    const userMutes = this.effectiveMutes();
+    this.mixer.send({ type: 'muteMask', deck: mix.from,
+      muted: Array.from({ length: outCh }, (_, ch) => !!mask?.outMuted[ch] || !!userMutes[ch]) });
+    this.mixer.send({ type: 'muteMask', deck: mix.to, muted: mask?.inMuted ?? new Array(inCh).fill(true) });
+  }
+
+  private swapSteps(outChannels: number, inChannels: number): number {
+    return Math.max(2, Math.min(16, Math.max(outChannels, inChannels)));
+  }
+
   private beginFade(startTime: number) {
     const mix = this.mix;
     if (!mix) return;
-    const { info, tempoFactor } = this.mixer.state[mix.from];
-    const outgoing = this.mixer.meta[mix.from];
-    const kind = mix.seek ? 'fade' : mix.kind ?? 'fade';
-    const { seconds, beatSeconds, extendOrder } = planFadeTiming({
-      info, grid: onGrid(outgoing), outgoing: outgoing?.analysis, incoming: this.mixer.meta[mix.to]?.analysis,
-      outgoingFactor: tempoFactor, incomingFactor: mix.match.factor, seek: !!mix.seek,
-      kind, fadePatterns: this.settings.fadePatterns,
-    });
+    if (mix.manual) {
+      mix.phase = 'fading';
+      this.holdOutgoing(mix);
+      this.driveFade(mix, mix.manual.target, HAND_SECONDS, 0);
+      this.settleFade();
+      this.changed();
+      return;
+    }
+    const { info } = this.mixer.state[mix.from];
+    const kind = this.kindOf(mix);
+    const { seconds, beatSeconds, extendOrder } = this.planFade(mix);
     if (extendOrder !== undefined) {
       mix.extendOrder = extendOrder;
       if (extendOrder >= 0 && info?.pos === extendOrder) {
@@ -1170,7 +1405,7 @@ export class Player {
     if (!mix) return;
     const outCh = this.channelsOf(mix.from);
     const inCh = this.channelsOf(mix.to);
-    const steps = Math.max(2, Math.min(16, Math.max(outCh, inCh)));
+    const steps = this.swapSteps(outCh, inCh);
     const masks = swapMasks(outCh, inCh, steps);
     const userMutes = this.effectiveMutes();
     const due = (k: number) => startTime + ((k + 1) / steps) * seconds;
@@ -1289,6 +1524,11 @@ export class Player {
         break;
       }
       case 'row': {
+        const manual = this.mix?.manual;
+        if (this.mix && manual?.cutOnBeat && ev.deck === this.mix.from && ev.newRow && ev.row % ROWS_PER_BEAT === 0) {
+          this.completeFade(this.mix);
+          break;
+        }
         if (!ev.newRow || !this.canAutoMix(ev.deck)) break;
         const analysis = this.mixer.meta[this.active]?.analysis;
         if (isCutCue(ev.pos, ev.row, analysis) && this.transitionFor(this.active, this.idle) === 'cut') {
@@ -1316,6 +1556,12 @@ export class Player {
         }
         break;
       case 'ended':
+        if (this.mix?.manual && this.mix.phase === 'fading' && ev.deck === this.mix.from &&
+          !this.mixer.state[ev.deck].loopPattern) {
+          // The outgoing track could not be repeated: nothing is left to hold.
+          this.completeFade(this.mix, MIN_RELEASE_SECONDS);
+          break;
+        }
         if (ev.deck !== this.active || this.clock.pending('pause') || this.mix || this.loading) break;
         if (this.autoDj) {
           if (this.waitingAtEnd) break;
@@ -1331,6 +1577,9 @@ export class Player {
         if (ev.deck !== this.active) break;
         if (ev.state.playing) void this.preloadNext();
         const info = ev.state.info;
+        if (this.mix?.manual && this.mix.phase === 'fading' && !onGrid(this.mixer.meta[this.active])) {
+          this.holdOutgoingAudio(this.mix, this.mix.manual, ev.state);
+        }
         if (this.autoDj && !this.clock.pending('pause') && ev.state.playing && info && !onGrid(this.mixer.meta[this.active])) {
           const analysis = this.mixer.meta[this.active]?.analysis;
           const cut = !!analysis && this.nextReady && this.transitionFor(this.active, this.idle) === 'cut';

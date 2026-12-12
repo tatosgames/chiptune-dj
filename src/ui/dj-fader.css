@@ -1,0 +1,86 @@
+.dj-fader {
+  position: relative;
+  display: flex;
+  align-items: stretch;
+  gap: 8px;
+}
+
+.dj-fader-track {
+  --cap: 14px;
+  flex: 1;
+  min-width: 0;
+  height: 56px;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 0 8px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: #0b0c0f;
+  color: var(--dim);
+  cursor: grab;
+  /* Vertical swipes still scroll the page. */
+  touch-action: pan-y;
+  user-select: none;
+  -webkit-touch-callout: none;
+}
+
+.dj-fader-track:active { cursor: grabbing; }
+.dj-fader-track:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.dj-fader-track[aria-disabled='true'] { opacity: 0.35; cursor: default; }
+.dj-fader-track > .icon { width: 16px; height: 16px; }
+.dj-fader-track > .icon:first-child { opacity: 0.35; }
+.dj-fader-track.active > .icon:last-child { color: var(--accent-2); }
+
+/* Scale marks, thin slot in the middle and the filled part behind the cap. */
+.dj-fader-rail {
+  position: relative;
+  flex: 1;
+  height: 100%;
+  background:
+    linear-gradient(#000, #000) center / 100% 4px no-repeat,
+    repeating-linear-gradient(90deg, var(--line) 0 1px, transparent 1px calc((100% - var(--cap) - 1px) / 10))
+      calc(var(--cap) / 2) center / calc(100% - var(--cap)) 24px no-repeat;
+}
+
+.dj-fader-rail::before {
+  content: '';
+  position: absolute;
+  top: calc(50% - 2px);
+  left: 0;
+  width: 100%;
+  height: 4px;
+  border-radius: 2px;
+  background: var(--accent-2);
+  transform: scaleX(var(--position, 0));
+  transform-origin: left;
+}
+
+.dj-fader-cap {
+  position: absolute;
+  top: 8px;
+  bottom: 8px;
+  left: calc((100% - var(--cap)) * var(--position, 0));
+  width: var(--cap);
+  border-radius: 4px;
+  background: linear-gradient(90deg, #8b90a0, #e9eaee 35% 42%, #101114 42% 58%, #e9eaee 58% 65%, #8b90a0);
+  box-shadow: 0 2px 8px rgb(0 0 0 / 0.6);
+}
+
+.dj-fader-track.active .dj-fader-cap { box-shadow: 0 0 10px rgb(255 209 102 / 0.55); }
+.dj-fader-track.resting .dj-fader-cap { transition: left 0.22s ease-out; }
+.dj-fader-track.resting .dj-fader-rail::before { transition: transform 0.22s ease-out; }
+.dj-fader-track.waiting .dj-fader-cap { animation: dj-fader-wait 0.6s ease-in-out infinite alternate; }
+@keyframes dj-fader-wait { to { opacity: 0.45; } }
+
+.dj-fader > button { flex: none; min-height: 56px; }
+.dj-fader-transition { padding: 0; color: var(--accent-2); }
+.dj-fader-sync { padding: 0 10px; font-size: 12px; font-weight: 700; letter-spacing: 0.04em; }
+
+/* The shared transition menu opens above the fader. */
+.dj-fader .transition-menu { top: auto; bottom: calc(100% + 6px); }
+
+@media (prefers-reduced-motion: reduce) {
+  .dj-fader-track.resting .dj-fader-cap, .dj-fader-track.resting .dj-fader-rail::before { transition: none; }
+  .dj-fader-track.waiting .dj-fader-cap { animation: none; opacity: 0.6; }
+}

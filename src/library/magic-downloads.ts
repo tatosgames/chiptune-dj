@@ -98,7 +98,8 @@ export class MagicDownloads {
       this.ready.has(key) || this.stored(track, key) ? [track.id] : []);
   }
 
-  offlineIds(): string[] {
+  offlineIds(scope?: readonly CollectionTrack[]): string[] {
+    if (scope) return scope.filter(track => this.stored(track, keyOf(track))).map(track => track.id);
     return [...this.tracks].flatMap(([key, track]) => this.stored(track, key) ? [track.id] : []);
   }
 

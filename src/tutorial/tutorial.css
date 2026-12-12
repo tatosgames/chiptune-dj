@@ -118,3 +118,9 @@
 @media (prefers-reduced-motion: reduce) {
   .tutorial-ring::after { animation: none; }
 }
+
+@media (max-height: 640px) {
+  .tutorial-card { padding: 2px 12px 8px; }
+  .tutorial-card-header { margin-bottom: 0; }
+  .tutorial-card h2 { margin-bottom: 8px; font-size: 15px; }
+}

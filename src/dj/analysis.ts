@@ -325,6 +325,11 @@ export function planTransition(a: TrackAnalysis, b: TrackAnalysis | undefined, f
   return { seconds, extendOrder };
 }
 
+/** Order of the last music in the track: repeating it keeps the track going, or -1 when the analysis is empty. */
+export function lastMusicalOrder(a: TrackAnalysis): number {
+  return a.steps[lastMusicalStep(a)]?.order ?? -1;
+}
+
 /** Index of the last step with notes (before trailing silence or the loop back). */
 function lastMusicalStep(a: TrackAnalysis): number {
   for (let i = a.steps.length - 1; i >= 0; i--) if (a.steps[i].firstSoundRow >= 0) return i;

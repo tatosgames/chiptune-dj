@@ -22,6 +22,7 @@ import { hiddenArchiveCollections } from './archive-visibility';
 type CollectionEdit = (state: CollectionState) => CollectionState;
 
 export class LibraryController {
+  onDownloadProgress?: (saved: number, total: number) => void;
   readonly preview: LibraryPreview;
   /** Online tracks being saved and queued. */
   private readonly importing = new Set<string>();
@@ -66,10 +67,10 @@ export class LibraryController {
   ) {
     const hiddenCollections = hiddenArchiveCollections();
     this.online = new OnlineLibrary({ cacheBudget: library.audioCacheBudget });
-    this.downloads = new MagicDownloads(library, this.online, (id) => this.local.get(id), () => this.render(),
+    this.downloads = new MagicDownloads(library, this.online, (id) => this.local.get(id), () => this.downloadsChanged(),
       () => player.playing, library.audioCacheBudget);
     this.magic = new MagicMix(this.archive, this.downloads, {
-      changed: () => this.render(),
+      changed: () => this.downloadsChanged(),
       save: (tracks) => {
         this.editCollection((state) => ({ ...state, magicMix: tracks }));
         this.selectMix(tracks);
@@ -164,6 +165,7 @@ export class LibraryController {
   dispose(): void {
     if (this.disposed) return;
     this.disposed = true;
+    this.onDownloadProgress = undefined;
     for (const disconnect of this.disconnect.splice(0)) disconnect();
     clearTimeout(this.storageReadTimer);
     clearTimeout(this.storageRetry);
@@ -467,6 +469,14 @@ export class LibraryController {
     } catch {
       // Storage full or unavailable: the key is only remembered for this session.
     }
+  }
+
+  private downloadsChanged(): void {
+    if (this.onDownloadProgress) {
+      const { saved, total } = this.magic.downloadProgress();
+      this.onDownloadProgress(saved, total);
+    }
+    this.render();
   }
 
   private render(): void {

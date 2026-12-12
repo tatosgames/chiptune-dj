@@ -5,7 +5,7 @@ import type { DeckId, DeckState, MixerCommand, MixerEvent, TrackLoadOptions } fr
 import { consoleDecoder, consoleFormat } from './console-format';
 import type { FrameInfo, ModuleMeta } from './xmp-engine';
 import { crossfadeGains } from '../dj/tempo';
-import type { TransitionKind } from '../dj/transitions';
+import { transitionLevels, type TransitionKind, type TransitionLevels } from '../dj/transitions';
 import { AppError, networkErrorKind, retryOnce, toErrorInfo } from '../errors';
 import type { TrackAnalysis } from '../dj/analysis';
 import { readTags, songTitle, type TrackTags } from '../formats/tags';
@@ -329,6 +329,15 @@ function cloneCompanions(companions: Record<string, ArrayBuffer>): Record<string
   return Object.fromEntries(Object.entries(companions).map(([name, bytes]) => [name, bytes.slice(0)]));
 }
 
+/** One movement of the manual fader. Positions go from 0 (outgoing deck only) to 1 (incoming deck only). */
+export interface TransitionMove {
+  kind: TransitionKind;
+  beatSeconds: number;
+  position: number;
+  target: number;
+  seconds: number;
+}
+
 /**
  * Owns the AudioContext and the audio graph:
  * worklet (deck A, deck B) -> loudness trim -> high-pass -> low-pass -> per-deck gain -> transport gain -> master gain -> limiter ->
@@ -347,6 +356,8 @@ export class Mixer {
   private echoSend: [GainNode, GainNode];
   private echoDelay: [DelayNode, DelayNode];
   private echoFeedback: [GainNode, GainNode];
+  /** Curves of the transition driven by hand, to continue each one from the level it has reached. */
+  private handCurves = new Map<AudioParam, { curve: Float32Array; start: number; seconds: number }>();
   private transport: GainNode;
   private transportRamp = { from: 1, to: 1, start: 0, end: 0 };
   private master: GainNode;
@@ -1060,6 +1071,7 @@ export class Mixer {
 
   /** Open filters, no echo send: the deck sounds as if the effects were not there. */
   private neutral(deck: DeckId, at: number) {
+    this.handCurves.clear();
     const top = Math.min(20000, this.ctx.sampleRate / 2 - 100);
     const params: [AudioParam, number][] = [
       [this.highpass[deck].frequency, 10], [this.highpass[deck].Q, 0.707],
@@ -1133,6 +1145,58 @@ export class Mixer {
     if (kind === 'filter') {
       this.highpass[from].frequency.setValueAtTime(10, end + 0.05);
       this.highpass[from].Q.setValueAtTime(0.707, end + 0.05);
+    }
+    return end;
+  }
+
+  /**
+   * Moves a transition driven by hand from `position` to `target` (0 to 1) over `seconds`, and returns the end of the
+   * move in AudioContext seconds. A new move replaces the running one from the level it has reached.
+   */
+  moveTransition(from: DeckId, to: DeckId,
+    { kind, beatSeconds, position, target, seconds }: TransitionMove): number {
+    const now = this.ctx.currentTime;
+    const start = now + 0.005;
+    const duration = Math.max(0.02, seconds);
+    const end = start + duration;
+    const open = Math.min(20000, this.ctx.sampleRate / 2 - 100);
+    // Short moves are straight ramps: the exact shape is inaudible and a sampled cut would click.
+    const points = duration > 0.1 ? 64 : 2;
+    const path = Array.from({ length: points }, (_, i) =>
+      transitionLevels(kind, position + (target - position) * i / (points - 1), open));
+    const params: [AudioParam, keyof TransitionLevels][] = [
+      [this.deckGain[from].gain, 'outGain'], [this.deckGain[to].gain, 'inGain'],
+    ];
+    if (kind === 'filter') {
+      params.push([this.highpass[from].frequency, 'highpass'], [this.highpass[from].Q, 'highpassQ'],
+        [this.lowpass[to].frequency, 'lowpass'], [this.lowpass[to].Q, 'lowpassQ']);
+    } else if (kind === 'echo') {
+      params.push([this.echoSend[from].gain, 'echoSend']);
+    }
+    for (const [param, level] of params) {
+      const curve = Float32Array.from(path, (levels) => levels[level]);
+      const running = this.handCurves.get(param);
+      if (running) {
+        const at = Math.max(0, Math.min(1, (now - running.start) / running.seconds)) * (running.curve.length - 1);
+        const i = Math.min(running.curve.length - 2, Math.floor(at));
+        curve[0] = running.curve[i] + (running.curve[i + 1] - running.curve[i]) * (at - i);
+      }
+      param.cancelScheduledValues(0);
+      param.setValueAtTime(curve[0], now);
+      param.setValueCurveAtTime(curve, start, duration);
+      this.handCurves.set(param, { curve, start, seconds: duration });
+    }
+    if (kind === 'echo') {
+      const beat = Math.max(0.08, Math.min(2, beatSeconds));
+      const feedback = this.echoFeedback[from].gain;
+      this.echoDelay[from].delayTime.setValueAtTime(beat * 0.75, now);
+      feedback.cancelScheduledValues(0);
+      feedback.setValueAtTime(0.55, now);
+      if (target >= 1) {
+        // Let the tail decay, as at the end of an automatic echo.
+        feedback.setValueAtTime(0.55, end + beat * 6);
+        feedback.linearRampToValueAtTime(0, end + beat * 8);
+      }
     }
     return end;
   }

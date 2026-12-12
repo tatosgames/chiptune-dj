@@ -10,6 +10,8 @@
  * 'auto' picks one per mix from the energy at both ends, the tempo match and the key compatibility.
  */
 
+import { crossfadeGains } from './tempo';
+
 export type TransitionKind = 'fade' | 'filter' | 'echo' | 'cut' | 'swap';
 export type TransitionMode = 'auto' | TransitionKind;
 
@@ -64,6 +66,46 @@ export function resolveTransition(mode: TransitionMode, c: TransitionContext): T
   if (mode === 'auto') return chooseTransition(c);
   if (mode === 'swap' && !c.channels) return 'fade';
   return mode;
+}
+
+/** What a transition does to both decks at one position of the manual fader. Same shapes as Mixer.crossfade. */
+export interface TransitionLevels {
+  outGain: number;
+  inGain: number;
+  /** High-pass on the outgoing deck and low-pass on the incoming one (filter). */
+  highpass: number;
+  highpassQ: number;
+  lowpass: number;
+  lowpassQ: number;
+  /** Echo send of the outgoing deck (echo). */
+  echoSend: number;
+}
+
+/** `open` is the low-pass frequency that lets everything through. */
+export function transitionLevels(kind: TransitionKind, position: number, open: number): TransitionLevels {
+  const t = Math.min(1, Math.max(0, position));
+  const gains = crossfadeGains(t);
+  const levels: TransitionLevels = {
+    outGain: gains.out, inGain: gains.in, highpass: 10, highpassQ: 0.707, lowpass: open, lowpassQ: 0.707, echoSend: 0,
+  };
+  if (kind === 'filter') {
+    levels.highpass = 30 * (2500 / 30) ** t;
+    levels.highpassQ = 4;
+    levels.lowpass = 220 * (open / 220) ** t;
+    levels.lowpassQ = 2 + (0.707 - 2) * t;
+  } else if (kind === 'echo') {
+    levels.outGain = Math.min(1, Math.max(0, (0.75 - t) * 4));
+    levels.echoSend = 0.9 * Math.min(1, t * 2, (1 - t) * 4);
+  } else if (kind === 'cut') {
+    // One switch, halfway along the fader.
+    levels.outGain = t < 0.5 ? 1 : 0;
+    levels.inGain = 1 - levels.outGain;
+  } else if (kind === 'swap') {
+    // The Player mutes the channels one by one; the outgoing deck closes once all of them are silent.
+    levels.outGain = Math.min(1, (1 - t) * 40);
+    levels.inGain = 1;
+  }
+  return levels;
 }
 
 /** Cut on the beat: a 30 ms switch, short enough to sound immediate without a click. */

@@ -322,6 +322,9 @@ button:disabled { opacity: 0.35; cursor: default; transform: none; }
 .list .remove { flex: 0 0 var(--tap); padding: 0; color: var(--dim); }
 
 .add { width: 100%; border-style: dashed; color: var(--dim); }
+.queue-card { position: relative; overflow: hidden; }
+.queue-card .library-download-progress { inset: 0 0 auto; }
+.queue-toggle { width: 100%; margin-top: 6px; color: var(--accent); font-size: 14px; font-weight: 600; }
 .queue-tools { margin-top: 8px; }
 .queue-tools .library-open { justify-content: center; }
 .queue-tools .clear-queue { flex: 0 0 auto; min-width: var(--tap); padding-inline: 12px; color: var(--dim); gap: 6px; }

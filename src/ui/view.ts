@@ -3,6 +3,7 @@ import type { Mixer } from '../audio/mixer';
 import type { Player, Track } from '../dj/player';
 import { deckBpm } from '../dj/tempo';
 import { TempoControl } from './tempo-control';
+import { DjFader } from './dj-fader';
 import { tagLine } from '../formats/tags';
 import { Visualizer } from './visualizer';
 import { icon, type IconName } from './icons';
@@ -19,6 +20,7 @@ const TRANSITION_SETTING = 'chiptune-dj.transition';
 const NORMALIZE_SETTING = 'chiptune-dj.normalize';
 /** Hold time on the DJ button that opens the transition menu instead of toggling Auto DJ. */
 const HOLD_MS = 450;
+const QUEUE_PREVIEW_SIZE = 4;
 
 const NOTE_NAMES = ['C-', 'C#', 'D-', 'D#', 'E-', 'F-', 'F#', 'G-', 'G#', 'A-', 'A#', 'B-'];
 
@@ -78,6 +80,7 @@ const WAVE_LABELS: Record<VoiceWave, string> = {
 
 export class View {
   private readonly tempo: TempoControl;
+  private readonly fader: DjFader;
   private root: HTMLElement;
   private title = el('div', 'title');
   private trackMeta = el('div', 'tag');
@@ -92,6 +95,7 @@ export class View {
   /** Song picker for files that hold several songs (NSF, GBS, SID...): the native list opens on tap. */
   private songSelect = el('select', 'song-chip');
   private transitionBadge = el('span', 'transition-badge');
+  /** One menu for Auto DJ and the manual fader; it moves next to the button that opens it. */
   private transitionMenu = el('div', 'transition-menu');
   private shownTransition: TransitionMode | null = null;
   private visual = el('canvas', 'visual');
@@ -100,6 +104,7 @@ export class View {
   private prevBtn = iconButton('', 'prev', 'Previous track');
   private nextBtn = iconButton('', 'next', 'Next track');
   private autoBtn = iconButton('autodj', 'autoDj', 'Auto DJ', true);
+  private transitionOpener = this.autoBtn;
   private normalizeBtn = iconButton('normalize', 'volumeMatch', 'Volume matching');
   private loopBtn = iconButton('', 'loop', 'Loop pattern');
   private backBtn = iconButton('', 'patternBack', 'Previous pattern');
@@ -108,6 +113,9 @@ export class View {
   private channels = el('div', 'channels');
   private unmuteBtn = iconButton('unmute-all', 'volumeMatch', 'Unmute all');
   private list = el('ul', 'list');
+  private queueProgress = el('progress', 'library-download-progress');
+  private queueToggle = el('button', 'queue-toggle');
+  private queueExpanded = false;
   private error = el('div', 'error');
   private lastError = '';
   private strips: { root: HTMLElement; vu: HTMLElement; level: number; note: HTMLElement; solo: HTMLButtonElement; tags: HTMLElement; hit: HTMLButtonElement; shown: string }[] = [];
@@ -122,6 +130,7 @@ export class View {
   ) {
     this.root = el('div', 'app');
     this.tempo = new TempoControl(player);
+    this.fader = new DjFader(player);
     mount.append(this.root);
     this.build();
     this.disconnect.push(player.onChange(() => this.update()));
@@ -146,11 +155,20 @@ export class View {
 
   dispose(): void {
     this.tempo.destroy();
+    this.fader.destroy();
     for (const disconnect of this.disconnect.splice(0)) disconnect();
     if (this.mixFrame) cancelAnimationFrame(this.mixFrame);
     this.mixFrame = 0;
     this.visualizer.dispose();
     this.root.remove();
+  }
+
+  setDownloadProgress(saved: number, total: number): void {
+    this.queueProgress.hidden = !total;
+    if (!total) return;
+    this.queueProgress.max = total;
+    this.queueProgress.value = saved;
+    this.queueProgress.title = `${saved} of ${total} tracks saved offline`;
   }
 
   setTracks(tracks: Track[]): void {
@@ -218,7 +236,7 @@ export class View {
         held = true;
         holdTimer = null;
         navigator.vibrate?.(12);
-        this.openTransitionMenu();
+        this.openTransitionMenu(this.autoBtn, top);
       }, HOLD_MS);
     });
     for (const type of ['pointerup', 'pointerleave', 'pointercancel'] as const) this.autoBtn.addEventListener(type, cancelHold);
@@ -227,8 +245,12 @@ export class View {
       e.preventDefault();
       cancelHold();
       held = true;
-      this.openTransitionMenu();
+      this.openTransitionMenu(this.autoBtn, top);
     });
+    this.fader.transition.onclick = () => {
+      if (!menu.hidden && this.transitionOpener === this.fader.transition) this.closeTransitionMenu(true);
+      else this.openTransitionMenu(this.fader.transition, this.fader.element);
+    };
     this.autoBtn.onclick = () => {
       if (held) {
         held = false; // the hold opened the menu; this click is its release
@@ -237,7 +259,7 @@ export class View {
       this.player.setAutoDj(!this.player.autoDj);
     };
     const closeOnOutsidePress = (e: PointerEvent) => {
-      if (!menu.hidden && !menu.contains(e.target as Node) && !this.autoBtn.contains(e.target as Node)) this.closeTransitionMenu(false);
+      if (!menu.hidden && !menu.contains(e.target as Node) && !this.transitionOpener.contains(e.target as Node)) this.closeTransitionMenu(false);
     };
     document.addEventListener('pointerdown', closeOnOutsidePress);
     this.disconnect.push(cancelHold, () => document.removeEventListener('pointerdown', closeOnOutsidePress));
@@ -262,17 +284,20 @@ export class View {
     };
   }
 
-  private openTransitionMenu() {
+  private openTransitionMenu(opener: HTMLButtonElement, host: HTMLElement) {
+    if (!this.transitionMenu.hidden) this.closeTransitionMenu(false);
+    this.transitionOpener = opener;
+    host.append(this.transitionMenu);
     this.transitionMenu.hidden = false;
-    this.autoBtn.setAttribute('aria-expanded', 'true');
+    opener.setAttribute('aria-expanded', 'true');
     const current = this.transitionMenu.querySelector<HTMLButtonElement>(`[data-mode="${this.player.settings.transition}"]`);
     current?.focus();
   }
 
   private closeTransitionMenu(restoreFocus: boolean) {
     this.transitionMenu.hidden = true;
-    this.autoBtn.setAttribute('aria-expanded', 'false');
-    if (restoreFocus) this.autoBtn.focus();
+    this.transitionOpener.setAttribute('aria-expanded', 'false');
+    if (restoreFocus) this.transitionOpener.focus();
   }
 
   private syncTransition() {
@@ -281,6 +306,9 @@ export class View {
     this.shownTransition = mode;
     this.transitionBadge.replaceChildren(icon(TRANSITION_ICONS[mode]));
     this.autoBtn.setAttribute('aria-description', `Transition: ${TRANSITION_LABELS[mode]}`);
+    this.fader.transition.replaceChildren(icon(TRANSITION_ICONS[mode]));
+    this.fader.transition.setAttribute('aria-label', `Transition: ${TRANSITION_LABELS[mode]}`);
+    this.fader.transition.title = `Transition: ${TRANSITION_LABELS[mode]}`;
     for (const item of this.transitionMenu.querySelectorAll<HTMLButtonElement>('.transition-item')) {
       item.setAttribute('aria-checked', String(item.dataset.mode === mode));
     }
@@ -338,7 +366,9 @@ export class View {
     this.unmuteBtn.onclick = () => this.player.unmuteAll();
     pattern.append(this.backBtn, this.loopBtn, this.forwardBtn, this.unmuteBtn);
 
-    const listCard = el('section', 'card');
+    const listCard = el('section', 'card queue-card');
+    this.queueProgress.hidden = true;
+    this.queueProgress.setAttribute('aria-label', 'Magic Mix tracks saved offline');
     const add = iconButton('add', 'add', 'Add files');
     const input = el('input');
     input.type = 'file';
@@ -364,9 +394,16 @@ export class View {
     this.normalizeBtn.dataset.tutorial = 'normalize';
     this.autoBtn.dataset.tutorial = 'auto';
     this.transitionMenu.dataset.tutorial = 'transitions';
-    listCard.append(this.list, tools, input);
+    this.list.id = 'player-queue';
+    this.queueToggle.setAttribute('aria-controls', this.list.id);
+    this.queueToggle.onclick = () => {
+      this.queueExpanded = !this.queueExpanded;
+      const { index, nextReady, retainedTrackId } = this.player.view();
+      this.renderList(index, nextReady, retainedTrackId);
+    };
+    listCard.append(this.queueProgress, this.list, this.queueToggle, tools, input);
 
-    this.root.append(top, now, transport, pattern, this.channels, this.error, listCard);
+    this.root.append(top, now, transport, pattern, this.channels, this.error, this.fader.element, listCard);
   }
 
   private bindChannelGesture(button: HTMLButtonElement, ch: number, mode: 'muted' | 'solo') {
@@ -476,6 +513,7 @@ export class View {
     const track = p.track;
     this.title.textContent = meta?.title || track?.name || '';
     this.tempo.update();
+    this.fader.update();
     const trackMeta = meta ? [meta.format, tagLine(meta.tags)].filter(Boolean).join(' · ') : '';
     if (this.trackMeta.textContent !== trackMeta) this.trackMeta.textContent = trackMeta;
     this.trackMeta.hidden = !trackMeta;
@@ -574,13 +612,9 @@ export class View {
   /** The banner's background fills left to right as the crossfade runs, on the audio clock. */
   private tickMix(): void {
     this.mixFrame = 0;
-    const mix = this.player.view().mix;
-    let progress = 0;
-    if (mix?.phase === 'fading' && mix.fadeStart !== undefined && mix.fadeEnd !== undefined) {
-      const span = Math.max(0.001, mix.fadeEnd - mix.fadeStart);
-      progress = Math.max(0, Math.min(1, (this.mixer.ctx.currentTime - mix.fadeStart) / span));
-    }
-    this.mixBanner.style.setProperty('--progress', `${(progress * 100).toFixed(1)}%`);
+    const { mix, mixProgress } = this.player;
+    this.mixBanner.style.setProperty('--progress', `${(mixProgress * 100).toFixed(1)}%`);
+    this.fader.update();
     if (mix) this.mixFrame = requestAnimationFrame(() => this.tickMix());
   }
 
@@ -611,11 +645,18 @@ export class View {
   }
 
   private renderList(index: number, nextReady: boolean, retainedTrackId?: string) {
-    const key = `${this.tracks.map((t) => t.id).join('|')}#${index}#${nextReady}#${retainedTrackId}`;
+    const count = this.tracks.length;
+    if (count <= QUEUE_PREVIEW_SIZE) this.queueExpanded = false;
+    // setTracks invalidates the key whenever the queue changes.
+    const key = `${this.queueExpanded}#${index}#${nextReady}#${retainedTrackId}`;
     if (key === this.renderedListKey) return;
     this.renderedListKey = key;
+    this.queueToggle.hidden = count <= QUEUE_PREVIEW_SIZE;
+    this.queueToggle.setAttribute('aria-expanded', String(this.queueExpanded));
+    this.queueToggle.textContent = this.queueExpanded ? 'Show less' : `Show all ${count} tracks`;
+    const visible = this.queueExpanded ? this.tracks : this.tracks.slice(0, QUEUE_PREVIEW_SIZE);
     this.list.replaceChildren(
-      ...this.tracks.map((t, i) => {
+      ...visible.map((t, i) => {
         const li = el('li');
         if (i === index) li.classList.add('current');
         if (nextReady && i === index + 1) li.classList.add('next');

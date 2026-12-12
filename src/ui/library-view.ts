@@ -77,6 +77,7 @@ export class LibraryView {
   private readonly match = button('Matching songs', 'library-filter-action library-match', 'metronome');
   private readonly matchReference = el('span', 'library-match-reference');
   private readonly details = el('span', 'library-count');
+  private readonly downloadProgress = el('progress', 'library-download-progress');
   private readonly message = el('p', 'library-message');
   private readonly results = el('ul', 'library-results');
   private readonly browse: LibraryBrowse;
@@ -222,7 +223,8 @@ export class LibraryView {
     this.favoritesActions.append(this.favoritesMenuButton, this.favoritesMenu, favoritesInput);
     headingActions.append(this.localActions, this.favoritesActions, this.magicControls.element);
     heading.append(headingActions);
-    header.append(heading, tabs, this.form, this.filters);
+    this.downloadProgress.setAttribute('aria-label', 'Magic Mix tracks saved offline');
+    header.append(heading, tabs, this.form, this.filters, this.downloadProgress);
 
     this.message.setAttribute('role', 'status');
     this.onlineFallback.href = 'https://chiptune.app/';
@@ -455,6 +457,11 @@ export class LibraryView {
     this.browse.refresh({ active: archive, archive: s.archive, loading: s.archiveLoading, error: s.archiveError });
     const selected = new Set(magic ? s.magicSelectedIds : s.selectedIds);
     if (magic) this.magicControls.render(mix, s.onlineAvailable, selected);
+    this.downloadProgress.hidden = !mix?.tracks.length || !(mix.savingOffline || mix.offline.length);
+    if (mix && !this.downloadProgress.hidden) {
+      this.downloadProgress.max = mix.tracks.length;
+      this.downloadProgress.value = mix.offline.length;
+    }
     this.refreshFilterChips(source, local);
     if (s.referenceBpm === null) this.matching = false;
     this.match.disabled = s.referenceBpm === null;
